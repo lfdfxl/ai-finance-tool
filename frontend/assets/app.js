@@ -1,0 +1,1066 @@
+/* ===========================================================================
+   AI金融数据工具 —— 前端主逻辑
+   作者: WorkBuddy   创建/更新时间: 2026-09-15
+   依赖: /vendor/echarts.min.js, /vendor/decimal.min.js(传统 script, 挂全局)
+         本模块自身以 ES module 方式加载(见 index.html 的 type="module")
+
+   本期范围: 股票模块 → 股价 / PE / PB 绘图
+     1. 顶部 Tab: 股票 / 基金(占位)
+     2. 左下角设置按钮(占位 -> 提示"暂未开放")
+     3. 二级页面左侧菜单
+     4. 搜索框: A股/港股, 代码/名称/拼音首字母模糊匹配
+     5. 搜索历史: 匿名 clientId 关联, 服务端去重保留 20 条, 展示最近 20 条(3 行)
+     6. 时间选择: 手动起止 + 1/2/3/4/5/7/10 年快捷
+     7. 三条折线同图: 股价 / PE / PB 各挂自己的 Y 轴, 因此量纲差一到两个数量级
+        也都能看清走势。**只有激活指标那根轴可见**(唯一一套刻度); 激活折线用
+        固定本色, 另外两条压成灰色低透明度参考线, 各自按自身区间缩放。
+     8. 指标按钮: 切换"哪根轴可见 / 哪套刻度生效", 并只显示当前指标的三条
+        估值线(P80/P50/P20)
+     9. 悬停: 垂直虚线 + 日期 + 股价/PE/PB 三值(与激活指标无关, 空值显示「—」)
+    10. 免责声明常驻
+
+   分层约定:
+     本文件只负责「DOM 事件 -> 状态 -> 调用渲染」; 一切需要计算的逻辑
+     (Y 轴范围、估值线取舍、tooltip 内容、响应校验) 都在 assets/chart/ 下,
+     以纯函数形式实现并有单元测试覆盖。改动图表行为时请优先改那些模块。
+
+   精度约定:
+     接口下发的是 Decimal 字符串, 涉及金额/价格/PE/PB 的推导与展示一律用
+     decimal.js, 不做原生 JS 浮点运算。
+   =========================================================================== */
+
+import { BAND_KINDS, DEFAULT_METRIC, METRIC, TEXT } from "./chart/constants.js";
+import { describeChartState, buildChartOption } from "./chart/option.js";
+import { validateChartPayload } from "./chart/validate.js";
+import { log, logError } from "./logger.js";
+
+(function () {
+  "use strict";
+
+  /* ----------------------------------------------------------- 常量配置 */
+
+  var API = "/api/v1";
+
+  /**
+   * 搜索历史展示条数。
+   *
+   * 服务端去重后保留 20 条(settings.search_history_limit 默认 20), 接口的
+   * limit 上限同样是 20, 因此这里取 20 —— 把服务端记得的全显示出来。
+   * 面板按 3 行排布(见 app.css 的 .history-items), 20 条刚好铺满 3 行。
+   */
+  var HISTORY_DISPLAY = 20;
+
+  /* --------------------------------------------------------------- 状态 */
+
+  /**
+   * @typedef {object} AppState
+   * @property {string} clientId
+   * @property {string} adjust
+   * @property {import("./chart/types.js").MetricId} activeMetric
+   * @property {string|null} start
+   * @property {string|null} end
+   * @property {number|null} activeYears
+   * @property {import("./chart/types.js").ChartStock|null} stock
+   * @property {EChartsInstance|null} chart
+   * @property {import("./chart/types.js").ChartPayload|null} payload
+   * @property {string} market
+   * @property {number|null} searchTimer
+   * @property {Array<Record<string, unknown>>} searchItems
+   * @property {number} focusIndex
+   */
+
+  /** @type {AppState} */
+  var state = {
+    clientId: "",
+    adjust: "QFQ",
+    activeMetric: DEFAULT_METRIC,
+    start: null,
+    end: null,
+    activeYears: 3,
+    stock: null,
+    chart: null,
+    payload: null,
+    market: "ALL",
+    searchTimer: null,
+    searchItems: [],
+    focusIndex: -1
+  };
+
+  /* --------------------------------------------------------------- 工具 */
+
+  /**
+   * 按 id 取元素。
+   *
+   * 这里在取不到时直接抛错(fail fast), 而不是返回 null 让调用方逐个判空:
+   * 这些 id 由 index.html 保证存在, 一旦改错页面结构, 希望第一次调用就炸,
+   * 而不是安静地什么都不做。
+   *
+   * @param {string} id 元素 id
+   * @returns {HTMLElement} 对应元素
+   * @throws {Error} 页面缺少该 id 的元素
+   */
+  function el(id) {
+    var node = document.getElementById(id);
+    if (node === null) throw new Error("页面缺少必需的 DOM 元素：#" + id);
+    return node;
+  }
+
+  /**
+   * 按 id 取输入框。
+   *
+   * @param {string} id 元素 id
+   * @returns {HTMLInputElement} 输入框
+   * @throws {Error} 页面缺少该 id 的元素或类型不符
+   */
+  function input(id) {
+    var node = el(id);
+    if (!(node instanceof HTMLInputElement)) throw new Error("元素类型应为 input：#" + id);
+    return node;
+  }
+
+  /**
+   * 按 id 取下拉框。
+   *
+   * @param {string} id 元素 id
+   * @returns {HTMLSelectElement} 下拉框
+   * @throws {Error} 页面缺少该 id 的元素或类型不符
+   */
+  function select(id) {
+    var node = el(id);
+    if (!(node instanceof HTMLSelectElement)) throw new Error("元素类型应为 select：#" + id);
+    return node;
+  }
+
+  /** 生成/读取匿名 clientId（UUID4，存 localStorage，用于关联搜索历史）。
+   *  @returns {string} 客户端标识
+   */
+  function getClientId() {
+    var KEY = "affin.clientId";
+    try {
+      var v = window.localStorage.getItem(KEY);
+      if (v && v.length >= 8) return v;
+      var id = makeUuid4();
+      window.localStorage.setItem(KEY, id);
+      return id;
+    } catch (e) {
+      // localStorage 不可用（隐私模式）时退化为会话级 ID
+      log("warn", "client-id.localstorage-unavailable", { reason: "无法读写 localStorage，改用会话级 ID" });
+      return makeUuid4();
+    }
+  }
+
+  /** 生成 UUID4。
+   *  @returns {string} UUID4 字符串
+   */
+  function makeUuid4() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    var s = "";
+    for (var i = 0; i < 32; i++) s += Math.floor(Math.random() * 16).toString(16);
+    return s.slice(0, 8) + "-" + s.slice(8, 12) + "-4" + s.slice(13, 16) +
+           "-" + s.slice(16, 20) + "-" + s.slice(20, 32);
+  }
+
+  /** ISO 日期（YYYY-MM-DD）。
+   *  @param {Date} d 日期
+   *  @returns {string} YYYY-MM-DD
+   */
+  function isoDate(d) {
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, "0");
+    var day = String(d.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + day;
+  }
+
+  /** 当前 UTC 偏移分钟数（用于服务端展示换算）。
+   *  @returns {number} 偏移分钟数
+   */
+  function tzOffsetMinutes() {
+    return -new Date().getTimezoneOffset();
+  }
+
+  /** HTML 转义，防止服务端文案里的特殊字符破坏结构。
+   *  @param {unknown} s 原始值
+   *  @returns {string} 转义后的字符串
+   */
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  /* --------------------------------------------------------------- API */
+
+  /**
+   * 统一请求封装：解析信封、抛出业务错误。
+   * 返回的是 unknown(而不是 any) —— 调用方必须先用 validateChartPayload
+   * 之类的校验函数收窄, 不允许直接把未知结构喂给渲染层。
+   *
+   * @param {string} path 接口路径
+   * @param {Record<string, string|number|null|undefined>} [params] 查询参数
+   * @returns {Promise<unknown>} data 段（未经结构校验）
+   */
+  function apiGet(path, params) {
+    var url = API + path;
+    if (params) {
+      var keys = Object.keys(params);
+      var pairs = [];
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (k === undefined) continue;
+        var v = params[k];
+        if (v === undefined || v === null || v === "") continue;
+        pairs.push(encodeURIComponent(k) + "=" + encodeURIComponent(String(v)));
+      }
+      if (pairs.length) url += "?" + pairs.join("&");
+    }
+    return fetch(url, { headers: { Accept: "application/json" } })
+      .then(function (res) { return res.json().catch(function () { return null; }); })
+      .then(function (body) {
+        if (!body) throw new ApiError("INTERNAL_ERROR", "服务无响应或响应格式异常", "-");
+        if (body.code !== "OK") throw new ApiError(body.code, body.message, body.requestId);
+        return /** @type {unknown} */ (body.data);
+      });
+  }
+
+  /**
+   * 业务错误对象。
+   *
+   * @constructor
+   * @param {string} code 后端错误码
+   * @param {string} message 后端文案
+   * @param {string} requestId 请求号
+   */
+  function ApiError(code, message, requestId) {
+    this.name = "ApiError";
+    this.code = code;
+    this.message = message;
+    this.requestId = requestId;
+  }
+  ApiError.prototype = Object.create(Error.prototype);
+
+  /**
+   * POST 请求封装。
+   *
+   * @param {string} path 接口路径
+   * @param {unknown} payload 请求体
+   * @returns {Promise<unknown>} data 段
+   */
+  function apiPost(path, payload) {
+    return fetch(API + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(function (res) { return res.json().catch(function () { return null; }); })
+      .then(function (body) {
+        if (!body) throw new ApiError("INTERNAL_ERROR", "服务无响应或响应格式异常", "-");
+        if (body.code !== "OK") throw new ApiError(body.code, body.message, body.requestId);
+        return /** @type {unknown} */ (body.data);
+      });
+  }
+
+  /* ------------------------------------------------------------ 提示条 */
+
+  /**
+   * 显示提示条。
+   * @param {"info"|"warn"|"error"} level 级别
+   * @param {string} msg 文案
+   * @returns {void}
+   */
+  function showAlert(level, msg) {
+    var bar = el("alertBar");
+    bar.className = "alert alert--" + level;
+    bar.textContent = msg;
+    bar.hidden = false;
+  }
+
+  /** 隐藏提示条。
+   *  @returns {void}
+   */
+  function hideAlert() {
+    var bar = el("alertBar");
+    bar.hidden = true;
+    bar.textContent = "";
+  }
+
+  /**
+   * 把后端错误码翻译成人话。
+   *
+   * @param {unknown} err 异常对象
+   * @returns {string} 面向用户的文案
+   */
+  function humanizeError(err) {
+    /** @type {{code?: string, message?: string, requestId?: string}} */
+    var bag = (typeof err === "object" && err !== null)
+      ? /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (err))
+      : {};
+    var code = typeof bag.code === "string" ? bag.code : "INTERNAL_ERROR";
+    var message = typeof bag.message === "string" ? bag.message : "";
+    var requestId = typeof bag.requestId === "string" ? bag.requestId : "";
+    /** @type {Record<string, string>} 后端错误码 -> 用户文案(用 Record 声明以获得字符串下标签名) */
+    var map = {
+      INVALID_PARAM: "请求参数不合法，请检查时间范围与市场选择。",
+      STOCK_NOT_FOUND: "未找到该证券，请确认代码或改用名称搜索。",
+      NO_DATA: "该时间范围内没有数据，请调整起止日期或复权方式。",
+      DATA_SOURCE_UNAVAILABLE: "数据源暂时不可用，请稍后重试。",
+      RATE_LIMITED: "请求过于频繁，请稍后重试。",
+      INTERNAL_ERROR: "服务内部错误，请稍后重试。"
+    };
+    var base = map[code] || message || "请求失败";
+    if (message && code !== "INTERNAL_ERROR" && code !== "DATA_SOURCE_UNAVAILABLE") {
+      base = message;
+    }
+    return base + (requestId && requestId !== "-" ? "（请求号 " + requestId.slice(0, 8) + "）" : "");
+  }
+
+  /* -------------------------------------------------------------- 搜索 */
+
+  /** 绑定搜索框交互（含键盘选择与失焦收起）。
+   *  @returns {void}
+   */
+  function bindSearch() {
+    var box = input("searchInput");
+    var list = el("searchList");
+    var marketSel = select("marketSelect");
+
+    box.addEventListener("input", function () {
+      state.market = marketSel.value;
+      var q = box.value.trim();
+      window.clearTimeout(state.searchTimer === null ? undefined : state.searchTimer);
+      if (!q) { closeList(); return; }
+      // 300ms 防抖，避免逐字触发上游
+      state.searchTimer = window.setTimeout(function () { doSearch(q); }, 300);
+    });
+
+    box.addEventListener("keydown", function (e) {
+      if (list.hidden || !state.searchItems.length) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        state.focusIndex = Math.min(state.focusIndex + 1, state.searchItems.length - 1);
+        paintFocus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        state.focusIndex = Math.max(state.focusIndex - 1, 0);
+        paintFocus();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        var pick = state.searchItems[state.focusIndex >= 0 ? state.focusIndex : 0];
+        if (pick) selectStock(pick);
+      } else if (e.key === "Escape") {
+        closeList();
+      }
+    });
+
+    marketSel.addEventListener("change", function () {
+      state.market = marketSel.value;
+      var q = box.value.trim();
+      if (q) doSearch(q);
+    });
+
+    document.addEventListener("click", function (e) {
+      if (e.target instanceof Node && !el("searchBox").contains(e.target)) closeList();
+    });
+  }
+
+  /**
+   * 执行搜索。
+   * @param {string} q 关键字
+   * @returns {void}
+   */
+  function doSearch(q) {
+    apiGet("/stocks/search", { q: q, market: state.market, limit: 10 })
+      .then(function (data) {
+        var items = readItems(data);
+        state.searchItems = items;
+        state.focusIndex = items.length ? 0 : -1;
+        renderSearchList(q, null, readWarnings(data));
+      })
+      .catch(function (err) {
+        state.searchItems = [];
+        renderSearchList(q, err, []);
+      });
+  }
+
+  /**
+   * 从搜索响应里取 items 数组。响应结构未知, 因此逐层收窄。
+   *
+   * @param {unknown} data 接口 data 段
+   * @returns {Array<Record<string, unknown>>} 条目数组
+   */
+  function readItems(data) {
+    if (typeof data !== "object" || data === null) return [];
+    var raw = /** @type {Record<string, unknown>} */ (data)["items"];
+    if (!Array.isArray(raw)) return [];
+    var list = /** @type {unknown[]} */ (raw);
+    /** @type {Array<Record<string, unknown>>} */
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (typeof item === "object" && item !== null) out.push(/** @type {Record<string, unknown>} */ (item));
+    }
+    return out;
+  }
+
+  /**
+   * 读取搜索响应里的 warnings。
+   *
+   * @param {unknown} data 接口 data 段
+   * @returns {string[]} 警告文案
+   */
+  function readWarnings(data) {
+    if (typeof data !== "object" || data === null) return [];
+    var raw = /** @type {Record<string, unknown>} */ (data)["warnings"];
+    if (!Array.isArray(raw)) return [];
+    var list = /** @type {unknown[]} */ (raw);
+    /** @type {string[]} */
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (typeof item === "string") out.push(item);
+    }
+    return out;
+  }
+
+  /**
+   * 渲染搜索结果下拉。
+   *
+   * @param {string} q 关键字
+   * @param {unknown} err 失败时的异常, 成功传 null
+   * @param {string[]} warnings 服务端警告
+   * @returns {void}
+   */
+  function renderSearchList(q, err, warnings) {
+    var list = el("searchList");
+    if (err) {
+      logError("search.failed", err, { q: q });
+      list.innerHTML = '<li class="opt-empty">搜索失败：' + esc(humanizeError(err)) + "</li>";
+      list.hidden = false;
+      input("searchInput").setAttribute("aria-expanded", "true");
+      return;
+    }
+    if (!state.searchItems.length) {
+      list.innerHTML = '<li class="opt-empty">未找到「' + esc(q) + '」，试试代码或拼音首字母</li>';
+      list.hidden = false;
+      input("searchInput").setAttribute("aria-expanded", "true");
+      return;
+    }
+    list.innerHTML = state.searchItems.map(function (it, i) {
+      var market = String(it["market"]);
+      var badge = market === "HK"
+        ? '<span class="badge badge--hk">港股</span>'
+        : '<span class="badge badge--a">A股</span>';
+      var pinyin = it["pinyin"] ? '<span class="opt-py">' + esc(it["pinyin"]) + "</span>" : "";
+      return '<li role="option" data-index="' + i + '" class="' + (i === state.focusIndex ? "is-focus" : "") + '">' +
+             badge +
+             '<span class="opt-code">' + esc(it["code"]) + "</span>" +
+             '<span class="opt-name">' + esc(it["name"]) + "</span>" + pinyin +
+             "</li>";
+    }).join("");
+    list.hidden = false;
+    input("searchInput").setAttribute("aria-expanded", "true");
+
+    Array.from(list.querySelectorAll("li[data-index]")).forEach(function (li) {
+      li.addEventListener("click", function () {
+        var index = Number(li.getAttribute("data-index"));
+        var item = state.searchItems[index];
+        if (item) selectStock(item);
+      });
+    });
+
+    if (warnings.length) showAlert("info", warnings.join("；"));
+  }
+
+  /** 刷新下拉里的选中态。
+   *  @returns {void}
+   */
+  function paintFocus() {
+    var list = el("searchList");
+    Array.from(list.querySelectorAll("li[data-index]")).forEach(function (li) {
+      var idx = Number(li.getAttribute("data-index"));
+      li.classList.toggle("is-focus", idx === state.focusIndex);
+      if (idx === state.focusIndex && li instanceof HTMLElement) {
+        li.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  /** 收起下拉。
+   *  @returns {void}
+   */
+  function closeList() {
+    var list = el("searchList");
+    list.hidden = true;
+    list.innerHTML = "";
+    state.focusIndex = -1;
+    input("searchInput").setAttribute("aria-expanded", "false");
+  }
+
+  /**
+   * 选中一只股票：落历史 + 拉图表。
+   *
+   * @param {Record<string, unknown>} item 搜索条目
+   * @returns {void}
+   */
+  function selectStock(item) {
+    var market = String(item["market"] || "");
+    var code = String(item["code"] || "");
+    var name = String(item["name"] || "");
+    var currency = String(item["currency"] || "");
+    if ((market !== "A_SHARE" && market !== "HK") || !code) {
+      logError("search.select-rejected", new Error("搜索条目缺少必要的 market/code"), { market: market, code: code });
+      showAlert("error", "该搜索结果的标的信息不完整，无法加载图表。");
+      return;
+    }
+    state.stock = {
+      market: market,
+      code: code,
+      name: name,
+      currency: currency
+    };
+    input("searchInput").value = code + " " + name;
+    closeList();
+
+    apiPost("/search-history", {
+      clientId: state.clientId,
+      market: market,
+      code: code,
+      name: name
+    })
+      .then(function () { return loadHistory(); })
+      .catch(function (err) {
+        // 历史写入失败不影响主流程, 但必须留下日志(不允许静默吞异常)
+        logError("history.write-failed", err, { code: code, market: market });
+      });
+
+    loadChart();
+  }
+
+  /* ---------------------------------------------------------- 搜索历史 */
+
+  /**
+   * 拉取并渲染搜索历史。
+   * @returns {Promise<void>} 完成即 resolve(失败也已降级为空列表)
+   */
+  function loadHistory() {
+    return apiGet("/search-history", { clientId: state.clientId, limit: HISTORY_DISPLAY })
+      .then(function (data) { renderHistory(readItems(data)); })
+      .catch(function (err) {
+        logError("history.load-failed", err, {});
+        renderHistory([]);
+      });
+  }
+
+  /**
+   * 渲染搜索历史快捷按钮。
+   *
+   * @param {Array<Record<string, unknown>>} items 历史条目
+   * @returns {void}
+   */
+  function renderHistory(items) {
+    var wrap = el("historyItems");
+    if (!items.length) {
+      wrap.innerHTML = '<span class="history-empty">暂无记录</span>';
+      return;
+    }
+    wrap.innerHTML = items.map(function (it, i) {
+      return '<button type="button" class="history-chip" data-index="' + i + '">' +
+             esc(it["name"]) + '<span class="code">' + esc(it["code"]) + "</span></button>";
+    }).join("");
+    Array.from(wrap.querySelectorAll(".history-chip")).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var index = Number(btn.getAttribute("data-index"));
+        var item = items[index];
+        if (item) selectStock(item);
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------ 时间范围 */
+
+  /** 绑定时间范围与查询按钮。
+   *  @returns {void}
+   */
+  function bindTimeControls() {
+    var startEl = input("startDate");
+    var endEl = input("endDate");
+
+    startEl.addEventListener("change", function () {
+      state.start = startEl.value;
+      clearQuickActive();
+    });
+    endEl.addEventListener("change", function () {
+      state.end = endEl.value;
+      clearQuickActive();
+    });
+
+    Array.from(el("quickRanges").querySelectorAll(".chip")).forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        var years = Number(chip.getAttribute("data-years"));
+        applyQuickRange(years);
+      });
+    });
+
+    el("queryBtn").addEventListener("click", function () {
+      if (!state.stock) {
+        showAlert("warn", "请先在上方搜索并选择一只股票。");
+        return;
+      }
+      loadChart();
+    });
+  }
+
+  /**
+   * 应用 N 年快捷区间（默认单位：年）。
+   *
+   * @param {number} years 年数
+   * @returns {void}
+   */
+  function applyQuickRange(years) {
+    var end = new Date();
+    var start = new Date();
+    start.setFullYear(start.getFullYear() - years);
+    state.activeYears = years;
+    state.start = isoDate(start);
+    state.end = isoDate(end);
+    input("startDate").value = state.start;
+    input("endDate").value = state.end;
+    markQuickActive(years);
+    if (state.stock) loadChart();
+  }
+
+  /**
+   * 标记当前快捷区间。
+   * @param {number} years 年数
+   * @returns {void}
+   */
+  function markQuickActive(years) {
+    Array.from(el("quickRanges").querySelectorAll(".chip")).forEach(function (chip) {
+      chip.classList.toggle("is-active", Number(chip.getAttribute("data-years")) === years);
+    });
+  }
+
+  /** 清除快捷区间选中态。
+   *  @returns {void}
+   */
+  function clearQuickActive() {
+    state.activeYears = null;
+    Array.from(el("quickRanges").querySelectorAll(".chip")).forEach(function (chip) {
+      chip.classList.remove("is-active");
+    });
+  }
+
+  /* ------------------------------------------------------------ 指标切换 */
+
+  /**
+   * 判断字符串是否为合法指标标识。
+   *
+   * @param {string|null} value 待判断值
+   * @returns {value is import("./chart/types.js").MetricId} 是否合法
+   */
+  function isMetricId(value) {
+    return value === METRIC.PRICE || value === METRIC.PE || value === METRIC.PB;
+  }
+
+  /** 绑定指标按钮。
+   *  @returns {void}
+   */
+  function bindMetricButtons() {
+    Array.from(el("metricButtons").querySelectorAll(".metric-btn")).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var raw = btn.getAttribute("data-metric");
+        if (!isMetricId(raw)) {
+          logError("chart.metric-invalid", new Error("按钮上的 data-metric 取值非法"), { value: raw });
+          return;
+        }
+        if (raw === state.activeMetric) return;
+        applyMetric(raw, true);
+      });
+    });
+  }
+
+  /**
+   * 切换激活指标并重绘。
+   *
+   * @param {import("./chart/types.js").MetricId} metric 目标指标
+   * @param {boolean} smooth 是否使用合并更新(切换指标时必须, 否则会闪屏)
+   * @returns {void}
+   */
+  function applyMetric(metric, smooth) {
+    state.activeMetric = metric;
+    paintMetricButtons();
+    log("info", "chart.metric-changed", { metric: metric });
+    // 估值带随响应一次下发(含三个指标), 切换按钮只需重绘, 不重新请求
+    if (state.payload) renderChart(state.payload, smooth);
+  }
+
+  /** 同步按钮选中态。
+   *  @returns {void}
+   */
+  function paintMetricButtons() {
+    Array.from(el("metricButtons").querySelectorAll(".metric-btn")).forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-metric") === state.activeMetric);
+    });
+  }
+
+  /**
+   * 重置为默认激活指标（股价）。
+   *
+   * 需求: 切换股票 / 复权方式 / 时间范围时都重置。这三个操作最后都会走到
+   * loadChart, 因此重置统一放在 loadChart 入口, 避免将来新增入口时漏掉。
+   *
+   * @returns {void}
+   */
+  function resetActiveMetric() {
+    if (state.activeMetric === DEFAULT_METRIC) return;
+    state.activeMetric = DEFAULT_METRIC;
+    paintMetricButtons();
+    log("info", "chart.metric-reset", { metric: DEFAULT_METRIC });
+  }
+
+  /* --------------------------------------------------------------- 图表 */
+
+  /** 初始化 ECharts 实例。
+   *  @returns {void}
+   */
+  function initChart() {
+    state.chart = echarts.init(el("chart"), null, { renderer: "canvas" });
+    window.addEventListener("resize", function () {
+      if (state.chart) state.chart.resize();
+    });
+  }
+
+  /**
+   * 拉取图表数据并渲染。
+   *
+   * @returns {void}
+   */
+  function loadChart() {
+    if (!state.stock) return;
+    // 切换股票 / 复权 / 时间范围都会走到这里 —— 统一重置激活指标
+    resetActiveMetric();
+    if (!state.start || !state.end) applyQuickRange(state.activeYears || 3);
+
+    setLoading(true);
+    hideAlert();
+
+    var s = state.stock;
+    var requestId = s.market + "/" + s.code;
+    apiGet("/stocks/" + s.market + "/" + s.code + "/valuation-chart", {
+      start: state.start,
+      end: state.end,
+      adjust: state.adjust,
+      activeMetric: state.activeMetric,
+      bandMethod: "QUANTILE",
+      highPercentile: 0.8,
+      lowPercentile: 0.2,
+      tzOffsetMinutes: tzOffsetMinutes()
+    })
+      .then(function (data) {
+        // 响应结构必须先过校验: 脏数据在入口暴露, 不会带着 null 走到渲染层
+        var payload = validateChartPayload(data);
+        state.payload = payload;
+        setLoading(false);
+        renderHeader(payload);
+        renderMeta(payload.meta);
+        renderWarnings(payload.meta, payload.bands);
+        renderChart(payload, false);
+        log("info", "chart.loaded", {
+          symbol: requestId,
+          points: payload.points.length,
+          metric: state.activeMetric
+        });
+      })
+      .catch(function (err) {
+        setLoading(false);
+        state.payload = null;
+        el("chartEmpty").hidden = false;
+        logError("chart.load-failed", err, { symbol: requestId });
+        showAlert("error", humanizeError(err));
+      });
+  }
+
+  /**
+   * 切换加载态。
+   * @param {boolean} on 是否显示加载中
+   * @returns {void}
+   */
+  function setLoading(on) {
+    el("chartLoading").hidden = !on;
+    if (on) el("chartEmpty").hidden = true;
+  }
+
+  /**
+   * 渲染图表头部。
+   *
+   * @param {import("./chart/types.js").ChartPayload} payload 已校验响应
+   * @returns {void}
+   */
+  function renderHeader(payload) {
+    var s = payload.stock;
+    var marketLabel = s.market === "HK" ? "港股" : "A股";
+    el("chartStockName").textContent = s.name + "（" + s.code + "）";
+    el("chartStockMeta").textContent =
+      marketLabel + " · " + s.currency + " · " + state.start + " ~ " + state.end;
+    el("chartEmpty").hidden = true;
+  }
+
+  /**
+   * 渲染口径信息条。
+   *
+   * @param {import("./chart/types.js").ChartMeta} meta 元信息
+   * @returns {void}
+   */
+  function renderMeta(meta) {
+    var chips = [
+      ["复权", meta.adjustLabel],
+      ["PE口径", meta.peDefinition],
+      ["PB口径", meta.pbDefinition],
+      ["估值线", "分位法 P" + percentileText(meta.highPercentile, 80) +
+                 "/P50/P" + percentileText(meta.lowPercentile, 20)],
+      ["粒度", "PE " + granLabel(meta.peGranularity) + " · PB " + granLabel(meta.pbGranularity)],
+      ["来源", sourceLabel(meta.source)],
+      ["缓存", meta.fromCache ? "命中" : "回源"],
+      ["最新数据日", meta.dataDate || "—"]
+    ];
+    var html = chips.map(function (kv) {
+      return '<span class="kv"><span class="k">' + esc(kv[0]) + '</span><span class="v">' +
+             esc(kv[1]) + "</span></span>";
+    }).join("");
+    if (meta.isSample) {
+      html += '<span class="badge badge--sample">示例数据（非真实行情）</span>';
+    }
+    var box = el("chartsMeta");
+    box.innerHTML = html;
+    box.hidden = false;
+  }
+
+  /**
+   * 把分位字符串转成百分数文案。
+   *
+   * @param {string|null|undefined} raw 分位原始值, 如 "0.8"
+   * @param {number} fallback 缺省时的百分数
+   * @returns {string} 百分数文案
+   */
+  function percentileText(raw, fallback) {
+    if (raw === null || raw === undefined || raw === "") return String(fallback);
+    var n = Number(raw);
+    if (!Number.isFinite(n)) return String(fallback);
+    return String(Math.round(n * 100));
+  }
+
+  /**
+   * 数据粒度文案。
+   * @param {string|undefined} g 粒度标识
+   * @returns {string} 中文文案
+   */
+  function granLabel(g) {
+    return g === "REPORT_PERIOD" ? "报告期" : "日频";
+  }
+
+  /**
+   * 数据来源文案。
+   * @param {string|undefined} src 来源标识
+   * @returns {string} 中文文案
+   */
+  function sourceLabel(src) {
+    /** @type {Record<string, string>} 数据源标识 -> 中文文案 */
+    // tencent 是东财 K 线被上游拦截时的**备用价格来源**（见后端
+    // datasource/eastmoney.py 的 _TENCENT_KLINE_URL）。来源串形如
+    // "tencent:kline+eastmoney:valuation"，取 ":" 前一段作为 key。
+    var map = { eastmoney: "东方财富公开接口", sample: "内置示例数据",
+                gfskills: "广发证券 GF Skills", tencent: "腾讯财经公开接口" };
+    // split 在严格模式下返回 string|undefined, 兜底成空串后再作为下标使用。
+    var key = String(src || "").split(":")[0] || "";
+    return map[key] || src || "—";
+  }
+
+  /**
+   * 渲染数据源层面的告警(与当前激活指标无关, 覆盖三个指标)。
+   *
+   * @param {import("./chart/types.js").ChartMeta} meta 元信息
+   * @param {import("./chart/types.js").BandSet} bands 估值带集合
+   * @returns {void}
+   */
+  function renderWarnings(meta, bands) {
+    var msgs = [];
+    if (meta.isSample) {
+      msgs.push("当前为内置示例数据，非真实行情，请勿用于任何投资判断。");
+    }
+    if (meta.peGranularity === "UNAVAILABLE" && meta.pbGranularity === "UNAVAILABLE") {
+      msgs.push("该标的暂无公开的 PE/PB 历史序列，图中仅显示股价；PE/PB 为空不补零。");
+    } else {
+      if (meta.peGranularity === "REPORT_PERIOD") {
+        msgs.push("该标的 PE 仅有报告期数据，非报告期交易日为空白点，未做插值。");
+      }
+      if (meta.peGranularity === "UNAVAILABLE") {
+        msgs.push("该标的 PE 暂无可用数据。");
+      }
+      if (meta.pbGranularity === "REPORT_PERIOD") {
+        msgs.push("该标的 PB 仅有报告期数据，非报告期交易日为空白点，未做插值。");
+      }
+      if (meta.pbGranularity === "UNAVAILABLE") {
+        msgs.push("该标的 PB 暂无可用数据。");
+      }
+    }
+    if (bands.pe.sampleSize === 0) {
+      msgs.push("PE 区间内无有效正样本（可能为亏损股），未计算 PE 估值线。");
+    }
+    if (bands.pb.sampleSize === 0) {
+      msgs.push("PB 区间内无有效正样本，未计算 PB 估值线。");
+    }
+    if (msgs.length) showAlert("warn", msgs.join(" "));
+  }
+
+  /**
+   * 渲染图表。
+   *
+   * @param {import("./chart/types.js").ChartPayload} payload 已校验响应
+   * @param {boolean} smooth true 时用合并更新(切换指标: Y 轴范围与折线样式平滑过渡);
+   *                         false 时整体重建(换股票/换区间: 横轴都变了, 重建更干净)
+   * @returns {void}
+   */
+  function renderChart(payload, smooth) {
+    if (!state.chart) return;
+    var chartState = describeChartState(payload, state.activeMetric);
+    var option = buildChartOption(payload, state.activeMetric);
+    state.chart.setOption(option, { notMerge: !smooth });
+    renderChartOverlay(chartState);
+  }
+
+  /**
+   * 更新图表上的角标与空态提示。
+   *
+   * @param {import("./chart/option.js").ChartState} chartState 图表状态
+   * @returns {void}
+   */
+  function renderChartOverlay(chartState) {
+    var hint = el("metricHint");
+    hint.innerHTML = "";
+    var main = document.createElement("span");
+    main.className = "metric-hint__main";
+    main.textContent = chartState.hint;
+    hint.appendChild(main);
+
+    if (chartState.noBand) {
+      var warn = document.createElement("span");
+      warn.className = "metric-hint__warn";
+      warn.textContent = TEXT.noBand;
+      hint.appendChild(warn);
+    }
+
+    // 参考折线是按各自区间缩放画出来的, 与左侧刻度不同量纲。只要图上真有参考
+    // 折线就必须说明这一点, 否则用户会把三条线的相对高度当成同一套刻度来读。
+    if (chartState.referenceCount > 0) {
+      var note = document.createElement("span");
+      note.className = "metric-hint__note";
+      note.textContent = TEXT.referenceNote;
+      hint.appendChild(note);
+    }
+    hint.hidden = false;
+
+    // 「该指标暂无数据」用居中提示, 但必须 pointer-events:none ——
+    // 另外两条折线仍要能悬停读取真实数值。
+    var noData = el("chartNoData");
+    noData.textContent = TEXT.noData;
+    noData.hidden = !chartState.noData;
+
+    log("info", "chart.rendered", {
+      metric: state.activeMetric,
+      series: chartState.lineCount + chartState.bandCount,
+      lineCount: chartState.lineCount,
+      referenceCount: chartState.referenceCount,
+      bandCount: chartState.bandCount,
+      noData: chartState.noData,
+      noBand: chartState.noBand
+    });
+  }
+
+  /* ---------------------------------------------------------- 占位交互 */
+
+  /** 绑定占位交互。
+   *  @returns {void}
+   */
+  function bindPlaceholders() {
+    // 顶部 Tab：基金为占位
+    Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        if (tab.classList.contains("is-placeholder")) {
+          showAlert("info", "基金模块本期仅占位，暂未开放。当前迭代只实现股票模块的股价 / PE / PB 绘图。");
+        }
+      });
+    });
+
+    // 左下角设置按钮为占位
+    el("settingsBtn").addEventListener("click", function () {
+      showAlert("info", "设置功能暂未开放。");
+    });
+
+    // 左侧二级菜单中已禁用项
+    Array.from(document.querySelectorAll(".menu-item.is-disabled")).forEach(function (item) {
+      item.addEventListener("click", function (e) {
+        e.preventDefault();
+        showAlert("info", "该功能暂未开放。");
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------ 启动 */
+
+  /**
+   * 全局异常兜底。
+   *
+   * 目的是让「没被 catch 到的异常」也留下结构化日志, 而不是只出现在控制台的
+   * 一行红字里。注意这里不吞异常: 记录之后不再做任何"修复"动作。
+   *
+   * @returns {void}
+   */
+  function bindGlobalErrorLogging() {
+    window.addEventListener("error", function (event) {
+      logError("window.error", /** @type {unknown} */ (event.error), {
+        message: event.message,
+        line: event.lineno
+      });
+    });
+    window.addEventListener("unhandledrejection", function (event) {
+      logError("window.unhandledrejection", /** @type {unknown} */ (event.reason), {});
+    });
+  }
+
+  /** 启动应用。
+   *  @returns {void}
+   */
+  function init() {
+    bindGlobalErrorLogging();
+    state.clientId = getClientId();
+    state.adjust = select("adjustSelect").value;
+    state.activeMetric = DEFAULT_METRIC;
+    paintMetricButtons();
+
+    select("adjustSelect").addEventListener("change", function () {
+      state.adjust = select("adjustSelect").value;
+      log("info", "chart.adjust-changed", { adjust: state.adjust });
+      if (state.stock) loadChart();
+    });
+
+    initChart();
+    bindSearch();
+    bindTimeControls();
+    bindMetricButtons();
+    bindPlaceholders();
+
+    applyQuickRange(3);   // 默认 3 年
+    loadHistory();
+
+    log("info", "app.started", {
+      clientIdPrefix: state.clientId.slice(0, 8),
+      metric: state.activeMetric,
+      bandKinds: BAND_KINDS.join(",")
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

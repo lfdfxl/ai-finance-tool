@@ -1,0 +1,73 @@
+# ===========================================================================
+# AI 金融数据工具 · Git 忽略规则
+# 仓库根 = ai-finance-tool/
+#
+# 原则: 只入库"别人 clone 后能重建环境并跑起来"的东西。
+#       依赖靠 pip 重建、数据靠回源重建, 因此虚拟环境与数据库一律不入库。
+# ===========================================================================
+
+# ----- Python 虚拟环境 -----
+# .venv.*/ 一并覆盖历史上遗留的 .venv.broken-<时间戳>/ 备份目录
+.venv/
+.venv.*/
+venv/
+env/
+ENV/
+
+# ----- Python 编译产物与构建缓存 -----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ----- 测试与静态检查缓存 -----
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.pytest_temp/
+
+# ----- 配置与机密 -----
+# .env 是本机实际生效配置, 本文件头部即写明"不入库"; 新人从 .env.example 派生。
+.env
+.env.local
+.env.*.local
+
+# ----- 数据库 (SQLite) -----
+# 必须连 WAL/SHM 一起忽略: 只忽略 .db 而漏掉 -wal, 会出现
+# "库文件很小但数据在 -wal 里"的半截状态, clone 下来数据对不上。
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+# ----- 运行时产物 -----
+logs/
+*.log
+.run/
+.tmp/
+.tmp-scratch/
+*.pid
+
+# ----- 前端 -----
+node_modules/
+# 注意: frontend/vendor/ 必须入库! 零构建前端靠它运行, 切勿加入忽略列表。
+
+# ----- 编辑器 / 操作系统 -----
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini

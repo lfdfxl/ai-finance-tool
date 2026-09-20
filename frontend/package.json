@@ -1,0 +1,11 @@
+{
+  "name": "ai-finance-tool-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "前端为零构建静态资源，运行时不需要任何 npm 依赖。此文件只做两件事：让 Node 以 ES module 解析 assets/ 下的模块，并提供单元测试入口。",
+  "scripts": {
+    "test": "node --test tests/",
+    "typecheck": "tsc -p jsconfig.json"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  // 对已有 JS 做 TypeScript 严格检查（--noEmit，不产出、不引入构建步骤）。
+  // 检查范围只含 assets/ 下的前端源码：
+  //   - vendor/ 是第三方压缩包，检查它只会刷屏；
+  //   - tests/ 需要 node 内置模块的类型声明，而项目刻意不装任何依赖，
+  //     因此测试文件不在 tsc 范围内（由 node --test 在运行时把关）。
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "checkJs": true,
+    "allowJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitAny": true,
+    "noImplicitThis": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["assets/**/*.js", "types/**/*.d.ts"],
+  "exclude": ["vendor", "tests", "node_modules"]
+}

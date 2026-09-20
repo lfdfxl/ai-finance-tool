@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI金融数据工具 · 股价 / PE / PB 绘图</title>
+  <link rel="stylesheet" href="/assets/app.css" />
+</head>
+<body>
+  <!-- ===================================================================
+       AI金融数据工具 —— 本期范围：股票模块 → 股价 / PE / PB 绘图
+       作者: WorkBuddy   更新时间: 2026-09-16
+       说明: 单页应用，无框架依赖，仅使用本地 vendor 的 ECharts 与 decimal.js。
+             金额/价格/PE/PB 全程用 decimal.js 处理，不直接做浮点运算。
+
+             三条折线各挂自己的 Y 轴（股价 / PE / PB 各一根），因此量纲相差一到
+             两个数量级时三条线的走势都看得清。但**任一时刻只有激活指标那根轴
+             可见**，也就是图上只有一套权威刻度；另外两条压成灰色低透明度参考线，
+             按各自区间缩放。只有激活指标的三条估值线（P80/P50/P20）会绘制。
+             app.js 以 ES module 加载（下方 type="module"），图表计算逻辑在
+             assets/chart/ 下，为可单测的纯函数。
+       =================================================================== -->
+
+  <div class="app">
+    <!-- 顶部栏：品牌 + 一级 Tab -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">AF</span>
+        <span class="brand-text">AI金融数据工具</span>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="模块切换">
+        <button class="tab is-active" role="tab" aria-selected="true" data-tab="stock">股票</button>
+        <button class="tab is-placeholder" role="tab" aria-selected="false" data-tab="fund"
+                title="基金模块本期仅占位，暂未开放">
+          基金
+          <span class="tag-soon">占位</span>
+        </button>
+      </nav>
+    </header>
+
+    <div class="body">
+      <!-- 左侧菜单 -->
+      <aside class="sidebar">
+        <nav class="menu" aria-label="股票模块菜单">
+          <p class="menu-title">股票</p>
+          <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">
+            <span class="menu-dot"></span>股价 / PE / PB 绘图
+          </button>
+          <button class="menu-item is-disabled" disabled title="本期未开放">财务概览</button>
+          <button class="menu-item is-disabled" disabled title="本期未开放">同业对比</button>
+        </nav>
+
+        <!-- 左下角：设置按钮占位 -->
+        <div class="sidebar-foot">
+          <button id="settingsBtn" class="settings-btn" type="button" aria-haspopup="dialog">
+            <span aria-hidden="true">⚙</span> 设置
+          </button>
+        </div>
+      </aside>
+
+      <!-- 主内容区 -->
+      <main class="content">
+        <!-- 工具条：搜索 + 口径 + 时间 -->
+        <section class="toolbar card">
+          <div class="toolbar-row">
+            <!-- 搜索框（A股/港股，代码/名称/拼音首字母） -->
+            <div class="search" id="searchBox">
+              <label class="field-label" for="searchInput">证券搜索</label>
+              <div class="search-input-wrap">
+                <input id="searchInput" class="search-input" type="text" autocomplete="off"
+                       placeholder="输入代码 / 名称 / 拼音首字母，如 600519、招商银行、ZSYH"
+                       aria-autocomplete="list" aria-controls="searchList" aria-expanded="false" />
+                <select id="marketSelect" class="market-select" aria-label="市场筛选">
+                  <option value="ALL">全部市场</option>
+                  <option value="A_SHARE">A股</option>
+                  <option value="HK">港股</option>
+                </select>
+              </div>
+              <ul id="searchList" class="search-list" role="listbox" hidden></ul>
+            </div>
+
+            <!-- 复权口径 -->
+            <div class="control-group">
+              <label class="field-label" for="adjustSelect">复权方式</label>
+              <select id="adjustSelect" class="select">
+                <option value="QFQ" selected>前复权</option>
+                <option value="NONE">不复权（除权价）</option>
+                <option value="HFQ">后复权</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toolbar-row toolbar-row--time">
+            <div class="control-group">
+              <span class="field-label">时间范围</span>
+              <div class="date-range">
+                <input id="startDate" class="date-input" type="date" aria-label="起始日期" />
+                <span class="date-sep">至</span>
+                <input id="endDate" class="date-input" type="date" aria-label="结束日期" />
+              </div>
+            </div>
+            <div class="control-group">
+              <span class="field-label">快捷区间（年）</span>
+              <div class="quick-ranges" id="quickRanges" role="group" aria-label="快捷时间区间">
+                <button class="chip" data-years="1" type="button">1年</button>
+                <button class="chip" data-years="2" type="button">2年</button>
+                <button class="chip" data-years="3" type="button">3年</button>
+                <button class="chip" data-years="4" type="button">4年</button>
+                <button class="chip" data-years="5" type="button">5年</button>
+                <button class="chip" data-years="7" type="button">7年</button>
+                <button class="chip" data-years="10" type="button">10年</button>
+              </div>
+            </div>
+            <button id="queryBtn" class="btn-primary" type="button">查询</button>
+          </div>
+
+          <!-- 搜索历史：去重后保留 20 条，全部展示（3 行排布，见 app.css） -->
+          <div class="history" id="historyWrap">
+            <span class="history-label">最近搜索</span>
+            <div class="history-items" id="historyItems">
+              <span class="history-empty">暂无记录</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 提示条 -->
+        <div id="alertBar" class="alert" hidden></div>
+
+        <!-- 图表区 -->
+        <section class="chart-panel card">
+          <div class="chart-head">
+            <div class="chart-title">
+              <h1 id="chartStockName">请先搜索并选择一只股票</h1>
+              <p id="chartStockMeta" class="chart-sub">支持 A股 / 港股 · 数据仅供参考</p>
+            </div>
+
+            <!-- 指标切换按钮：切换 Y 轴数值体系，并只显示当前指标的三条估值线。
+                 默认激活「股价」（切换股票/复权/时间范围后由 app.js 重置回它）。 -->
+            <div class="metric-buttons" id="metricButtons" role="group" aria-label="指标切换">
+              <button class="metric-btn is-active" data-metric="PRICE" type="button">股价</button>
+              <button class="metric-btn" data-metric="PE" type="button">PE</button>
+              <button class="metric-btn" data-metric="PB" type="button">PB</button>
+            </div>
+          </div>
+
+          <div class="charts-meta" id="chartsMeta" hidden></div>
+
+          <div class="chart-box">
+            <div id="chart" class="chart" role="img"
+                 aria-label="股价、PE、PB 三条折线图，每条线各自按自身区间缩放；纵轴刻度与范围只随当前选中指标切换（另两条曲线的纵轴不可见），当前指标另有三条 P80/P50/P20 估值线，悬停可同时读取三个指标的真实数值"></div>
+
+            <!-- 角落角标：当前激活指标与单位（如「当前指标：PE（TTM）」）。
+                 文案由 app.js 从 constants.TEXT 写入，此处不放默认文字以免两处不一致。 -->
+            <div id="metricHint" class="metric-hint" hidden></div>
+
+            <!-- 当前激活指标在范围内没有可用数据时的居中提示。
+                 必须 pointer-events:none：另外两条参考折线仍要能悬停读取真实数值。 -->
+            <div id="chartNoData" class="chart-nodata" hidden></div>
+
+            <div id="chartEmpty" class="chart-empty">
+              <p>输入代码或名称，选择时间范围后点击「查询」</p>
+            </div>
+            <div id="chartLoading" class="chart-loading" hidden>
+              <span class="spinner" aria-hidden="true"></span> 加载中…
+            </div>
+          </div>
+        </section>
+
+        <!-- 常驻免责声明 -->
+        <footer class="disclaimer" id="disclaimer">
+          数据仅供参考，不构成投资建议。行情可能延迟。
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- vendor 先以传统脚本加载并挂全局（echarts / Decimal）；
+       app.js 是 ES module，模块脚本天然 defer，因此一定在两个全局就绪之后才执行。 -->
+  <script src="/vendor/echarts.min.js"></script>
+  <script src="/vendor/decimal.min.js"></script>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>

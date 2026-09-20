@@ -1,0 +1,99 @@
+"""依赖注入容器。
+
+用途: 集中构造并持有进程级单例（数据库、数据源注册表、各业务服务），
+      并通过 FastAPI 依赖函数向下层提供。
+模块: deps
+作者: WorkBuddy
+创建/更新/update: 2026-09-15
+依赖: fastapi, app.config, app.db.session, app.datasource.registry
+"""
+
+from __future__ import annotations
+
+from typing import Iterator, Optional
+
+from fastapi import Request
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.datasource.registry import ProviderRegistry
+from app.db.session import Database
+from app.service.chart_service import ChartService
+from app.service.history_service import SearchHistoryService
+from app.service.search_service import SearchService
+
+
+class Container:
+    """进程级依赖容器。
+
+    在 FastAPI lifespan 启动阶段构造，关闭阶段释放。
+
+    Attributes:
+        settings: 配置。
+        db: 数据库容器。
+        registry: 数据源注册表。
+        search_service: 搜索服务。
+        history_service: 搜索历史服务。
+        chart_service: 图表服务。
+    """
+
+    def __init__(
+        self,
+        settings: Optional[Settings] = None,
+        database: Optional[Database] = None,
+        registry: Optional[ProviderRegistry] = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.db = database or Database(self.settings)
+        self.registry = registry or ProviderRegistry(self.settings)
+        self.search_service = SearchService(self.registry)
+        self.history_service = SearchHistoryService(self.settings.search_history_limit)
+        self.chart_service = ChartService(self.registry, self.settings)
+
+    def close(self) -> None:
+        """释放资源。"""
+        self.registry.close()
+        self.db.dispose()
+
+
+def get_container(request: Request) -> Container:
+    """从应用状态取出容器。
+
+    Args:
+        request: FastAPI 请求对象。
+
+    Returns:
+        Container 实例。
+    """
+    return request.app.state.container
+
+
+def get_session(request: Request) -> Iterator[Session]:
+    """每请求一个会话，自动提交/回滚/关闭。
+
+    写操作在请求级别构成一个事务：正常结束提交，异常回滚。
+
+    Args:
+        request: FastAPI 请求对象。
+
+    Yields:
+        Session: ORM 会话。
+
+    Example:
+        >>> def endpoint(session: Session = Depends(get_session)): ...  # doctest: +SKIP
+    """
+    container: Container = request.app.state.container
+    session = container.db.session()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def get_request_id(request: Request) -> str:
+    """取出当前请求的 requestId。"""
+    return getattr(request.state, "request_id", "-")

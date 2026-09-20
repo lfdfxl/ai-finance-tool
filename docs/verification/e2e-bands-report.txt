@@ -1,0 +1,30 @@
+activeMetric=PE
+bands type=dict
+bands keys=['pb', 'pe', 'price']
+{
+  "price": {
+    "high": "1490.4200",
+    "avg": "1397.5000",
+    "low": "1333.2600",
+    "sampleSize": 656,
+    "filteredOut": 0
+  },
+  "pe": {
+    "high": "24.1608",
+    "avg": "21.5861",
+    "low": "19.9157",
+    "sampleSize": 655,
+    "filteredOut": 1
+  },
+  "pb": {
+    "high": "8.4774",
+    "avg": "7.6735",
+    "low": "6.8889",
+    "sampleSize": 655,
+    "filteredOut": 1
+  }
+}
+
+stock={"market": "A_SHARE", "code": "600519", "name": "贵州茅台", "currency": "CNY"}
+meta={"adjust": "QFQ", "adjustLabel": "前复权", "bandMethod": "QUANTILE", "highPercentile": "0.8", "lowPercentile": "0.2", "peDefinition": "TTM", "pbDefinition": "MRQ", "priceField": "adjusted_close", "source": "eastmoney:kline+eastmoney:valuation", "sources": {"price": "eastmoney:kline+eastmoney:valuation", "pe": "eastmoney:kline+eastmoney:valuation", "pb": "eastmoney:kline+eastmoney:valuation"}, "isSample": false, "peGranularity": "DAILY", "pbGranularity": "DAILY", "fromCache": true, "tzOffsetMinutes": 480, "dataDate": "2026-09-15"}
+disclaimer 非空=True

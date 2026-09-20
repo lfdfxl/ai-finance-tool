@@ -1,0 +1,608 @@
+/* ===========================================================================
+   AI金融数据工具 —— 样式
+   作者: WorkBuddy   更新时间: 2026-09-15
+   说明: 浅色主题。配色遵循 A 股习惯（涨红跌绿），
+         图表折线固定色：股价蓝 / PE 橙 / PB 紫（仅当前激活指标使用本色，
+         未激活折线由图表侧压成灰色低透明度）；
+         估值线：高估红虚线 / 平均灰虚线 / 低估绿虚线（与折线图例区分）。
+   =========================================================================== */
+
+:root {
+  /* 底色与层次 */
+  --bg:            #f5f7fa;
+  --surface:       #ffffff;
+  --surface-2:     #fafbfc;
+  --border:        #e3e8ef;
+  --border-strong: #cdd5e0;
+
+  /* 文本 */
+  --text:    #1f2733;
+  --text-2:  #5b6676;
+  --text-3:  #8b96a5;
+
+  /* 主色 */
+  --primary:      #2b6cb0;
+  --primary-weak: #e8f1fa;
+
+  /* 指标色（与图表一致） */
+  --c-price: #2f6fed;  /* 股价 蓝 */
+  --c-pe:    #e8890c;  /* PE  橙 */
+  --c-pb:    #8b5cf6;  /* PB  紫 */
+
+  /* 估值线 */
+  --c-high: #e5484d;   /* 高估 红 */
+  --c-avg:  #8b96a5;   /* 平均 灰 */
+  --c-low:  #16a34a;   /* 低估 绿 */
+
+  /* 涨跌（A股习惯） */
+  --up:   #e5484d;
+  --down: #16a34a;
+
+  --radius:   10px;
+  --radius-s: 6px;
+  --shadow:   0 1px 2px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .06);
+  --font: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+
+/* [hidden] 必须真正隐藏：下方 .chart-loading/.charts-meta 等类显式声明了 display:flex，
+   作者样式优先级高于 UA 样式表中的 [hidden]{display:none}，若不强制覆盖，隐藏元素会常驻显示。 */
+[hidden] { display: none !important; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font-family: inherit; font-size: inherit; cursor: pointer; }
+input, select { font-family: inherit; font-size: inherit; color: var(--text); }
+
+/* ------------------------------------------------------------------ 布局 */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  height: 56px;
+  padding: 0 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+.brand { display: flex; align-items: center; gap: 10px; }
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px; height: 28px;
+  border-radius: var(--radius-s);
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: .5px;
+}
+
+.brand-text { font-weight: 600; font-size: 15px; }
+
+.tabs { display: flex; gap: 4px; }
+
+.tab {
+  position: relative;
+  padding: 7px 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.tab:hover:not(.is-placeholder) { background: var(--surface-2); }
+
+.tab.is-active {
+  background: var(--primary-weak);
+  border-color: #cfe3f7;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.tab.is-placeholder { color: var(--text-3); cursor: not-allowed; }
+
+.tag-soon {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef1f5;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.body { display: flex; flex: 1; align-items: stretch; }
+
+/* 左侧菜单 */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 216px;
+  flex: 0 0 216px;
+  padding: 16px 12px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.menu-title {
+  margin: 0 0 8px 10px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .4px;
+}
+
+.menu { display: flex; flex-direction: column; gap: 2px; }
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+}
+
+.menu-item:hover:not(.is-disabled) { background: var(--surface-2); }
+
+.menu-item.is-active {
+  background: var(--primary-weak);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.menu-item.is-disabled { color: #b6bfcc; cursor: not-allowed; }
+
+.menu-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .55;
+}
+
+.settings-btn {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--text-2);
+  text-align: left;
+}
+
+.settings-btn:hover { background: #f0f3f7; border-color: var(--border-strong); }
+
+/* 主内容 */
+.content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 20px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+/* ------------------------------------------------------------------ 工具条 */
+
+.toolbar { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+
+.toolbar-row { display: flex; gap: 20px; align-items: flex-end; flex-wrap: wrap; }
+.toolbar-row--time { align-items: flex-end; }
+
+.field-label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.control-group { display: flex; flex-direction: column; }
+
+/* 搜索 */
+.search { position: relative; flex: 1 1 380px; min-width: 280px; }
+
+.search-input-wrap { display: flex; gap: 8px; }
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.search-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(43, 108, 176, .12);
+}
+
+.market-select, .select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  outline: none;
+}
+
+.market-select:focus, .select:focus { border-color: var(--primary); }
+
+.search-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 6px 0 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, .12);
+}
+
+.search-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.search-list li:hover, .search-list li.is-focus { background: var(--primary-weak); }
+
+.search-list .opt-code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  min-width: 56px;
+}
+
+.search-list .opt-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.badge--a  { background: #e8f1fa; color: #2b6cb0; }
+.badge--hk { background: #f3ecfe; color: #7c3aed; }
+.badge--sample { background: #fff4e5; color: #b45309; border: 1px solid #fcd9a4; }
+
+/* 日期与快捷区间 */
+.date-range { display: flex; align-items: center; gap: 8px; }
+
+.date-input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  outline: none;
+}
+
+.date-input:focus { border-color: var(--primary); }
+.date-sep { color: var(--text-3); }
+
+.quick-ranges { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.chip {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 15px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  transition: all .15s;
+}
+
+.chip:hover { border-color: var(--primary); color: var(--primary); }
+
+.chip.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  font-weight: 500;
+}
+
+.btn-primary {
+  height: 36px;
+  padding: 0 22px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: var(--primary);
+  color: #fff;
+  font-weight: 500;
+  transition: background .15s;
+}
+
+.btn-primary:hover:not(:disabled) { background: #235a92; }
+.btn-primary:disabled { background: #b9c4d2; cursor: not-allowed; }
+
+/* 搜索历史 */
+.history {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  min-height: 34px;
+}
+
+.history-label { flex: 0 0 auto; color: var(--text-3); font-size: 12px; padding-top: 5px; }
+
+/* 搜索历史：固定 3 行，横向排满后换列（不用换行），最多铺下 20 条。
+   为什么用 grid + grid-auto-flow:column 而不是 flex-wrap + max-height：
+   后者的"3 行"取决于容器宽度和每个标签的宽度，窄屏会变成 2 行或 5 行；
+   这里的 3 行是结构性的（grid-template-rows 恒为 3 行），条数再多也只是
+   向右增加列，出现横向滚动，绝不会把工具栏撑高。 */
+.history-items {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  justify-content: start;
+  align-content: start;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.history-empty { color: var(--text-3); font-size: 13px; }
+
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.history-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-weak); }
+.history-chip .code { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); }
+
+/* 提示条 */
+.alert {
+  padding: 10px 14px;
+  border-radius: var(--radius-s);
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+
+.alert--info  { background: #eef4fb; border-color: #cfe3f7; color: #1f4f83; }
+.alert--warn  { background: #fff8ec; border-color: #fbe0b4; color: #8a5a06; }
+.alert--error { background: #fdeeee; border-color: #f6c9c9; color: #a12a2a; }
+
+/* ------------------------------------------------------------------ 图表 */
+
+.chart-panel { display: flex; flex-direction: column; padding: 16px; gap: 12px; }
+
+.chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.chart-title h1 { margin: 0; font-size: 17px; font-weight: 600; }
+
+.chart-sub {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+}
+
+.metric-buttons {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.metric-btn {
+  padding: 6px 18px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+  transition: all .15s;
+}
+
+.metric-btn:hover { color: var(--text); }
+
+.metric-btn.is-active {
+  background: var(--surface);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+
+/* 激活按钮用该指标自己的固定色，和图表里的折线颜色对应上，
+   用户不用看角标也能知道当前 Y 轴属于哪个指标。 */
+.metric-btn.is-active[data-metric="PRICE"] { color: var(--c-price); }
+.metric-btn.is-active[data-metric="PE"]    { color: var(--c-pe); }
+.metric-btn.is-active[data-metric="PB"]    { color: var(--c-pb); }
+
+/* 口径信息条 */
+.charts-meta {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.charts-meta .kv { display: inline-flex; gap: 5px; }
+.charts-meta .k { color: var(--text-3); }
+.charts-meta .v { font-family: var(--font-mono); color: var(--text); }
+
+.chart-box { position: relative; height: 460px; }
+
+.chart { width: 100%; height: 100%; }
+
+/* 角落角标：当前激活指标名称与单位（如「当前指标：PE（TTM）」）。
+   pointer-events:none —— 角标压在绘图区上，绝不能挡住折线的悬停。 */
+.metric-hint {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: 46%;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: rgba(255, 255, 255, .92);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: right;
+  pointer-events: none;
+}
+
+.metric-hint__main {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.metric-hint__warn { color: #8a5a06; }
+
+/* 参考折线说明：非激活指标按各自区间缩放，与左侧刻度不同量纲，必须讲明。 */
+.metric-hint__note { color: var(--text-3); font-size: 11.5px; }
+
+/* 当前激活指标无可用数据时的居中提示。
+   同样 pointer-events:none：另外两条参考折线仍要能悬停读取真实数值。 */
+.chart-nodata {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  padding: 6px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, .88);
+  color: var(--text-3);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.chart-empty, .chart-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 13.5px;
+}
+
+.chart-loading { background: rgba(255, 255, 255, .72); color: var(--text-2); }
+
+.spinner {
+  width: 20px; height: 20px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* 免责声明 */
+.disclaimer {
+  padding: 10px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* 响应式 */
+@media (max-width: 960px) {
+  .sidebar { display: none; }
+  .chart-box { height: 380px; }
+  .toolbar-row { gap: 12px; }
+  /* 窄屏下图例会换行，角标挪到底部，避免压住图例 */
+  .metric-hint { top: auto; bottom: 34px; }
+}

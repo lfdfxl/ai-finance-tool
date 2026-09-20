@@ -1,0 +1,1055 @@
+# AI 金融数据工具 · 本期交付说明
+
+> 本期范围：**股票模块 → 股价 / PE / PB 绘图**（基金、设置、交易、荐股、支付均未实现，仅占位）
+> 技术栈：Python 3.11+ / FastAPI / SQLAlchemy 2.0 / SQLite(WAL) / Pydantic v2 / pytest / 原生 JS + ECharts
+> 数据日期口径：以下所有实测结论采集于 **2026-09-15（UTC+8）**，行情可能延迟。
+
+---
+
+## 1. 技能与数据源调研报告
+
+### 1.1 可用技能（Skill / Connector）
+
+| 名称 | 类型 | 与本期范围的关系 | 结论 |
+| --- | --- | --- | --- |
+| `gfsecurities`（广发证券 MCP） | Connector（已连接） | 提供新闻、研报、行情排行、资金流向、个股/ETF 异动、热点专题、投研日历 | **可用于资讯与排行，但不提供「单只股票的日频股价 + PE/PB 历史序列」**，因此不能作为绘图主数据源 |
+| `gf_stock_f10` / `gf_stock_valuation` | 用户级 Skill | 公司基础信息、估值横向对比（当前值 + 分位） | 可做「同业估值对比」，**无历史时间序列**，本期未接入 |
+| `gf_lhb_list` / `gf_etf_rank` / `gf_etf_super_fund` / `gf_fund_invest` | 用户级 Skill | 龙虎榜 / ETF 排行 / 资金 / 定投回测 | 与「股票模块股价 PE PB 绘图」无关，本期未接入 |
+| `westock-data` / `neodata-financial-search` | 用户级 Skill | 通用金融数据检索 | 依赖平台账号与配额，本期未接入 |
+
+**结论**：本期绘图所需的「日频价格 + 日频 PE/PB 历史序列」在已连接的技能里没有现成能力，必须走公开行情接口，并设计**可降级的数据源链**。
+
+### 1.2 公开数据源实测结论（2026-09-15 实测）
+
+| 数据源 | 用途 | 实测结果 | 是否采用 |
+| --- | --- | --- | --- |
+| `searchapi.eastmoney.com/api/suggest/get` | 证券模糊搜索（代码/名称/拼音） | HTTP 200，返回 A 股与港股候选，含拼音字段 | ✅ 采用 |
+| `push2his.eastmoney.com/api/qt/stock/kline/get` | 日频 K 线（前复权 `fqt=1` / 不复权 `fqt=0` / 后复权 `fqt=2`） | HTTP 200，A 股与港股均可用 | ✅ 采用 |
+| `datacenter-web.eastmoney.com` · `RPT_VALUEANALYSIS_DET` | A 股日频 PE(TTM) / PB(MRQ) | HTTP 200，日频序列，字段完整 | ✅ 采用（**仅 A 股**） |
+| `RPT_HKF10_FN_MAININDICATOR` | 港股 PE/PB | ⚠️ **快照陷阱**：返回的 `PE_TTM` / `PB_TTM` 是「当前值重复填充到每一行历史」（00700.HK 2001—2026 每行都是 14.687 / 2.997），**不是时点序列** | ❌ **拒绝采用** |
+| 广发 GF Skills | 官方数据 | 需 API Key，且不提供历史日频序列 | ❌ 本期未启用（保留 provider 占位） |
+
+### 1.3 合规与诚实性口径（写入代码，不靠约定）
+
+1. **不伪造数据源**：港股 PE/PB 无公开历史序列 → 一律置空（`null`），并在 `meta.pbGranularity = UNAVAILABLE` 与响应 `warnings` 中显式说明，**不做插值、不做前向填充、不补零**。
+2. **降级必须显式**：上游全部不可用时才回退内置示例数据，响应置 `isSample=true`，前端强制显示「示例数据（非真实行情）」角标 + 顶部警示条。
+3. **来源可追溯**：`meta.sources` 逐字段标注实际生效来源（如 `eastmoney:kline+eastmoney:valuation`）。
+4. **密钥不入库**：`GF_SKILLS_APIKEY` 仅存进程环境，`repr`/日志脱敏为 `***`，不下发前端。
+
+---
+
+## 2. 需求澄清
+
+### 2.1 已确认结论（复述，避免歧义）
+
+| # | 不明确点 | 确认结论 |
+| --- | --- | --- |
+| 1 | 市场范围 | A 股（6 位代码）+ 港股（5 位代码），A 股计价 CNY、港股 HKD |
+| 2 | 复权口径 | 默认**前复权 QFQ**；可选 `NONE`（不复权/除权价）、`HFQ`（后复权） |
+| 3 | 估值口径 | PE 默认 **TTM**，PB 默认 **MRQ** |
+| 4 | 估值线算法 | 默认**分位数法**：低估 = P20、平均 = P50、高估 = P80（可调 `highPercentile` / `lowPercentile`） |
+| 5 | 亏损股 PE | 负值**不参与**分位计算（`filteredOut` 计数上报），但**图上原样显示**该点 |
+| 6 | 快速时间 | 1 / 2 / 3 / 4 / 5 / 7 / 10 年（默认 3 年） |
+| 7 | 登录 | **不做登录**。前端生成匿名 `clientId`（UUID4 存 `localStorage`）关联搜索历史 |
+| 8 | 存储 | 服务端 SQLite 本地文件，路径由 `DATABASE_URL` 配置，开启 **WAL** |
+| 9 | 数值精度 | 金额/价格/PE/PB 全程 **Decimal**，禁止浮点直接参与计算 |
+| 10 | 时间 | 存储 UTC，展示按客户端时区（`tzOffsetMinutes` 参数） |
+| 11 | 缓存 | 重复查询优先读服务端缓存（`meta.fromCache` 可见命中情况） |
+| 12 | 免责声明 | 页面**常驻**，不可关闭 |
+| 13 | 未开放功能 | 基金 / 设置 / 交易 / 荐股 / 支付 → 仅占位，不实现 |
+| 14 | PE/PB 与复权的关系 | PE/PB 由总市值决定，**与复权无关**；切换复权只影响价格线，估值带不变 |
+
+### 2.2 实现期新发现并已处理的边界（诚实披露）
+
+- **港股 PE/PB 无公开历史序列** → 置空并显式告警（见 1.2 / 1.3）。
+- **`daily_metrics` 唯一键不含 adjust 维度** → 该表固化为「`close_price` = 不复权、`adjusted_close` = 前复权」两个与请求无关的权威口径；`HFQ` 序列**不落库**（避免污染前复权口径），按需回源。
+- **示例数据的残留治理** → 见第 8.3 节「变更说明」，这是本期修复的 4 个真实缺陷中的 3 个。
+
+---
+
+## 3. 技术方案
+
+### 3.1 分层架构
+
+```
+controller  → 参数绑定 / DTO 校验 / 响应信封
+service     → 业务编排（标的解析 → 缓存判定 → 取数落库 → 分位计算 → 组装）
+repository  → 纯数据访问（幂等 upsert / 区间查询 / 缓存读写）
+domain      → 领域模型与算法（ORM 模型、分位算法、枚举、口径常量）
+datasource  → 外部数据源 Provider + 降级链（真实优先，示例兜底）
+dto         → 出参契约（严格校验，数值以字符串下发）
+```
+
+依赖方向单向向下：`controller → service → repository → domain`；`datasource` 通过 `registry` 注入 service，便于测试替换。
+
+### 3.2 关键设计决策
+
+| 决策 | 原因 |
+| --- | --- |
+| **Decimal 全链路**（含 SQLite 存储） | SQLite 无原生 DECIMAL，浮点会丢精度。自定义 `DecimalText(scale=6)` 以 TEXT 存储量化字符串，读取还原 Decimal；对外 `_s()` 量化到 4 位并**以字符串下发**，避免 JSON number → IEEE754 二次损失 |
+| **前端 `decimal.js` 二次防护** | 浏览器解析 JSON 时数字仍会变成 double，故服务端只发字符串，前端用 decimal.js 格式化 |
+| **分位数用线性插值** | `pos = (n-1) * p`，与 numpy `linear` / R `type=7` 一致，可比对、可复现 |
+| **数据源降级链** | 单点上游不可用（限流/改版）不应导致功能不可用，但降级必须打标 |
+| **缓存三级** | ① `stocks` 按 (market, code) 复用；② `daily_metrics` 区间 + 新鲜度（`CACHE_STALE_DAYS=10`）；③ `valuation_bands_cache` 键 = (stock, metric, 起, 止, adjust, method, 高分位, 低分位) |
+| **估值带是派生量，必须随底层数据失效** | 分位数从 `daily_metrics` 算出，底层一变（示例→真实、新增交易日、值修正）旧分位立即不成立 → 回源改写数据后强制失效该股票估值带缓存 |
+| **降级数据不得进缓存** | 见 8.3 缺陷 #1/#3/#4 |
+| **统一响应信封** | `{code, message, data, requestId}`；`requestId` 由中间件注入，贯穿结构化日志，便于按请求排障 |
+| **主流程与异常分离** | 业务异常走 `AppError` 体系（带 `ErrorCode`），全局处理器统一转 HTTP 状态码；不吞异常、不用裸 `except` 掩盖失败 |
+
+### 3.3 错误码
+
+| 错误码 | HTTP | 触发场景 |
+| --- | --- | --- |
+| `INVALID_PARAM` | 400 | 代码位数不符、日期格式错误、起始晚于结束、枚举越界、分位点越界 |
+| `STOCK_NOT_FOUND` | 404 | 数据源正常响应但确实不存在该证券 |
+| `NO_DATA` | 404 | 标的可解析，但区间内无任何数据点 |
+| `DATA_SOURCE_UNAVAILABLE` | 503 | 数据源出现真实故障（网络失败 / 限流 / 未配置），**不可断言标的不存在** |
+| `RATE_LIMITED` | 429 | 上游限流且无降级可用源 |
+| `INTERNAL_ERROR` | 500 | 未预期异常（对外不暴露堆栈，细节只进日志） |
+
+---
+
+## 4. 接口契约与数据模型
+
+### 4.1 接口一览（前缀 `/api/v1`）
+
+| # | 方法 | 路径 | 说明 |
+| --- | --- | --- | --- |
+| 1 | GET | `/stocks/search` | 模糊搜索：`q`（必填，1–20）、`market=ALL\|A_SHARE\|HK`、`limit`（1–20） |
+| 2 | GET | `/stocks/{market}/{code}/valuation-chart` | 估值图数据：`start`、`end`（必填，`YYYY-MM-DD` 含当日）、`adjust=QFQ\|NONE\|HFQ`、`activeMetric=PRICE\|PE\|PB`、`bandMethod=QUANTILE`、`highPercentile`（0.5–1.0）、`lowPercentile`（0–0.5）、`tzOffsetMinutes` |
+| 3 | GET | `/search-history` | 搜索历史：`clientId`、`limit`（≤20） |
+| 4 | POST | `/search-history` | 写入搜索历史（幂等去重，裁剪至 `SEARCH_HISTORY_LIMIT`） |
+| 5 | GET | `/health`、`/meta` | 健康检查 / 口径元信息 |
+
+**响应示例（估值图，节选）**
+
+```json
+{
+  "code": "OK",
+  "message": "success",
+  "data": {
+    "stock": { "market": "A_SHARE", "code": "600519", "name": "贵州茅台", "currency": "CNY" },
+    "activeMetric": "PE",
+    "points": [
+      { "date": "2023-09-15", "price": "1628.5400", "pe": "32.4882", "pb": "11.1416" },
+      { "date": "2026-09-15", "price": "1275.8400", "pe": null, "pb": null }
+    ],
+    "bands": {
+      "pe": { "high": "27.9530", "avg": "22.0684", "low": "19.9640", "sampleSize": 725, "filteredOut": 1 }
+    },
+    "meta": {
+      "adjust": "QFQ", "adjustLabel": "前复权", "priceField": "adjusted_close",
+      "peDefinition": "TTM", "pbDefinition": "MRQ", "bandMethod": "QUANTILE",
+      "highPercentile": "0.8", "lowPercentile": "0.2",
+      "source": "eastmoney:kline+eastmoney:valuation",
+      "sources": { "price": "eastmoney:kline+eastmoney:valuation", "pe": "...", "pb": "..." },
+      "isSample": false, "peGranularity": "DAILY", "pbGranularity": "DAILY",
+      "fromCache": true, "tzOffsetMinutes": 480, "dataDate": "2026-09-15"
+    },
+    "disclaimer": "数据仅供参考，不构成投资建议……"
+  },
+  "requestId": "fbb6950d-…"
+}
+```
+
+> 上例中 `2026-09-15` 的 `pe`/`pb` 为 `null` 是**正确行为**：真实估值表尚未更新到当日，按口径留空不补值；`bands.pe` 的 `sampleSize=725, filteredOut=1` 说明该空点未参与分位计算。
+
+### 4.2 数据模型（5 张表）
+
+| 表 | 关键列 | 约束/索引 |
+| --- | --- | --- |
+| `stocks` | market, code, name, pinyin, currency, status | UNIQUE(market, code)；INDEX(name)、(pinyin) |
+| `daily_metrics` | stock_id, trade_date, close_price, adjusted_close, pe_ttm, pb_mrq, source, is_sample | UNIQUE(stock_id, trade_date)；INDEX(stock_id, trade_date) |
+| `search_histories` | client_id, market, code, name, searched_at | UNIQUE(client_id, market, code)；INDEX(client_id, searched_at) |
+| `valuation_bands_cache` | stock_id, metric, start_date, end_date, adjust, method, high_percentile, low_percentile, high/avg/low_value, sample_size, filtered_out | UNIQUE(八元键)；INDEX(stock_id, metric) |
+| `data_sources` | name, type, base_url, license_note, enabled | UNIQUE(name)，合规档案 |
+
+### 4.3 迁移脚本
+
+| 版本 | 文件 | 内容 |
+| --- | --- | --- |
+| 001 | `migrations/001_init.sql` | 建 5 张表 + 索引 + 数据源登记 |
+| 002 | `migrations/002_band_cache_percentiles.sql` | **为估值带缓存补 `high_percentile` / `low_percentile` 两列并纳入唯一键** —— 修复「不同分位点错误复用同一缓存」的静默错值缺陷 |
+| 003 | `migrations/003_tencent_kline_source.sql` | 登记腾讯财经为备用价格来源（`data_sources`，见 §11） |
+| — | `migrations/migrate.py` | 按 `schema_migrations` 版本表顺序执行，幂等可重复运行（服务启动时自动执行） |
+
+---
+
+## 5. 文件树
+
+```
+ai-finance-tool/
+├── DELIVERY.md                      # 本文档
+├── backend/
+│   ├── requirements.txt
+│   ├── .env.example
+│   ├── pytest.ini
+│   ├── data/affin.db                # SQLite（WAL，运行时生成）
+│   ├── migrations/
+│   │   ├── 001_init.sql
+│   │   ├── 002_band_cache_percentiles.sql
+│   │   ├── 003_tencent_kline_source.sql
+│   │   └── migrate.py
+│   ├── app/
+│   │   ├── main.py                  # 入口：lifespan 迁移 + 挂载前端静态资源
+│   │   ├── config.py                # Settings（lru_cache 单例）
+│   │   ├── errors.py                # ErrorCode + AppError 体系 + 全局处理器
+│   │   ├── logging_conf.py          # JSON 日志 + RequestId 中间件 + 脱敏
+│   │   ├── deps.py                  # 依赖容器（Container）
+│   │   ├── controller/              # stocks.py / history.py
+│   │   ├── service/                 # chart_service.py / search_service.py / history_service.py
+│   │   ├── repository/              # stock / metrics / history / band_cache
+│   │   ├── domain/                  # models.py / enums.py / valuation.py
+│   │   ├── dto/                     # common / stock / chart
+│   │   ├── datasource/              # base / registry / eastmoney / gfskills / sample
+│   │   ├── db/                      # session.py（WAL）/ types.py（DecimalText）
+│   │   └── util/validator.py
+│   └── tests/
+│       ├── conftest.py              # 临时库 + FakeProvider + build_rows
+│       ├── unit/                    # valuation / dto / validator / db_types / repositories / providers
+│       └── integration/             # api_search / api_history / api_chart / cache
+└── frontend/
+    ├── index.html                   # 单页：Tab / 左菜单 / 搜索 / 口径 / 时间 / 指标 / 图表 / 免责声明
+    ├── package.json                 # type=module + test/typecheck 两个脚本（运行时零依赖）
+    ├── jsconfig.json                # TS 严格检查配置（checkJs + strict，仅检查 assets/）
+    ├── assets/
+    │   ├── app.css                  # 浅色主题
+    │   ├── app.js                   # 主逻辑（clientId、debounce 搜索、ECharts 装配、指标切换）
+    │   ├── logger.js                # 结构化日志（前端侧）
+    │   └── chart/                   # 图表分层模块（本期重构新增，见第 9 节）
+    │       ├── types.js             # JSDoc typedef（MetricId / ChartPayload / BandSet …）
+    │       ├── constants.js         # 指标、配色、轴算法参数、文案、业务开关
+    │       ├── errors.js            # ChartPayloadError / DecimalParseError / DecimalUnavailableError
+    │       ├── decimal.js           # Decimal 运算封装（niceStep / alignFloor / alignCeil …）
+    │       ├── metrics.js           # 指标描述：字段、小数位、单位、可展示性、格式化
+    │       ├── validate.js          # 响应校验与归一化（严格/宽松分界）
+    │       ├── axis.js              # 单 Y 轴范围推导与轴配置
+    │       ├── series.js            # 三条折线 + 当前指标三条估值线
+    │       ├── tooltip.js           # tooltip 内容构造（三值恒显）
+    │       └── option.js            # option 组装（纯函数，无 DOM）
+    ├── types/                       # decimal.d.ts / echarts.d.ts（环境声明）
+    ├── tests/                       # node:test 单元测试 + 跨栈契约测试
+    │   ├── helpers/                 # load-decimal.js（vm 注入全局 Decimal）、fixtures.js
+    │   ├── fixtures/                # backend-chart-response.json（后端真实响应金样本）
+    │   └── *.test.js                # axis / metrics / series / tooltip / validate / option
+    │                                # scenarios / page-wiring / contract-backend
+    └── vendor/echarts.min.js, decimal.min.js   # 本地 vendor，离线可用
+```
+
+规模：后端业务代码 ≈ 3,800 行（36 个模块）、测试 ≈ 2,100 行；前端 ≈ 4,250 行（其中图表分层模块 10 个文件共 1,447 行、`app.js` 860 行、前端测试 1,357 行）。
+
+---
+
+## 6. 代码说明（要点）
+
+- **分层与注释**：每个模块头部含 `用途/模块/作者/依赖`；公共函数用 Google 风格 docstring（`Args` / `Returns` / `Raises` / `Example`）。
+- **无硬编码密钥**：全部走 `Settings` + 环境变量，`.env` 不入库。
+- **不吞异常**：`registry` 对单个 provider 异常记录后继续降级，但**不把故障伪装成业务正常**；全挂时抛 `DATA_SOURCE_UNAVAILABLE`（503）而非 404。
+- **前端精度**：所有数值渲染走 `decimal.js`，不做 `+`/`*` 浮点运算。
+- **口径可视化**：`charts-meta` 条形区域常驻展示「复权 / PE 口径 / PB 口径 / 估值线算法与分位 / 粒度 / 来源 / 缓存命中 / 最新数据日」，让用户一眼看清数据的口径与新鲜度。
+
+---
+
+## 7. 测试
+
+### 7.1 结果
+
+```
+backend> python -m pytest
+143 passed  (tests/unit)
+ 72 passed  (tests/integration)
+215 passed
+```
+
+> 计数口径：`--collect-only` 的逐文件用例数（unit 9+24+47+17+24+22=143，
+> integration 27+13+14+18=72）。较 §7 初次交付的 204 个增加 11 个，
+> 全部来自 §11 的价格冗余：K 线主机回退 5 + 腾讯跨厂商回退 5 + 回退命中日志 1。
+
+前端（`node --test` + `tsc`，见 **9.4** 与 **12.5.1**）：
+起于 85 passed，§12 后为 **91 passed / 0 failed**、类型检查 **0 error**。
+
+### 7.2 覆盖要点
+
+| 层 | 文件 | 关键断言 |
+| --- | --- | --- |
+| 单元 | `test_valuation.py` | 线性插值分位值（与手算一致）；亏损 PE 被 `filteredOut` 且不参与分位 |
+| 单元 | `test_db_types.py` | DecimalText 往返不丢精度、超精度量化、None 透传 |
+| 单元 | `test_repositories.py` | 幂等 upsert 不产生重复行；**示例行不得覆盖真实值**；**真实行覆盖示例行时缺字段必须清空**；搜索历史去重+裁剪 |
+| 单元 | `test_dto.py` / `test_validator.py` | 严格校验：代码位数、日期格式与顺序、分位点范围、枚举越界；错误文案压缩 |
+| 单元 | `test_providers.py` | 降级链顺序、异常隔离、来源标识不被伪造 |
+| 集成 | `test_api_search.py` | 代码/名称/拼音首字母、市场过滤、空结果告警 |
+| 集成 | `test_api_chart.py` | 契约结构、口径元信息、复权三态、错误码 404/400/503 |
+| 集成 | `test_cache.py` | 二次查询命中缓存、切换指标不回源；**示例缓存必须回源重试**；**混杂脏缓存自愈**；**底层数据变化后估值带重算** |
+
+### 7.3 回归测试的「有效性」验证
+
+对本期新增的 4 个缺陷修复，逐一做了**反向验证**（临时关闭修复代码 → 测试必须失败 → 恢复）：
+
+```
+临时关闭修复后：
+FAILED test_all_sample_cache_is_not_reused       assert 1 == 2      （示例数据被缓存钉住）
+FAILED test_bands_recomputed_after_fallback…     '97.2000' != '207.2000'  （估值带错误复用旧分位）
+FAILED test_real_data_replaces_sample…           assert True is False
+FAILED test_stored_metrics_flag_is_downgraded
+4 failed, 10 deselected
+```
+
+确认测试确实能捕获缺陷，而不是「写完就绿」的装饰性用例。
+
+---
+
+## 8. 运行与验收说明
+
+### 8.1 启动
+
+```bash
+cd ai-finance-tool/backend
+python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
+cp .env.example .env                 # 按需修改 DATABASE_URL / DATA_PROVIDER_CHAIN
+
+# 开发启动（前端静态资源由同一进程挂载，无需单独起前端服务）
+.venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8848
+```
+
+浏览器打开 `http://127.0.0.1:8848/`。数据库迁移在服务启动时自动执行（幂等）。
+运行测试：`python -m pytest`（离线、确定性，不访问真实网络）。
+
+> **Windows 上更省事的方式**：直接双击 `start.bat` / `stop.bat`（见 8.2）。
+> 它们会自动检测环境并把服务拉起或停掉，不必手工敲上面的命令。
+
+### 8.2 一键启动 / 停止脚本（Windows）
+
+双击即可，不需要命令行。两个入口是纯 ASCII 的 `.bat`：项目目录名可能含中文，把路径硬编码进 `.bat`
+会把编码问题固化进文件，因此路径一律由 `%~dp0` 在运行时推导。真正的逻辑在 `scripts\*.ps1`
+（UTF-8 with BOM —— PowerShell 5.1 依赖 BOM 才能正确解析文件内的中文字符串）。
+
+| 入口 | 作用 |
+| --- | --- |
+| `start.bat` | 检测后台 → 判定 → 启动 / 复用 / 拒绝 |
+| `stop.bat` | 检测后台 → 只结束「确认为本服务」的进程 |
+
+**start.bat 判定表**
+
+| 现场情况 | 行为 | 退出码 |
+| --- | --- | --- |
+| 端口空闲 | 备好运行环境 → 预检 → 启动 → 等健康检查 | 0 / 1 / 3 |
+| 端口被本服务占用且健康 | **幂等复用**：不启动新实例、不结束任何进程（PID 文件缺失则补登） | 0 |
+| 端口被本服务占用但健康检查失败 | 判定僵死实例，结束它再启动（`-NoKill` 可拒绝） | 0 / 3 |
+| 端口被非本服务进程占用 | **拒绝启动，且不结束任何进程** | 2 |
+
+**stop.bat 判定表**
+
+| 现场情况 | 行为 | 退出码 |
+| --- | --- | --- |
+| 有本服务进程 | 逐个「动手前重新复核命令行」后结束，并复核残留 | 0 |
+| 无本服务进程 | 不结束任何进程；有陈旧 PID 文件则清理 | 0 |
+| 端口被非本服务占用 | 明确跳过该进程并告知 | 0 / 2 |
+| 有进程结束失败 | 报出 PID，建议以管理员身份重试 | 4 |
+
+**为什么不会误杀**
+
+1. **两条独立证据交叉验证**：端口监听进程（`Get-NetTCPConnection`，不可用时回退解析 `netstat`）
+   ＋ 进程命令行（`Win32_Process.CommandLine` 必须同时命中 `uvicorn` 与 `app.main`）。
+   只看端口，会把「别的程序占了我的端口」误判成服务在跑；只看进程名，会把任意 python 进程当成服务。
+2. **PID 文件只是线索，不是依据**：结束前对目标进程重新读取命令行复核身份，防御 PID 被系统复用后误杀。
+3. **端口被无关进程占用时一律拒绝**（退出码 2），不做猜测、不替用户决定杀谁。
+4. 读不到进程信息的（权限不足等），按「不明占用者」保守处理，同样不碰。
+
+**解释器选择：不信「目录存在」，只信实测**
+
+顺序：`AFFIN_PYTHON` 环境变量 > `backend\.env` 的 `PYTHON=` > `backend\.venv` > `.venv` >
+PATH 的 `python.exe` / `python3.exe` > `py` 启动器（`-3.13` / `-3.12` / `-3.11` / `-3.14` / `-3`）。
+每个候选都实测**「版本 ≥ 3.11 且能导入 fastapi / uvicorn 等项目依赖」**，第一个通过的才采用，
+被跳过的逐条给出具体原因（版本不够 / 缺哪个包）。
+
+全部不可用时（且未加 `-NoInstall`）：把不可用的 `backend\.venv` 挪到 `.venv.broken-<时间戳>`
+（**不删除**，可自行还原或清理）→ 选一个 ≥ 3.11 且 pip 可用的基础解释器重建 → 安装
+`requirements.txt` → 复测；依赖安装失败则连半成品一起挪走，**绝不留残骸**影响下一轮。
+
+**参数**
+
+| 脚本 | 参数 | 说明 |
+| --- | --- | --- |
+| `start.bat` | （无参数） | 按判定表启动 —— **最常用，双击即此用法** |
+| | `status` | 只检测，不做任何改动 |
+| | `restart` | 结束现有实例后重新启动 |
+| | `-NoBrowser` | 不自动打开浏览器 |
+| | `-NoKill` | 拒绝结束僵死实例，直接报错退出 |
+| | `-NoInstall` | 禁止自动创建环境 / 安装依赖 |
+| `stop.bat` | （无参数） | 停止本服务 |
+| | `status` | 只检测，不做任何改动 |
+| | `-PortOnly` | 只处理配置端口上的进程，不扫其它端口 |
+| | `-KeepPidFile` | 停止后保留 PID 文件 |
+| 两者通用 | `-NoPause` | 不等待按键（供自动化调用）。**由 `.bat` 自己消费，不会转发给 `scripts\*.ps1`** |
+
+**参数转发为什么不用字符串替换**
+
+`-NoPause` 只是启动器的开关（两个 `.ps1` 里都没有这个参数），必须由 `.bat` 摘掉再转发。
+早先的实现用的是 cmd 的子串替换：
+
+```
+set "ARGS=%*"
+set "ARGS=%ARGS:-NoPause=%"
+```
+
+这里有个隐蔽的坑：**不带任何参数**运行时（也就是最常用的双击场景）`%*` 是空的，
+`set "ARGS="` 会把变量**删除**而不是置空；下一行对未定义变量做替换时不会得到空串，
+而是原样吐出 `-NoPause=` 这段字面量，PowerShell 随即报
+`找不到与参数名称"NoPause="匹配的参数` —— **双击运行必然失败**。
+
+现在改为逐 token 重建参数表（`goto` 循环，避开括号块的解析期展开），并**额外**在两个 `.ps1` 的
+`param()` 里接受一个被忽略的 `-NoPause` 作为兜底：就算转发环节再出问题，也不会因「找不到参数」而启动失败。
+
+**实测记录（2026-09-15 实跑，均为真实进程）**
+
+| 用例 | 结果 | 耗时 |
+| --- | --- | --- |
+| `start.bat status`（服务在跑） | 判定「服务正在运行且健康，无需启动，也无需结束任何进程」，现场零改动 | 4.7s |
+| `start.bat`（服务在跑） | 判定「已在运行且健康：本次不启动新实例，也不结束任何进程」，PID／进程数／端口完全不变 | 5.1s |
+| `stop.bat status` | 列出 2 个本服务进程为待处理目标，现场零改动 | 4.7s |
+| `stop.bat`（真实停止） | 结束监听进程 → 父进程自行退出 → 复核「无残留进程 / 健康不再响应 / 端口已释放」→ 删除 PID 文件 | 7.6s |
+| `start.bat`（真实启动） | 采用 `backend\.venv`（Python 3.14）→ 预检通过 → 健康检查通过 → PID 文件登记**端口占用者** | 19.1s |
+| 不可信 PID 文件自愈 | 启动时发现 PID 文件指向已退出的进程 → 判定「PID 已不存在」并清理，随后正常启动 | — |
+| 半成品 venv 自愈 | 检出 `backend\.venv` 实测不可用（3.10 且无依赖）→ 挪走 → 用 Python 3.14 重建并装依赖 → 复测通过 | 3m26s（含装依赖） |
+
+**参数转发修复后的回归验证（2026-09-15 12:14–12:15 实跑，7 例全过）**
+
+| 用例 | 结果 | 耗时 |
+| --- | --- | --- |
+| `start.bat`（**不带任何参数** —— 修复前必然失败的那一例） | 无 `NoPause=` 报错 → 识别陈旧 PID 文件并清理 → 预检通过 → 健康检查通过 → 退出码 0 | 24.7s |
+| `start.bat -NoPause` | 判定「已在运行且健康」→ **幂等复用**，不启动新实例、不结束任何进程 → 退出码 0 | 8.6s |
+| `start.bat status -NoPause` | 只检测，判定「无需启动，也无需结束任何进程」，现场零改动 → 退出码 0 | 5.1s |
+| `stop.bat -NoPause` | 复核后结束本服务进程 → 清理 PID 文件 → 退出码 0 | 7.1s |
+| `stop.bat status -NoPause`（已停止） | 判定「未发现本服务进程」，零改动 → 退出码 0 | 5.9s |
+| `start.bat -NoPause`（停止后重新启动） | 采用 `backend\.venv`（Python 3.14）→ 预检通过 → 健康检查通过 → PID 文件登记端口占用者 → 退出码 0 | 17.5s |
+| `start.bat status -NoPause`（复核） | 判定「服务正在运行且健康」→ 退出码 0 | 6.4s |
+
+参数过滤逻辑另做 6 组隔离子测试（无参 / 仅开关 / 开关与其它参数混排 / 尾部带值参数 / 位置参数），
+`-NoPause` 全部被摘净并正确置位，其余参数原样保留、顺序不变。
+
+**为什么 PID 文件登记的是「端口占用者」**
+
+Windows 上 `backend\.venv\Scripts\python.exe` 是启动器，会派生真正的解释器去监听端口，
+两者命令行一模一样、父进程自己不监听；进程链可能是
+`cmd.exe（包装）→ venv 启动器 → 真实解释器（占端口）`。PID 文件登记端口占用者，
+才和 `stop.bat` 的判断口径一致，用户按 PID 去任务管理器核对也不会找错人。
+
+### 8.3 实测验收结果（2026-09-15 实跑）
+
+**接口层**
+
+| 验收项 | 结果 |
+| --- | --- |
+| 健康检查 | `code=OK`，providers = `eastmoney` / `sample` |
+| 搜索 `600519` | → `A_SHARE 600519 贵州茅台` |
+| 搜索 `招商银行` | → `A_SHARE 600036 招商银行` + `HK 03968 招商银行`（跨市场） |
+| 搜索 `ZSYH`（拼音首字母） | → `600036 招商银行` / `601916 浙商银行` / `HK 02016 浙商银行` |
+| 搜索 `00700`（港股） | → `HK 00700 腾讯控股`，`currency=HKD` |
+| **真实数据**：600519 三年窗口 | `source=eastmoney:kline+eastmoney:valuation`，`isSample=false`，**726 点**，PE/PB 日频，`peGranularity=DAILY` |
+| 三种复权（同区间） | QFQ `1550.6700` / NONE `1685.0100` / HFQ `9397.4400`，`priceField` 分别为 `adjusted_close`/`close_price`/`adjusted_close` |
+| 自定义分位点 P0.9/P0.1 | PE 带 `high=29.9093 / avg=22.0684 / low=19.6171`（与默认 P0.8/P0.2 不同 → 未误用缓存） |
+| 缓存 | 二次请求 `fromCache=true`，`source` 与点数完全一致 |
+| 错误码 | 不存在代码 → `404 STOCK_NOT_FOUND`；起晚于止 / 代码 5 位 / `adjust=XXX` / 分位越界 → `400 INVALID_PARAM`（含具体原因） |
+
+**前端层（Chromium 实跑截图，见 `ai-finance-tool/.tmp/ui/`）**
+
+| 验收项 | 结果 |
+| --- | --- |
+| 页面结构 | 顶部 Tab（股票 / 基金「占位」）、左侧菜单（绘图可用，财务概览/同业对比禁用）、左下角「⚙ 设置」占位 |
+| 搜索交互 | 输入 `600519` → 下拉返回 `A股 600519 贵州茅台 GZMT` → 点击选中，标题变「贵州茅台（600519）」 |
+| 搜索历史 | 「最近搜索」显示已选项并去重 |
+| 时间选择 | 默认 3 年（`3年` chip 高亮），日期框 `2023/09/15 — 2026/09/15` |
+| 图表 | 双 Y 轴：股价（蓝，左轴）/ PE（橙）+ PB（紫，右轴）；3 条虚线估值线随指标切换 |
+| 指标切换 | PE → 股价：`股价 高估线 P80 / 平均线 P50 / 低估线 P20`，虚线移至价格量级（左轴），高亮切换正确 |
+| 空点处理 | `pe=null` 处折线断开（运行时断言 `peNulls=1`） |
+| 运行时配置断言 | `gridTop=92`、`legend.left=center`、两 Y 轴 `nameLocation=end, nameGap=12`、`tooltip.trigger=axis`、6 条 series（3 实线 + 3 虚线） |
+| 免责声明 | 常驻底部：「数据仅供参考，不构成投资建议。行情可能延迟。」 |
+| 示例数据警示 | 当 `isSample=true` 时顶部出现「当前为内置示例数据，非真实行情，请勿用于任何投资判断。」+ 元信息条「示例数据（非真实行情）」角标 |
+
+### 8.4 变更说明（本期修复的真实缺陷）
+
+| # | 缺陷 | 危害 | 修复 |
+| --- | --- | --- | --- |
+| 1 | **估值带缓存键缺分位点维度** | 同一区间换分位点查询会复用旧结果 → **静默返回错误数值** | `002` 迁移新增 `high_percentile`/`low_percentile` 列并纳入唯一键，`band_cache_repo.load_all/put` 与 service 全链透传 |
+| 2 | **数据源全挂被误报为「标的不存在」** | 上游故障被当成 404，用户以为股票不存在，排障方向被带偏 | `registry.search` 返回 `any_available` 三元组，`chart_service._resolve_stock` 据此区分 `STOCK_NOT_FOUND` 与 `DATA_SOURCE_UNAVAILABLE(503)` |
+| 3 | **降级示例数据被永久钉在缓存里** | 上游恢复后仍一直命中示例数据，用户看到「缓存命中」而非真实行情 → **数据被静默伪造** | 新增 `_contains_fallback_rows`：区间内只要存在 `is_sample` 行即判定缓存不可信、强制回源；回源后 `isSample` 只可由 True 降为 False |
+| 4 | **示例数值被盖上真实来源标识 / 示例行覆盖真实行** | 真实来源未提供 PE/PB 时（真实估值未更新到当日、港股无估值序列），旧的**示例数值被保留**而 `is_sample` 却翻成 `False` → 伪造数值此后无法从数据上分辨 | `bulk_upsert` 改为**字段级来源保护**：① 示例行不得覆盖真实行；② 真实行覆盖示例行时，真实来源未提供的字段**清空**而非保留；③ 真实→真实仍遵循「缺值不回写空」。另新增 `delete_sample_range`，真实数据到达后清除区间内未被覆盖的示例行 |
+
+**连带修复（前端）**
+
+| # | 缺陷 | 修复 |
+| --- | --- | --- |
+| 5 | `hidden` 属性失效：`.chart-loading` / `.charts-meta` 作者样式声明了 `display:flex`，优先级高于 UA 样式表的 `[hidden]{display:none}` → **「加载中…」动画常驻显示**，与空态文案叠在一起 | `app.css` 增加 `[hidden] { display: none !important; }`（已用运行时断言复核 `display:none`） |
+| 6 | ECharts 图例与左右 Y 轴名称在左上角**重叠**（`grid.top=46`，图例 `left:0 top:4`，轴名称默认画在轴顶端） | `grid.top` 46→92 留给「图例行 + 轴名称行」两行；图例改为 `left:"center"`；两轴显式 `nameLocation:"end", nameGap:12` |
+
+**脚本层（本轮新增）**
+
+| # | 缺陷 | 危害 | 修复 |
+| --- | --- | --- | --- |
+| 7 | 「虚拟环境目录存在即采用」 | 只建了目录、依赖没装上的**半成品 venv** 会被永久采用，`start.bat` 每次都在预检处失败，且只报一行 `Traceback` 看不到真实原因 → 一键启动形同废掉 | 改为逐个候选实测「版本 ≥ 3.11 且能导入项目依赖」，第一个通过的才采用；被跳过的逐条给出原因（`Resolve-PythonInterpreter`） |
+| 8 | 自动建环境失败后把残骸留在原地 | 残骸被下一轮当成「已有虚拟环境」再次采用，**启动失败变成永久性**的 | 不可用/半成品 venv 一律挪到 `.venv.broken-<时间戳>`；依赖装失败连半成品一起挪走 |
+| 9 | 预检报错被 `$ErrorActionPreference='Stop'` 吞成一行 | 只看到 `Traceback (most recent call last):`，缺哪个包看不到，排障方向被带偏 | 新增 `Invoke-PythonProbe`：探测期间临时把 EAP 放回 `Continue`，完整拿到 stderr 并印出栈尾若干行 |
+| 10 | 传给 `python -c` 的内联代码用了双引号 | PowerShell 5.1 向 native 程序传参会**剥掉参数里的 `"`**，python 收到 `print(PYVER=%d.%d % ...)` 直接 `SyntaxError`，还被误读成「解释器不可用」 | 内联代码统一用 Python 单引号（PS 单引号串里 `''` 转义），并在 `Invoke-PythonProbe` 注释里写明此坑 |
+| 11 | 拉起进程依赖 `Start-Process` 单一路径，且内层包装继承调用方句柄 | ① 环境块里存在 `PATH`/`Path` 这类大小写重复项时 `Start-Process` 抛「已添加项。字典中的关键字…」；② 用脚本/管道调用 `start.bat` 时，服务进程持有调用方句柄导致**迟迟不返回** | `Start-BackendProcess` 两层启动（`Start-Process` → `.NET Process + cmd.exe` 包装，后者用 `UseShellExecute` 避免句柄继承）；失败时明确报错而非抛出未预期异常 |
+| 12 | PID 文件登记「启动器」而非端口占用者 | venv 启动器／cmd 包装都会多一层，PID 文件指向的不是监听进程，与 `stop.bat` 口径不一致，用户核对会找错人 | 启动后以 `Find-ServiceListenerPid` 解析真实监听进程再登记 |
+| 13 | **不带参数的 `start.bat` 必然启动失败** | 摘除启动器开关 `-NoPause` 用的是 cmd 子串替换。无参数时 `set "ARGS="` 把变量**删除**，对未定义变量做替换不会得到空串，而是吐出字面量 `-NoPause=`，PowerShell 报 `找不到与参数名称"NoPause="匹配的参数`。**双击（最常用用法）直接失败**，反而只有带参数调用才正常 | `.bat` 改为逐 token 重建参数表（`goto` 循环，避开括号块的解析期展开）；两个 `.ps1` 的 `param()` 另加一个被忽略的 `-NoPause` 兜底 |
+
+**数据修复**：修复 #4 前写入的污染行（`is_sample=False` 但携带示例数值）**无法自愈**，已对受影响标的（600519）执行 `daily_metrics` + `valuation_bands_cache` 清理并重新回源，复核结果为纯真实来源。
+
+### 8.5 已知局限（不掩盖）
+
+1. **港股 PE/PB 无历史序列** → 图中为 `null` 空点，`pbGranularity=UNAVAILABLE`，仅显示股价与价格分位带。
+2. **当日估值未更新时该点 PE/PB 为空** → 属真实数据状态，不补值、不前向填充。
+3. **`daily_metrics` 唯一键不含 adjust** → `HFQ` 价格序列每次回源获取、不落库（保护前复权口径）；代价是 HFQ 查询无法享受价格缓存。
+4. **依赖公开第三方接口** → 上游可能限流（实测 `push2his` 曾出现 HTTP 000）或改版；降级链会兜底并显式打标，但**真实行情缺失时无法凭空恢复**。
+5. 未实现：基金模块、设置面板、登录/多用户、交易、荐股、支付。
+6. 未做：接口鉴权与限流（本地单机工具定位）、HTTPS、多进程部署下的跨进程缓存一致性。
+7. **一键脚本首次运行需要联网装依赖**（约 3 分钟）：本机 PATH 上的 `python` 是 3.10（低于项目要求的 3.11+），
+   脚本会用 `py -3.14` 重建 `backend\.venv` 并安装 `requirements.txt`。离线环境下需自行准备好 3.11+ 的解释器，
+   或先在 `backend\.env` 里用 `PYTHON=` 指定。
+8. 被判定不可用的 `backend\.venv` 会被**改名**为 `.venv.broken-<时间戳>`（不删除），需要用户自行清理。
+9. **本轮无法在沙箱里验证服务跨「启动器窗口关闭」后长期存活**：本机调试环境会在驱动它的 shell 退出后
+   回收派生进程树，因此 `start.bat` 拉起的服务表现为「检测期间存活、命令结束即被回收」。
+   已核实这是环境行为而非脚本缺陷 —— `logs\backend.err.log` 只有干净启动记录，
+   **无 traceback、无 shutdown 日志**，属被外部强杀而非自行退出。脚本的启动方式按「脱离调用方」设计
+   （`UseShellExecute` + 隐藏窗口，不继承调用方句柄），正常双击运行不受此限。
+
+---
+
+## 9. 图表交互重构（单 Y 轴）
+
+> ⚠️ **本节已被第 12 节取代（2026-09-16）**。本节记录的是「单一 Y 轴」阶段的设计；
+> 后续需求要求另外两个指标的折线也要看得见趋势，单轴方案会把 PE/PB 压成贴底直线，因此
+> 第 12 节把 `yAxis` 改回「每指标一根轴、任一时刻仅激活轴可见」。本节保留作为演进记录，
+> 其中「`yAxis` 为单个对象」的描述**不再代表当前实现**。
+
+### 9.1 改动清单
+
+| # | 问题 | 处理 |
+| --- | --- | --- |
+| 1 | **双 Y 轴**：股价按左轴、PE/PB 按右轴，三条线各看各的轴，无法横向比较 | `yAxis` 改为**单个对象**（不是数组），全图只有一根轴；轴范围由当前激活指标单独推导 |
+| 2 | **PE/PB 被压成贴底直线**：ECharts 默认按全图极值算范围，股价上千与 PE 十几混算，PE 被压成一条贴底直线 | 显式用 Decimal 算好 `min/max/interval` 交给 ECharts，不交给默认算法 |
+| 3 | **非激活指标被隐藏** | 三条折线**永远全部绘制**，未激活的用灰色 `#98a2b3` + 透明度 `0.3` 作参考，`show` 从不为 false |
+| 4 | **tooltip 只显示当前指标** | tooltip 恒显「日期 + 股价 + PE + PB」四项，与激活指标无关 |
+| 5 | **空值显示为 0** | 空值统一显示 `—`；PE ≤ 0（亏损股）按缺失处理（折线断开、不进轴范围、显示 `—`）；PB 为负是真实信息，照常展示 |
+| 6 | **九条估值线同时出现** | 估值线只画**当前激活指标**的三条（高估 P80 红 / 平均 P50 灰 / 低估 P20 绿，均为虚线），其余指标的估值线不绘制 |
+| 7 | 切换指标时闪屏 | 每条 series 带稳定 `id`（`line-PRICE` / `band-high` …），`setOption` 走**合并更新**（`{ notMerge: !smooth }`），只改样式与轴范围，不重放折线生长动画 |
+| 8 | 无非激活指标越界时的行为约定 | 参考线超出轴范围时**不改轴、不裁剪数据**（`clip: true` 只裁可视部分），悬停仍读到真实数值 |
+| 9 | 无「指标无数据」提示 | 激活指标无可用数据时，Y 轴保留 `[0,1]` 占位（网格照常渲染，参考线仍可悬停），角落显示「该指标暂无数据」 |
+| 10 | 无「指标无估值线」提示 | 激活指标估值线全为 null 时显示「该指标无有效估值线」 |
+| 11 | 切换股票/复权/时间范围后指标不重置 | 这三个入口统一重置为**默认指标「股价」**并重算估值线（`resetActiveMetric()` 在 `loadChart()` 入口调用） |
+| 12 | 角落无当前指标提示 | 新增角标，文案如「当前指标：股价（CNY，前复权）」/「当前指标：PE（TTM）」，PE/PB 不带单位 |
+
+**未改动**：后端接口契约、数据模型、缓存策略一律未动（前端仅消费既有字段）。
+
+### 9.2 交互设计
+
+- **指标按钮**：位于图表上方，默认选「股价」。点击后：① Y 轴名称与量纲随之切换（`股价(CNY)` / `PE(TTM，倍)` / `PB(MRQ，倍)`）；② 轴范围按新指标重算；③ 激活折线用指标固定色（股价蓝 `#2f6fed` / PE 橙 `#e8890c` / PB 紫 `#8b5cf6`），另外两条压灰；④ 图例文案给激活项加「（当前 Y 轴）」后缀；⑤ 估值线换成新指标的三条；⑥ 角标文案更新。全程 340ms 合并更新，不闪屏。
+- **悬停**：竖向虚线指示轴 + tooltip 固定四行。四行**恒显**，空值为 `—`。tooltip 取值直接读数据点，不读轴，因此越界的参考线也能读到真实值。
+- **Y 轴唯一性**：`buildYAxis` 返回对象而非数组，且三条折线与三条估值线的 `yAxisIndex` 恒为 `0` —— 这是「单轴」在 option 结构上的硬保证，单元测试对此有断言。
+
+### 9.3 分层与文件
+
+新增 `frontend/assets/chart/`，按职责拆分为 10 个纯逻辑模块：`types`（类型）→ `constants`（常量/开关）→ `errors` → `decimal`（精度运算）→ `metrics`（指标规则）→ `validate`（入口校验）→ `axis` / `series` / `tooltip` → `option`（组装）。除 `app.js` 外**均不碰 DOM、不碰 state**，因此核心交互语义可脱离浏览器用普通单元测试直接断言。
+
+- **类型方案**：不引入构建步骤，改为 JSDoc + `jsconfig.json`（`checkJs` + `strict` + `noUncheckedIndexedAccess`），由 `tsc --noEmit` 把关 —— 等价满足「TS 严格、禁止 `any`」，但前端运行时仍是零构建、零 npm 依赖。
+- **精度**：所有推导（轴范围、步长、分位、格式化）在 `decimal.js` 上完成；只在交给 ECharts 渲染器的最后一步转成 JS number（这一步无法避免），轴刻度文案再用 Decimal 重新格式化，因此不会出现 `1699.9999999998` 这类脏刻度。P20/P50/P80 的计算仍在后端，参数未动。
+- **不吞异常**：`validate.js` 在入口把坏数据变成明确的 `ChartPayloadError`（带字段路径），不让 `null` 一路带到渲染期变成「NaN 折线」；`app.js` 有全局 `error` / `unhandledrejection` 监听并走结构化日志。
+
+### 9.4 测试
+
+```bash
+cd ai-finance-tool/frontend
+npm test          # = node --test tests/      -> 85 passed / 0 failed
+npm run typecheck # = tsc -p jsconfig.json   -> 0 error（strict）
+```
+
+| 文件 | 覆盖点 |
+| --- | --- |
+| `axis.test.js` | 范围只由激活指标决定；三个指标范围互不相同；非激活指标越界不改轴；步长落在 1/2/2.5/5/10×10ᵏ；上下界整除步长；空数据返回占位范围；单点/全等值不退化 |
+| `metrics.test.js` | 小数位（A 股 2 位 / 港股 3 位 / PE·PB 2 位）；单位后缀；非正 PE 视为缺失；空值返回 `—` 而非 `0`；PB 为负照常展示 |
+| `series.test.js` | 折线恒 3 条且都不隐藏；激活用本色、其余灰色低透明度；估值线恰好 3 条且仅来自激活指标；series `id` 稳定 |
+| `tooltip.test.js` | 四个指标组合下都恒显三值；空值为 `—`；港股带 HKD；HTML 转义 |
+| `validate.test.js` | 必需字段缺失/类型错误抛 `ChartPayloadError`；可选字段补默认；币种格式（小写、长度不足、非字符串均拒绝） |
+| `option.test.js` | `yAxis` 是对象不是数组；所有 series 的 `yAxisIndex === 0`；图例 6 项且激活项带后缀 |
+| `scenarios.test.js` | 7 个需求场景：正常 A 股 / 港股 / 低价高 PE / 亏损股（PE 全负）/ 估值整列缺失 / 切换重置 / 复权切换 |
+| `page-wiring.test.js` | `index.html` 结构：指标按钮默认股价、角标与空态占位节点存在、脚本以 module 方式加载 |
+| `contract-backend.test.js` | **跨栈**：用后端真实响应（`fixtures/backend-chart-response.json`，由 `backend/.tmp/dump_chart.py` 走 `app.main:app` 的 TestClient 生成）驱动前端管线，断言契约未走样，且在真实量纲（股价≈1700 / PE≈12 / PB≈1.2）下单轴行为正确 |
+
+**测试期望值来自实跑而非臆测**：`axis.test.js` 与 `contract-backend.test.js` 中各有 1 处初版期望值写错，均以实跑结果为准修正（详见 9.5）。
+
+### 9.5 自测结果与本期修出的缺陷
+
+**后端契约取样**（离线、强制 `sample` 数据源）：
+
+```
+[A_SHARE/600519] status=200  points=65  currency=CNY  adjustLabel=前复权
+[HK/00700]       status=200  points=65  currency=HKD  adjustLabel=前复权
+```
+
+**前端测试与类型检查**：
+
+```
+node --test tests/       85 passed, 0 failed
+tsc -p jsconfig.json     0 error
+```
+
+**本期修出的真实缺陷（4 处，均为自查发现，非用户报告）**：
+
+| # | 缺陷 | 影响 | 处理 |
+| --- | --- | --- | --- |
+| 1 | `app.js` 中错误码/数据源映射表用字符串下标取值，严格模式下报 `TS7053`（隐式 `any`） | 违反「禁止 `any`」；`tsc` 不通过 | 两处映射表补 `@type {Record<string,string>}` 声明 |
+| 2 | `app.js` 中 `String(src).split(":")[0]` 在 `noUncheckedIndexedAccess` 下是 `string\|undefined`，直接当索引用报 `TS2538` | 同上 | 兜底成空串后再作下标 |
+| 3 | `tooltip.js` 自建了一份 `ROW_METRICS = ["PRICE","PE","PB"]`，与 `constants.METRIC_ORDER` 重复且未标注类型 | 两个真相来源，将来改序容易走偏；严格模式下 `string` 不能赋给 `MetricId` | 删除重复常量，直接复用 `METRIC_ORDER` |
+| 4 | `option.js` 注释称「更新动画略长于入场动画」，实际 `animationDurationUpdate=340` **短于** `animationDuration=380` | 注释与代码相反，误导后续维护者按错误前提调参 | 修正注释：说明更新动画更短（追求跟手），并且真正防闪屏的是 series 稳定 `id` 而非时长 |
+
+另修正 3 处**测试自身**的错误期望（代码无误）：`axis.test.js` 单点分支未应用 6% 留白（实际 `9.4/10.6/0.2`，初版误写 `9.25/10.75/0.25`，已改用两点路径以保住「0.25 这个最易出浮点脏数字的步长」这一原意）；`validate.test.js` 用 `"RMB"` 当非法币种，但它恰好匹配 `/^[A-Z]{3}$/`，已换成小写、长度不足、非字符串三种真正非法值；`contract-backend.test.js` 误以为 PE 轴整体高于 PB 轴（PE 轴因步长对齐会下探到 0，与 PB 轴重叠），已改为断言「股价轴高于 PE/PB 轴」+「三个步长依次递减且互不相同」+「上下界整除步长」。
+
+### 9.6 已知局限（不掩盖）
+
+1. **未在真实浏览器中人工验收**：本机调试环境会在驱动它的 shell 退出后回收派生进程树，`start.bat` 拉起的服务表现为「检测期间存活、命令结束即被回收」（同 8.5 第 9 条）。因此本轮**以「后端真实响应 + 前端全链路纯函数断言」替代浏览器点击验收**：契约与 option 结构已用真实数据验证，但**过渡动画的观感、tooltip 的实际排版、窄屏下角标换行**这三项仍建议由人眼过一遍。
+2. **估值线的分布是「阶梯」而非连续曲线**：P80/P50/P20 在整段区间内是常数，因此三条估值线是水平直线。这是分位数法的固有语义，非缺陷。
+3. **PE 轴可能下探到 0**：步长按 1/2/2.5/5/10 对齐后，`alignFloor` 会把下界压到 0 的整数倍（如 PE 数据 3.63~19.26 → 轴 0~25）。好处是刻度整齐，代价是轴下界可能低于数据最小值较多。如需贴紧数据，可调 `constants.AXIS_TARGET_TICKS`（当前 5）。
+4. **非正 PE 的开关默认开启**：`SETTINGS.treatNonPositivePeAsMissing = true`，即亏损股的 PE 折线断开、tooltip 显示 `—`。原始字符串仍保留在 `payload.points` 中未被改写，若业务上要「照原值画负 PE」，把该开关置 `false` 即可（仅影响 PE，不影响 PB）。
+
+---
+
+## 10. 本机配置变更与数据清理（关闭示例数据兜底）
+
+### 10.1 起因
+
+查询「中国平安」时图表角标显示「内置数据」。排查结论（有日志与库内证据，非推测）：
+
+1. `601318 中国平安` 本就在内置示例标的池 `_SAMPLE_UNIVERSE` 中，所以**搜得到、画得出**；
+2. 库内它**从未有过真实数据** —— 只有 262 行 `is_sample=1` 的示例行；
+3. 当时东方财富的日频 K 线域名 `push2his.eastmoney.com` 请求被中断：
+
+```
+WARNING app.datasource.eastmoney 东财接口调用失败
+  url=https://push2his.eastmoney.com/api/qt/stock/kline/get
+  err=Server disconnected without sending a response.
+INFO    app.datasource.registry   取数降级 name=eastmoney reason=东财接口不可用 code=601318
+INFO    app.service.chart_service 回源取数完成 code=601318 provider=sample rows=262
+```
+
+网络探针佐证这不是整体断网，而是**单域名问题**：`searchapi` 返回 HTTP 400（可达）、
+`datacenter-web` 返回 HTTP 200（可达），仅 `push2his` 被中断。而图表取数必须同时拿到 K 线，
+K 线一挂整条链就降级到 `sample`。
+
+> 补充：缓存覆盖到查询区间的标的（如 `600519`）仍能给出真实数据（实测 HTTP 200 / `isSample=false`）；
+> 只有像 `601318` 这种**库里一条真实数据都没有**的标的，才会每次都落到示例数据。
+
+### 10.2 处置
+
+**① 关闭示例数据兜底** —— 新增 `backend/.env`（此前不存在，一直用的是内置默认值），两处差异：
+
+```ini
+DATA_PROVIDER_CHAIN=eastmoney   # 移除 sample
+ALLOW_SAMPLE_DATA=false         # 示例 provider 根本不装载
+```
+
+理由：宁可明确报「数据源不可用」，也不用合成数据冒充真实行情。`allow_sample_data` 全项目只有
+一处使用点（`ProviderRegistry._build_chain` 决定是否装载 sample），无其它副作用。
+
+**② 清除库内全部示例数据**（`backend/.tmp/purge_sample.py`，先 dry-run 再 `--apply`）：
+
+| 表 | 删除 | 说明 |
+| --- | --- | --- |
+| `daily_metrics` | **2611 行** | 000001 平安银行 1827 行（2016–2023 历史遗留）、00700 腾讯控股 522 行、601318 中国平安 262 行 |
+| `valuation_bands_cache` | **6 行** | stock_id 1（腾讯）与 9（平安）各 3 行 —— 其区间内已无任何真实数据支撑，属示例来源 |
+
+**保留** `valuation_bands_cache` 中 24 行真实来源的估值带（600519 与 000001，其区间内有真实日频行），
+避免把真实分位一并误删。判定规则可复核：逐行检查该估值带 `[start_date, end_date]` 区间内
+`is_sample=0` 的行数是否为 0。
+
+### 10.3 验收结果
+
+```
+生效配置      provider_chain=['eastmoney']  allow_sample_data=False  已装载数据源=['eastmoney']
+请求 601318   HTTP 503  DATA_SOURCE_UNAVAILABLE  data 为空（不再返回任何假行情）
+请求 600519   HTTP 200  isSample=false  points=242（缓存覆盖，仍给真实数据）
+库状态        daily_metrics 1452 行，is_sample=1 共 0 行
+写入副作用    新增行 0、新增示例行 0
+```
+
+后端回归：`python -m pytest` → **204 passed**（新增 `.env` 未影响测试）。
+
+清理前状态已备份（含 WAL 内容）：`.tmp-scratch/backup-20260916-before-cleanup.db`（4063 行 / 2611 示例行，校验通过）。
+
+### 10.4 顺带修正的运维坑（重要）
+
+**WAL 模式下不能用 `Copy-Item` 备份 SQLite。** 排查时我先用 `Copy-Item` 复制 `affin.db`，
+得到的是**滞后快照**（当时 WAL 有 1.6 MB，主库文件只有 352 KB，最近的提交全在 WAL 里），
+副本里真实数据全部"消失"，险些得出错误结论。
+
+正确做法是用备份 API（`backend/.tmp/snapshot.py`）：
+
+```python
+src = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+dst = sqlite3.connect(target)
+src.backup(dst)          # 主库 + WAL 已提交内容一起写入，得到一致快照
+```
+
+同时清理脚本末尾执行 `PRAGMA wal_checkpoint(TRUNCATE)`，把 WAL 合并回主库，避免主库文件长期滞后。
+本次处置后 `affin.db` 由 352 KB 变为 917 KB，`-wal`/`-shm` 已消失。
+
+### 10.5 遗留说明
+
+`push2his` 被中断属**上游/网络侧**行为（同域其它接口均可达），非代码缺陷。上游恢复后，
+重新查询即可由降级前的正常链路写入真实数据；在此之前，无缓存覆盖的标的会返回
+`503 DATA_SOURCE_UNAVAILABLE`（这是关闭兜底后的预期行为，前端会显示错误提示而非假数据）。
+
+### 10.6 上游恢复后的复测（2026-09-16 10:52）
+
+复测时 `push2his` **已恢复**。为不污染线上库，复测在**数据库副本**上执行
+（`backend/.tmp/verify_final.py`：先 `shutil.copy2` 复制线上库到 `.tmp-scratch/affin-replica-verify.db`，
+再把 `DATABASE_URL` 指向副本）：
+
+```
+生效配置      provider_chain=['eastmoney']  allow_sample_data=False
+请求 601318   HTTP 200  points=898   meta.isSample=False
+              meta.source=eastmoney:kline+eastmoney:valuation
+请求 600519   HTTP 200  points=726   meta.isSample=False
+副本写入副作用  is_sample=1 仍为 0（回源日志 purged_sample=0，无任何合成数据落库）
+```
+
+结论：**中国平安不再走示例数据** —— 删掉库内示例行、关掉兜底之后，链路直接从东财取到 898 条真实
+序列。线上库此时仍是 1452 行（副本不回写），下次在页面上真实查询 601318 即会写入这批真实数据。
+
+线上库与备份的最终对账：
+
+| 对象 | daily_metrics | is_sample=1 | valuation_bands_cache |
+| --- | --- | --- | --- |
+| 线上 `backend/data/affin.db` | 1452 | **0** | 27 |
+| 清理前备份 `.tmp-scratch/backup-20260916-before-cleanup.db` | 4063 | 2611（其中 601318 占 262） | 30 |
+
+备份 `PRAGMA integrity_check` = `ok`；`stocks` 表中 `601318 中国平安`（id=9, A_SHARE）保留，
+仅其 0 条真实数据、0 条示例数据，等下次查询回填。
+
+## 11. 排查「数据源暂时不可用（请求号 4e2f2a0b）」并加两级价格冗余
+
+### 11.1 复现与定位
+
+用户界面提示「数据源暂时不可用，请稍后重试。（请求号 4e2f2a0b）」。请求号直接在
+`logs/backend.out.log` 命中：
+
+```
+WARNING app.datasource.eastmoney 东财接口调用失败
+  url=https://push2his.eastmoney.com/api/qt/stock/kline/get
+  err=Server disconnected without sending a response.
+INFO    app.datasource.registry  取数降级 name=eastmoney reason=东财接口不可用 code=601766
+WARNING app.errors               业务异常 code=DATA_SOURCE_UNAVAILABLE
+  rid=4e2f2a0b-... path=/api/v1/stocks/A_SHARE/601766/valuation-chart
+```
+
+即 `601766 中国中车` 回源时东财 K 线被掐断，而示例兜底已关闭 → 503。
+
+### 11.2 关键结论：是**路径级**拦截，不是断网
+
+按「同域多端点分别探测」逐层缩小范围（探针 `backend/.tmp/probe_small.py`）：
+
+| 目标 | 结果 |
+| --- | --- |
+| 通用外网（baidu）、eastmoney 首页、行情页 | 200 可达 |
+| `searchapi` 搜索、`datacenter-web` 估值报表、`push2` 实时快照 | 200 可达 |
+| `push2his` 的 kline 路径（裸域名 / `1.` / `12.`） | **全部被丢弃** |
+| 对 `push2his` 做 TCP 443 握手 | **成功（58 ms）** |
+
+TCP 能通、同域其它接口正常、**唯独 kline 这一个路径的请求被丢弃**——属接口级过滤，
+不是断网、不是 DNS、不是代码缺陷。
+
+再按主机分组连打（`backend/.tmp/probe_kline_hosts2.py`，每主机 4 次）发现**并非随机抖动**：
+
+```
+0/4   push2his.eastmoney.com        <- 裸域名
+0/4   7.push2his.eastmoney.com
+4/4   1./2./3./4./5./6./8./9./10./11./12.push2his.eastmoney.com
+```
+
+DNS 佐证：裸域名只解析到 **2 个后端 IP**，编号节点解析到 **5 个**；坏掉的正是裸域名那 2 个。
+
+> 说明：该故障状态会变化（12:13 时全部节点均被掐断，12:33 复测时东财已自愈恢复）。
+> 排查中为定位范围做了较密集的探测，可能加重了当时的限流，此处如实记录。
+
+### 11.3 处置：给价格序列加两级冗余
+
+原先整个项目只有 `push2his` 一个 K 线来源，单点被拦即全线 503（估值接口明明正常）。
+现改为两级：
+
+**第一级 · 主机级回退**（`_KLINE_HOSTS`）：主入口失败后依次尝试编号节点，
+逐个试而非原地重试（实测失败是「立即断开」而非超时，换主机更快）。
+
+**第二级 · 跨厂商回退**（`_TENCENT_KLINE_URL`）：整个 kline 路径不可用时，
+改用腾讯财经日线（`web.ifzq.gtimg.cn/appstock/app/fqkline/get`）。
+实测该接口可达，601766 取到 640 根；单次上限 640 根，故按 `end` **反向分页**
+直到覆盖 `start`（详见 `_TENCENT_MAX_PAGES`）。
+
+两条硬约束：
+
+1. **同源约束**：复权与不复权两条序列必须来自同一厂商。同一张图里混两家口径会让
+   斜率与分位失真，故东财只成功一半时也整组换源（有测试固化）。
+2. **来源标识不混标**：走腾讯时价格来源为 `tencent:kline`，估值仍为
+   `eastmoney:valuation`，数据行 `source` 形如 `tencent:kline+eastmoney:valuation`，
+   `ProviderResult.provider` 记为 `eastmoney+tencent`。这与 registry
+   「来源标识必须反映真实生效者」的约定一致。
+
+**口径差异已实测**：600519 在 2026-09-01~09-15 共 11 个交易日，腾讯「不复权收盘价」
+与库内东财 `close_price` 有 **10 天完全一致**，仅 09-15 相差 3.09 元
+（东财 1275.84 / 腾讯 1272.75）。已排除「复权价漏写进不复权字段」的可能
+（该窗口内腾讯 qfq 与不复权完全相同）。两家偶有单点差异，故必须区分来源。
+
+**合规登记**：新增迁移 `003_tencent_kline_source.sql`，把腾讯登记进
+`data_sources`（`PUBLIC_API` + 授权说明），并同步更新 `EastmoneyProvider.license_note`
+与模块 docstring 的合规提示。
+
+### 11.4 验收
+
+```
+后端测试        python -m pytest -> 215 passed（新增 11 个：主机回退 5 + 腾讯回退 5 + 回退命中日志 1）
+前端测试        node --test -> 85 passed；tsc -p jsconfig.json -> 0 error
+数据源登记      data_sources 新增 tencent 行（迁移 003 已应用）
+```
+
+#### 11.4.1 生产现场一：主机回退救回请求（12:29）
+
+**线上运行日志（12:29）——主机回退在生产中真的救回了这次请求**：
+
+```
+东财接口调用失败 url=https://push2his.eastmoney.com/...  err=Server disconnected
+K线主机不可用，尝试下一个候选 host=push2his.eastmoney.com
+东财接口调用失败 url=https://1.push2his.eastmoney.com/... err=Server disconnected
+K线主机不可用，尝试下一个候选 host=1.push2his.eastmoney.com
+东财接口调用失败 url=https://2.push2his.eastmoney.com/... err=Server disconnected
+K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
+回源取数完成 code=601766 provider=eastmoney rows=726 upserted=726        <- HTTP 200
+```
+
+裸域名与 `1.`、`2.` 三个候选连续失败（每失败一次记一条日志），**第 4 个候选
+`3.push2his` 成功故不产生日志** —— 这正是 §11.2 那张「裸域名与个别节点全挂、
+其余节点 4/4」表的现场复现。即：**东财主入口当时并未恢复，是主机级回退把请求救回来的。**
+
+> 这条「成功的候选不产生日志」曾让我误判为「东财已自愈走主链路」。已修正代码：
+> 非首个候选命中时补记一行 `K线回退命中 host=... （跳过了 N 个不可用候选）`，
+> 并加了对应单测。今后判断「走没走回退」看这一行或响应里的 `meta.sources`，
+> **不要只看失败日志的有无**。
+
+#### 11.4.2 生产现场二：跨厂商回退接管（12:5x 与 13:15）
+
+**12:5x 复测：探测的 13 个候选主机（裸域名 + `1.`~`12.`）全部被掐断**，
+此时由跨厂商回退接管。（代码里 `_KLINE_HOSTS` 只收录其中 8 个：裸域名 + `1.`~`6.`、`8.`，
+其余节点在探测中未表现出额外可用性。）
+用库里**没有缓存**的 `600036 招商银行` 实测：
+
+```
+600036 招商银行: HTTP 200  points=726  isSample=False
+  price 来源  = tencent:kline+eastmoney:valuation
+  复权价首/末 = 27.0320 / 40.7100   2023-09-18 .. 2026-09-16
+```
+
+**13:13 用 `start.bat` 重启后再复测（走的是修复后的代码）**，用两个库里没有的
+历史窗口对 `601766` 强制回源，实测仍然全节点被掐断、由腾讯接管：
+
+```
+13:15:11  push2his / 1. / 2. / 3. / 4. / 5. / 6. / 8.  逐个 Server disconnected
+13:15:17  东财K线不可用，回退腾讯K线 code=601766 adjust=QFQ
+13:15:17  回源取数完成 code=601766 provider=eastmoney+tencent rows=241 upserted=241 purged_sample=0
+          -> GET .../valuation-chart?start=2010-01-04&end=2010-12-31  200 OK
+
+13:15:18  （同 8 个候选再次全挂）
+13:15:24  回源取数完成 code=601766 provider=eastmoney+tencent rows=16 upserted=16 purged_sample=0
+          -> GET .../valuation-chart?start=2015-06-01&end=2015-06-30  200 OK
+```
+
+对应响应体（`data.meta`）：
+
+```
+2010 窗口：source="tencent:kline"  sources={"price":"tencent:kline"}
+          isSample=false  fromCache=false  points=241
+          首/末 = 2.9900 (2010-01-04) / 5.0200 (2010-12-31)
+2015 窗口：source="tencent:kline"  points=16
+          首/末 = 30.2700 (2015-06-08) / 16.2300 (2015-06-30)
+```
+
+即：**东财 K 线全节点不可用时工具仍能出图，且界面如实标注来源为腾讯。**
+两条回退路径都已在**生产环境**验证过，而非仅单测。
+
+两条交叉校验（证明腾讯取到的是真数据、不是错位序列）：
+
+- `2015-06-08` 才出现首个数据点，与「中国南车/中国北车合并后以中国中车复牌」
+  的时间点吻合，区间起点 `2015-06-01` 前几日无数据符合史实；
+- 2010 年价格 2.99→5.02 元与 601766 当年区间一致。
+
+**同时确认一条「不是 bug」的现象**：同一时段请求 `2003-01-01~2003-12-31` 返回
+`503 DATA_SOURCE_UNAVAILABLE`。原因是 601766 上市于 2008 年，该区间**本就无数据**，
+此时两条链路都取不到，降级链如实报「所有数据源均无法提供该区间的数据」，
+**没有用合成数据填空** —— 这正是 §1.3 想要的诚实行为。
+
+线上库存量：`601766` / `601318` 各 726 行（12:29 经主机回退写入）、
+`600036` 726 行（经腾讯回退写入）、`600519` 726 行、`000001` 726 行；
+另加 13:15 经腾讯回退新写入的 601766 2010 年 241 行、2015-06 16 行；`is_sample=1` 恒为 0。
+
+### 11.5 前端来源文案
+
+`frontend/assets/app.js` 的 `sourceLabel()` 按 `":"` 取首段查表；`tencent` 原先不在表内，
+界面会直接显示原始串 `tencent:kline+eastmoney:valuation`。已补
+`tencent: "腾讯财经公开接口"`，现显示为可读中文来源。
+（该函数是 `app.js` 内部闭包、未导出，故无单测覆盖；改动仅为映射表数据、逻辑未变，
+`tsc` 严格模式 0 error，前端 85 个测试全绿。）
+
+### 11.6 已知局限（如实记录）
+
+- **服务无法由本次会话永久常驻**：`start.bat` / `scripts/start-service.ps1` 都能正常拉起并通过
+  健康检查（`backend.err.log` 只有 `Application startup complete`，无 traceback），
+  但沙箱会在**驱动 shell 退出后**回收派生进程树。表现为：启动脚本报「健康检查通过（PID …）
+  退出码 0」，几秒后端口又空 —— 这不是服务崩溃，是父 shell 退出的连坐。
+  会话内要它活着，就让驱动 shell 挂住（本次即用「启动脚本 + `Start-Sleep` 保持 shell」实现，
+  13:13 起持续可用并完成了全部复测）；要它在会话之外长期运行，请自己双击 `start.bat`。
+- **上游拦截状态一直在变化**（单节点坏 ↔ 全节点坏 ↔ 短暂恢复），
+  故「当前走哪条路径」只代表取样时刻，不构成对上游可用性的承诺。
+- 排查期间为定位范围做了较密集的探测，**可能加重了当时的限流**
+  （观测到从「单节点坏」扩大到「全节点坏」），如实记录，不把扩大后的状态当作独立结论。
+- 港股在腾讯复权参数下实测只返回 `day` 节点，代码接受该节点但**会输出告警**，
+  不把「不复权」当作「前复权」静默使用。
+
+---
+
+## 12. 三个指标折线同时可见（各指标独立 Y 轴）+ 搜索历史扩到 3 行 / 20 条
+
+本节对应 2026-09-16 的两条新需求：
+
+1. **在股价 / PE / PB 任一标签页下，另外两个指标的折线也要画出来**，方便看趋势；
+   **Y 轴刻度仍以当前标签页的指标为准**，参考折线不必与这条轴对齐。
+2. **搜索历史由 1 行扩为 3 行，可记录不少于 20 条。**
+
+### 12.1 为什么不能沿用第 9 节的单 Y 轴
+
+第 9 节把三条折线塞进同一根轴，是为「避免双轴各说各话」。但实测后果是：
+股价 1275 ~ 1550、PE 15 ~ 35、PB 4 ~ 12，量纲差一至两个数量级。
+同一根轴上，PE/PB 会被压成贴着底边的直线 —— **画了等于没画**，正好违背新需求
+「另外两个指标要方便查看趋势」。因此需求本身要求改回多轴。
+
+### 12.2 关键设计：三根轴，但**任一时刻只有一根可见**
+
+既要三条线都看得清，又不能让用户以为三条线共用一套刻度（那是误导）。
+落地方案是「**轴与指标一一对应，但只显示激活指标那一根**」：
+
+| 轴 | 归属 | 可见性 | 作用 |
+| --- | --- | --- | --- |
+| `yAxis[0]` | PRICE | 仅当激活指标为 PRICE | 承载**唯一一套**刻度：轴名、刻度文案、分割线 |
+| `yAxis[1]` | PE | 仅当激活指标为 PE | 同上 |
+| `yAxis[2]` | PB | 仅当激活指标为 PB | 同上 |
+
+- **激活轴**：`buildYAxis(metric, ctx, range)` —— 可见，范围 = 该指标折线 + 该指标的三条估值线。
+- **另外两根**：`buildReferenceYAxis(range)` —— `show:false`，且
+  `axisLine / axisTick / axisLabel / splitLine / axisPointer` **全部显式关掉**。
+  只负责把参考折线按**它自己的**区间铺满绘图区。
+
+> 为什么要显式关 `splitLine`：ECharts 对 `value` 轴的 `splitLine` **默认是开的**，
+> 只写 `show:false` 仍会漏出一套水平网格线，看起来像又出现了第二根轴的刻度。
+
+**下标固定在指标上**（`METRIC_AXIS_INDEX = {PRICE:0, PE:1, PB:2}`），而不是「激活的排第 0」。
+这样 `series.yAxisIndex` 在切换指标时保持不变，ECharts 走 `series.id` 合并更新，
+不会把折线当新系列重放生长动画 —— 切换跟手且不闪屏。
+
+**参考折线仍画真实值**：不改数据、不裁剪、不改写数值。tooltip 取的是数据点，不是轴，
+所以悬停在参考线上读到的仍是真实 PE / PB。
+
+**图例与角标明确告知，不靠用户猜**：
+
+- 激活折线图例后缀「（当前 Y 轴）」，参考折线后缀「（参考）」（估值线不加后缀）；
+- 角标下方常驻说明：`另两条为参考折线（按各自区间缩放，仅看走势）`，
+  仅在「确实存在参考折线」时出现（`referenceCount > 0`），避免为一条都没画的线解释。
+
+### 12.3 改动文件
+
+| 文件 | 改动 |
+| --- | --- |
+| `frontend/assets/chart/constants.js` | 新增 `METRIC_AXIS_INDEX`；`TEXT` 增加 `axisActiveSuffix` / `axisReferenceSuffix` / `referenceNote` |
+| `frontend/assets/chart/axis.js` | 新增 `buildReferenceYAxis(range)`（隐藏轴）；`buildYAxis` 注释改为「可见轴」 |
+| `frontend/assets/chart/series.js` | 折线 `yAxisIndex` 改为 `METRIC_AXIS_INDEX[metric]`（固定绑指标）；`makeLegendFormatter` 增加两种后缀 |
+| `frontend/assets/chart/option.js` | 新增 `buildAxes(payload, activeMetric)` / `axisOfMetric(axes, metric)`；`yAxis` 由单对象改为**长度恒为 3 的数组**；`describeChartState` 增加 `referenceCount` |
+| `frontend/assets/app.js` | `HISTORY_DISPLAY` 5 → **20**；角标下渲染 `referenceNote`；日志带 `referenceCount` |
+| `frontend/assets/app.css` | `.history-items` 改为 `grid-template-rows: repeat(3, auto)` + `grid-auto-flow: column`；新增 `.metric-hint__note` |
+| `frontend/index.html` | 注释与 `aria-label` 同步为「三根轴、仅一根可见」 |
+
+### 12.4 搜索历史 3 行 / 20 条
+
+- **后端无需改动**：`config.search_history_limit` 默认就是 **20**
+  （`Field(default=20, ge=1, le=200)`），`SearchHistoryQuery.limit` 上限也是 **20**，去重后按时间倒序返回。
+- **前端**：`HISTORY_DISPLAY = 20`，请求 `limit=20`；布局用 CSS Grid 结构性保证 3 行：
+
+  ```css
+  .history-items {
+    display: grid;
+    grid-template-rows: repeat(3, auto);  /* 恒为 3 行, 与容器宽度无关 */
+    grid-auto-flow: column;               /* 放满一列再换下一列 */
+    grid-auto-columns: max-content;
+    justify-content: start;
+    align-content: start;
+    overflow-x: auto;                     /* 列多了横向滚动, 不破行数 */
+  }
+  ```
+
+  用 `grid-template-rows` 而不是 `flex-wrap`，是因为 `flex-wrap` 的行数随容器宽度变化，
+  拉宽窗口就会从 3 行塌成 2 行 —— 那是「看起来像 3 行」，不是「就是 3 行」。
+
+### 12.5 验收
+
+#### 12.5.1 单元测试与类型检查（全绿）
+
+| 项目 | 结果 |
+| --- | --- |
+| `node --test "tests/**/*.test.js"`（frontend） | **91 passed / 0 failed**（较上一版 85 增加 6 条） |
+| `tsc -p jsconfig.json`（frontend，严格模式） | **exit 0，0 error** |
+
+新增/改写的断言覆盖：`yAxis` 恒为 3 根、**恰好 1 根可见**、隐藏轴无 `splitLine`、
+三条折线 `yAxisIndex` 分别 = 0/1/2、估值线跟随激活指标、图例两种后缀、
+`referenceCount` 只数真有数据的指标、历史 3 行 CSS、`HISTORY_DISPLAY ∈ [20,20]`。
+
+#### 12.5.2 SSR 真实渲染验证（绕开浏览器沙箱）
+
+沙箱内 `agent-browser` 的**任何读回命令**（`get url` / `eval` / `errors` / `screenshot`）
+都会把 PowerShell shell 打成 exit 1 且无输出，浏览器端到端无法在本会话完成。
+改用**等效且更强**的验证：用真实 ECharts 5.5.1 `svg` 渲染器（`ssr:true`，不需要 DOM）
+渲染**真实模块产出的 option** + **真实后端 payload**（贵州茅台 600519，656 个交易日，非示例数据），
+再解析产出的 SVG。
+
+三个指标全部通过（产物：`docs/verification/chart-multi-axis-ssr-preview.html` 可直接肉眼核对）：
+
+| 断言 | PRICE | PE | PB |
+| --- | --- | --- | --- |
+| `yAxis` 根数 / 可见根数 | 3 / **1** | 3 / **1** | 3 / **1** |
+| 可见轴名 | 股价(CNY) | PE(TTM，倍) | PB(MRQ，倍) |
+| 可见轴范围（Decimal 推导） | 1000 ~ 1800 步长 200 | 15 ~ 35 步长 5 | 4 ~ 12 步长 2 |
+| 三条折线 `yAxisIndex` | 0,1,2 | 0,1,2 | 0,1,2 |
+| series 条数（3 折线 + 激活的 3 估值线） | 6 | 6 | 6 |
+| SVG 中数字刻度文案数 | **5** | **5** | **5** |
+| 图例含「（当前 Y 轴）」/「（参考）」 | ✓ / ✓ | ✓ / ✓ | ✓ / ✓ |
+
+> 「数字刻度文案数 = 5」是**单轴的关键证据**：`AXIS_TARGET_TICKS = 5`，
+> 若两根隐藏轴漏出刻度，该数会变成 10 或 15。实测恒为 5，说明屏幕上确实只有一套刻度。
+
+#### 12.5.3 HTTP 层端到端（真实服务 8848）
+
+| 检查 | 结果 |
+| --- | --- |
+| `GET /api/v1/health` | 200，`database: up`，`eastmoney: available` |
+| 部署产物含新代码 | `app.js` 有 `HISTORY_DISPLAY = 20` / `referenceCount`；`option.js` 有 `buildAxes` / `yAxis: buildAxes(...)`；`axis.js` 导出 `buildReferenceYAxis`；`app.css` 有 `grid-template-rows: repeat(3` / `grid-auto-flow: column` / `.metric-hint__note` |
+| `GET /search-history?clientId=…&limit=20` | 200，`total=20`，`items` 长 **20** |
+| `GET /stocks/A_SHARE/600519/valuation-chart` | 200，**656** 点，`isSample=false`，`source=eastmoney:kline+eastmoney:valuation`；`price` 656 / `pe` 655 / `pb` 655 个非空 → 前端 `referenceCount = 2` |
+| `bands` | 三个指标各一组（`price` / `pe` / `pb`，含 high / avg / low / sampleSize） |
+
+### 12.6 已知局限（如实记录）
+
+- **浏览器端到端未能在本会话完成**：受沙箱限制（`agent-browser` 读回即杀 shell），
+  上述结论来自「真实模块 + 真实数据 + 真实 ECharts SSR 渲染」与 HTTP 层实测，
+  **不含**真实 Chromium 里的最终视觉确认。建议在本机浏览器打开页面肉眼复核一次。
+- **参考折线与可见刻度不对齐是刻意设计**（需求明确允许），依靠图例后缀 + 角标说明来
+  防止误读；若后续需求要求「三线共用刻度」，则参考折线必然再次被压平，需要另择方案。
+- 三根轴按指标固定占位，`grid.left = 68` 与单轴版一致：隐藏轴不渲染刻度，因此不含额外留白。
+
+---
+
+**免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
+
+

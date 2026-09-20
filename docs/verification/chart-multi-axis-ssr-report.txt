@@ -1,0 +1,63 @@
+Decimal 已载入: function
+echarts 已载入: version=5.5.1
+业务模块 option.js / constants.js 已载入
+payload: 贵州茅台(600519) points=656 bands=price,pe,pb
+
+===== 激活指标 = PRICE =====
+describeChartState: lineCount=3 referenceCount=2 bandCount=3 noData=false visiblePointCount=656
+角标 hint = "当前指标：股价（CNY，前复权）"
+yAxis 共 3 根, 其中可见 1 根
+可见轴 name="股价(CNY)" min=1000 max=1800 interval=200
+  yAxis[0] 可见 name="股价(CNY)" splitLine.show=默认
+  yAxis[1] 隐藏 name=- splitLine.show=false
+  yAxis[2] 隐藏 name=- splitLine.show=false
+series 条数=6 yAxisIndex=[0, 1, 2, 0, 0, 0]
+series 名称=[股价 | PE | PB | 高估线 P80 | 平均线 P50 | 低估线 P20]
+SVG 大小=59217 <path>数=38 <polyline>数=0
+SVG 图例含「（当前 Y 轴）」=true  含「（参考）」=true
+参考说明文案常量存在=true（该文案由 app.js 渲染为 DOM, 不进 SVG）
+SVG 中可见轴名 "股价(CNY)" 出现=true
+数字刻度文案数=5 抽样=["1000.00","1200.00","1400.00","1600.00","1800.00"]
+SVG 中参考折线灰(#98a2b3)出现次数=7
+→ 全部断言通过 ✔
+OK
+
+===== 激活指标 = PE =====
+describeChartState: lineCount=3 referenceCount=2 bandCount=3 noData=false visiblePointCount=655
+角标 hint = "当前指标：PE（TTM）"
+yAxis 共 3 根, 其中可见 1 根
+可见轴 name="PE(TTM，倍)" min=15 max=35 interval=5
+  yAxis[0] 隐藏 name=- splitLine.show=false
+  yAxis[1] 可见 name="PE(TTM，倍)" splitLine.show=默认
+  yAxis[2] 隐藏 name=- splitLine.show=false
+series 条数=6 yAxisIndex=[0, 1, 2, 1, 1, 1]
+series 名称=[股价 | PE | PB | 高估线 P80 | 平均线 P50 | 低估线 P20]
+SVG 大小=59225 <path>数=38 <polyline>数=0
+SVG 图例含「（当前 Y 轴）」=true  含「（参考）」=true
+参考说明文案常量存在=true（该文案由 app.js 渲染为 DOM, 不进 SVG）
+SVG 中可见轴名 "PE(TTM，倍)" 出现=true
+数字刻度文案数=5 抽样=["15.00","20.00","25.00","30.00","35.00"]
+SVG 中参考折线灰(#98a2b3)出现次数=7
+→ 全部断言通过 ✔
+OK
+
+===== 激活指标 = PB =====
+describeChartState: lineCount=3 referenceCount=2 bandCount=3 noData=false visiblePointCount=655
+角标 hint = "当前指标：PB（MRQ）"
+yAxis 共 3 根, 其中可见 1 根
+可见轴 name="PB(MRQ，倍)" min=4 max=12 interval=2
+  yAxis[0] 隐藏 name=- splitLine.show=false
+  yAxis[1] 隐藏 name=- splitLine.show=false
+  yAxis[2] 可见 name="PB(MRQ，倍)" splitLine.show=默认
+series 条数=6 yAxisIndex=[0, 1, 2, 2, 2, 2]
+series 名称=[股价 | PE | PB | 高估线 P80 | 平均线 P50 | 低估线 P20]
+SVG 大小=59251 <path>数=38 <polyline>数=0
+SVG 图例含「（当前 Y 轴）」=true  含「（参考）」=true
+参考说明文案常量存在=true（该文案由 app.js 渲染为 DOM, 不进 SVG）
+SVG 中可见轴名 "PB(MRQ，倍)" 出现=true
+数字刻度文案数=5 抽样=["4.00","6.00","8.00","10.00","12.00"]
+SVG 中参考折线灰(#98a2b3)出现次数=7
+→ 全部断言通过 ✔
+OK
+
+HTML 预览 -> D:\workbuddy工作目录\2026-09-15-08-48-12\.tmp-scratch\ssr-preview.html

@@ -1,0 +1,174 @@
+"""股票相关接口控制器。
+
+用途: 暴露搜索与估值图表两个只读接口，负责参数绑定、服务调用与响应包装。
+模块: controller.stocks
+作者: WorkBuddy
+创建/更新/update: 2026-09-15
+依赖: fastapi, app.deps, app.service.*
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, Path, Query, Request
+from sqlalchemy.orm import Session
+
+from app.deps import Container, get_container, get_request_id, get_session
+from app.domain.enums import Adjust, BandMethod, Market, Metric
+from app.dto.chart import ValuationChartQuery
+from app.dto.stock import MarketFilter, SearchHistoryCreate, StockSearchQuery
+from app.errors import InvalidParamError
+from app.util.validator import clean_validation_message, validate_code
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1", tags=["stocks"])
+
+
+@router.get(
+    "/stocks/search",
+    summary="股票模糊搜索",
+    description=(
+        "支持 A 股 / 港股，按代码、名称、拼音首字母模糊匹配，返回候选列表。\n\n"
+        "- A 股代码 6 位，港股代码 5 位；\n"
+        "- `market=ALL` 时同时搜索两个市场；\n"
+        "- 上游不可用时自动降级到本地已缓存标的。"
+    ),
+    response_description="候选股票列表，统一信封 {code,message,data,requestId}",
+)
+def search_stocks(
+    request: Request,
+    q: str = Query(..., min_length=1, max_length=20, description="搜索关键字：代码 / 名称 / 拼音首字母"),
+    market: MarketFilter = Query("ALL", description="市场筛选：ALL / A_SHARE / HK"),
+    limit: int = Query(10, ge=1, le=20, description="候选数量上限"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """模糊搜索股票。
+
+    Args:
+        request: 请求对象（供后续扩展使用）。
+        q: 关键字。
+        market: 市场筛选。
+        limit: 返回条数上限。
+        session: ORM 会话。
+        container: 依赖容器。
+        request_id: 请求追踪 ID。
+
+    Returns:
+        统一响应信封，``data`` 为 ``{items, total, warnings}``。
+
+    Raises:
+        InvalidParamError: 关键字或参数不合法。
+
+    Example:
+        GET /api/v1/stocks/search?q=ZSYH&market=ALL&limit=10
+    """
+    try:
+        query = StockSearchQuery(q=q, market=market, limit=limit)
+    except Exception as exc:  # noqa: BLE001 - pydantic 校验错误转业务错误
+        raise InvalidParamError(
+            f"搜索参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
+        ) from exc
+
+    items, warnings = container.search_service.search(session, query)
+    if not items:
+        warnings = warnings + ["未找到匹配的证券，请尝试更换关键字或放宽市场筛选"]
+
+    return _ok(
+        {"items": [i.model_dump() for i in items], "total": len(items), "warnings": warnings},
+        request_id,
+    )
+
+
+@router.get(
+    "/stocks/{market}/{code}/valuation-chart",
+    summary="估值图表数据",
+    description=(
+        "返回指定标的在给定区间内的股价 / PE(TTM) / PB(MRQ) 序列，"
+        "以及三个指标各自的 P80 / P50 / P20 估值带。\n\n"
+        "**口径说明**\n"
+        "- 复权：`adjust=QFQ|NONE|HFQ`，默认前复权；PE/PB 不随复权变化；\n"
+        "- PE 口径 TTM（亏损股为负，不参与分位计算，但图中原样显示）；\n"
+        "- PB 口径 MRQ；\n"
+        "- 估值线默认分位数法：低估=P20、平均=P50、高估=P80；\n"
+        "- 所有数值以**字符串**下发，前端用 decimal.js 处理，避免浮点误差；\n"
+        "- 数据源不支持某字段时该点为 `null`，**不补零**。\n\n"
+        "**缓存**：重复查询优先读服务端本地缓存；缓存命中情况见 `meta.fromCache`。"
+    ),
+    response_description="估值图表数据，含 points / bands / meta / disclaimer",
+)
+def get_valuation_chart(
+    request: Request,
+    market: Market = Path(..., description="市场：A_SHARE / HK"),
+    code: str = Path(..., description="证券代码：A 股 6 位，港股 5 位"),
+    start: str = Query(..., description="起始日期 YYYY-MM-DD，含当日"),
+    end: str = Query(..., description="结束日期 YYYY-MM-DD，含当日"),
+    adjust: Adjust = Query(Adjust.QFQ, description="复权方式：QFQ 前复权 / NONE 不复权（除权价）/ HFQ 后复权"),
+    activeMetric: Metric = Query(Metric.PE, description="当前选中指标：PRICE / PE / PB"),
+    bandMethod: BandMethod = Query(BandMethod.QUANTILE, description="估值带算法，当前仅支持 QUANTILE"),
+    highPercentile: float = Query(0.8, ge=0.5, le=1.0, description="高分位，默认 0.8"),
+    lowPercentile: float = Query(0.2, ge=0.0, le=0.5, description="低分位，默认 0.2"),
+    tzOffsetMinutes: int = Query(480, ge=-720, le=840, description="客户端时区相对 UTC 的偏移分钟数"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """获取估值图表数据。
+
+    Args:
+        request: 请求对象。
+        market: 市场（路径参数）。
+        code: 证券代码（路径参数）。
+        start: 起始日期。
+        end: 结束日期。
+        adjust: 复权方式。
+        activeMetric: 当前选中指标。
+        bandMethod: 估值带算法。
+        highPercentile: 高分位。
+        lowPercentile: 低分位。
+        tzOffsetMinutes: 客户端时区偏移。
+        session: ORM 会话。
+        container: 依赖容器。
+        request_id: 请求追踪 ID。
+
+    Returns:
+        统一响应信封，``data`` 为 ``ValuationChartData`` 的字典形式。
+
+    Raises:
+        InvalidParamError: 日期格式错误或区间不合法。
+        StockNotFoundError: 标的无法解析。
+        NoDataError: 区间内无数据。
+
+    Example:
+        GET /api/v1/stocks/A_SHARE/600000/valuation-chart
+            ?start=2023-01-01&end=2026-09-15&adjust=QFQ&activeMetric=PE
+    """
+    clean_code = validate_code(market, code)
+    try:
+        query = ValuationChartQuery(
+            start=start,
+            end=end,
+            adjust=adjust,
+            activeMetric=activeMetric,
+            bandMethod=bandMethod,
+            # 用字符串传入，让 DTO 内部转 Decimal，避免 float 精度噪声
+            highPercentile=str(highPercentile),
+            lowPercentile=str(lowPercentile),
+            tzOffsetMinutes=tzOffsetMinutes,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise InvalidParamError(
+            f"图表参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
+        ) from exc
+
+    data = container.chart_service.get_chart(session, market, clean_code, query)
+    return _ok(data.model_dump(), request_id)
+
+
+def _ok(data: Any, request_id: str) -> Dict[str, Any]:
+    """构造统一成功响应。"""
+    return {"code": "OK", "message": "success", "data": data, "requestId": request_id}

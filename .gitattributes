@@ -1,0 +1,29 @@
+# ===========================================================================
+# 行尾规范化
+#
+# 为什么需要这个文件: 项目的一键脚本是 Windows 原生的 (.bat / .ps1)。
+# 若 .bat 拿到 LF 行尾, cmd.exe 可能解析异常; 而源码保持 LF 更利于跨平台 diff。
+# 因此显式区分, 不依赖各机器上 core.autocrlf 的默认值。
+#
+# 表现: git 会提示 "LF will be replaced by CRLF" —— 那是本文件在起作用, 属正常。
+# ===========================================================================
+
+# 默认: 仓库内统一按 LF 存储, 自动识别文本文件
+* text=auto eol=lf
+
+# Windows 原生脚本: 检出为 CRLF, 保证 .bat/.ps1 直接可用
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# 二进制: 禁止任何行尾转换与 diff
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
+*.zip   binary
+*.db    binary
+*.woff  binary
+*.woff2 binary
