@@ -1,7 +1,7 @@
 """SQLAlchemy ORM 模型（数据模型定义）。
 
-用途: 定义 stocks / daily_metrics / search_histories /
-      valuation_bands_cache / data_sources 五张表。
+用途: 定义 stocks / daily_metrics / metrics_coverage / search_histories /
+      valuation_bands_cache / data_sources 六张表。
 模块: domain.models
 作者: WorkBuddy
 创建/更新时间: 2026-09-15
@@ -122,6 +122,32 @@ class DailyMetric(Base):
     stock: Mapped[Stock] = relationship(back_populates="metrics")
 
 
+class MetricsCoverage(Base):
+    """已成功向上游取过数的请求窗口（缓存充分性判定的依据）。
+
+    记的是**请求窗口**，不是返回数据的边界 —— 若记成后者，「只问了 3 年」会被
+    永久固化成「该股最早只有 3 年数据」，缺陷被写进数据库且再也无法自愈。
+    合并规则见 ``app/repository/coverage_repo.py`` 的 ``mark()``。
+
+    Attributes:
+        stock_id: 主键，同时是外键 -> stocks.id（每股一行）。
+        start_date: 已取过数的窗口起点（含）。
+        end_date: 已取过数的窗口终点（含）。
+        updated_at: 记录最后更新时间（UTC）。
+    """
+
+    __tablename__ = "metrics_coverage"
+
+    stock_id: Mapped[int] = mapped_column(
+        ForeignKey("stocks.id", ondelete="CASCADE"), primary_key=True
+    )
+    start_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    end_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
 class SearchHistory(Base):
     """匿名搜索历史。
 
@@ -235,12 +261,20 @@ class DataSource(Base):
 
 
 #: 便于测试与迁移脚本引用
-ALL_TABLES = (Stock, DailyMetric, SearchHistory, ValuationBandCache, DataSource)
+ALL_TABLES = (
+    Stock,
+    DailyMetric,
+    MetricsCoverage,
+    SearchHistory,
+    ValuationBandCache,
+    DataSource,
+)
 
 __all__ = [
     "Base",
     "Stock",
     "DailyMetric",
+    "MetricsCoverage",
     "SearchHistory",
     "ValuationBandCache",
     "DataSource",

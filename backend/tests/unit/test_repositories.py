@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.datasource.base import MetricRow
 from app.domain.models import Base, DailyMetric, SearchHistory, Stock
+from app.repository.coverage_repo import MetricsCoverageRepository
 from app.repository.history_repo import SearchHistoryRepository
 from app.repository.metrics_repo import MetricsRepository
 from app.repository.stock_repo import StockRepository
@@ -281,3 +282,79 @@ class TestSearchHistoryRepository:
         session.commit()
         total = session.execute(select(func.count(SearchHistory.id))).scalar_one()
         assert total == 20
+
+
+def _stock(session: Session) -> Stock:
+    """建一只股票并返回（覆盖表有外键指向 stocks）。"""
+    stock = StockRepository(session).upsert("A_SHARE", "600519", "贵州茅台", "CNY", "GZMT")
+    session.commit()
+    return stock
+
+
+class TestMetricsCoverageRepository:
+    """已取数窗口的登记与合并规则（缓存充分性判定的依据）。"""
+
+    def test_no_record_means_not_covered(self, session: Session) -> None:
+        """从未回源过时不宣称已覆盖，否则历史永远不会被补上。"""
+        stock = _stock(session)
+        assert MetricsCoverageRepository(session).covers_start(stock.id, datetime(2025, 1, 1)) is False
+
+    def test_mark_records_requested_window(self, session: Session) -> None:
+        """登记的是请求窗口，起点更早即判未覆盖。"""
+        repo = MetricsCoverageRepository(session)
+        stock = _stock(session)
+        repo.mark(stock.id, datetime(2025, 1, 1), datetime(2025, 12, 31))
+        session.commit()
+
+        assert repo.covers_start(stock.id, datetime(2025, 6, 1)) is True
+        assert repo.covers_start(stock.id, datetime(2024, 12, 31)) is False
+        record = repo.get(stock.id)
+        assert record.start_date == datetime(2025, 1, 1)
+        assert record.end_date == datetime(2025, 12, 31)
+
+    def test_wider_window_extends_record(self, session: Session) -> None:
+        """窗口变宽：取并集，起点回溯。"""
+        repo = MetricsCoverageRepository(session)
+        stock = _stock(session)
+        repo.mark(stock.id, datetime(2025, 1, 1), datetime(2025, 12, 31))
+        repo.mark(stock.id, datetime(2024, 1, 1), datetime(2025, 12, 31))
+        session.commit()
+
+        assert repo.covers_start(stock.id, datetime(2024, 1, 1)) is True
+        assert repo.get(stock.id).end_date == datetime(2025, 12, 31)
+
+    def test_narrower_window_does_not_shrink_record(self, session: Session) -> None:
+        """窗口变窄：记录不得缩小，否则反复点 10 年/5 年会每次回源。"""
+        repo = MetricsCoverageRepository(session)
+        stock = _stock(session)
+        repo.mark(stock.id, datetime(2024, 1, 1), datetime(2025, 12, 31))
+        repo.mark(stock.id, datetime(2025, 6, 1), datetime(2025, 12, 31))
+        session.commit()
+
+        assert repo.get(stock.id).start_date == datetime(2024, 1, 1)
+        assert repo.covers_start(stock.id, datetime(2024, 1, 1)) is True
+
+    def test_overlapping_window_merges(self, session: Session) -> None:
+        """窗口交叠：并集仍然连续，可以合并。"""
+        repo = MetricsCoverageRepository(session)
+        stock = _stock(session)
+        repo.mark(stock.id, datetime(2024, 6, 1), datetime(2025, 6, 30))
+        repo.mark(stock.id, datetime(2025, 1, 1), datetime(2025, 12, 31))
+        session.commit()
+
+        record = repo.get(stock.id)
+        assert record.start_date == datetime(2024, 6, 1)
+        assert record.end_date == datetime(2025, 12, 31)
+
+    def test_disjoint_window_replaces_instead_of_merging(self, session: Session) -> None:
+        """窗口完全不相交：以新窗口为准，不得合并出从未取过数的空档。"""
+        repo = MetricsCoverageRepository(session)
+        stock = _stock(session)
+        repo.mark(stock.id, datetime(2023, 1, 1), datetime(2023, 12, 31))
+        repo.mark(stock.id, datetime(2025, 1, 1), datetime(2025, 12, 31))
+        session.commit()
+
+        record = repo.get(stock.id)
+        assert record.start_date == datetime(2025, 1, 1)
+        assert record.end_date == datetime(2025, 12, 31)
+        assert repo.covers_start(stock.id, datetime(2024, 1, 1)) is False

@@ -315,3 +315,82 @@ class TestNoDuplicateRows:
                 from app.repository.stock_repo import StockRepository
 
                 assert StockRepository(s).count() == 1
+
+
+#: 长序列：2024-01-01（周一）起 500 个工作日，约覆盖到 2025 年末
+LONG_ROWS = build_rows(date(2024, 1, 1), 500)
+#: 窄窗口起点（序列后段）
+NARROW_START_S = LONG_ROWS[400].trade_date.isoformat()
+#: 宽窗口起点（比窄窗口早约 110 个交易日）
+WIDE_START_S = LONG_ROWS[110].trade_date.isoformat()
+#: 窗口终点取序列末点本身，保证「末端新鲜」判据成立
+LONG_END_S = LONG_ROWS[-1].trade_date.isoformat()
+
+
+class TestRangeWideningBackfills:
+    """扩大查询区间必须回源补历史，不得被既有缓存静默截断。
+
+    回归缺陷: 原实现只判「最新一行离 end 是否够近」，区间起点被完全忽略。
+    于是先查 3 年、再改查 10 年时，既有的 3 年缓存被判「充分」，不再回源，
+    图表永远停在首次查询的起始日（行数少不是数据缺，只是当初没问过）。
+    """
+
+    @staticmethod
+    def _long_provider() -> FakeProvider:
+        """带两年多连续序列的 provider。"""
+        return FakeProvider(rows=build_rows(date(2024, 1, 1), 500), hits=[HIT])
+
+    def test_widening_start_triggers_refetch_and_backfill(self, client_factory) -> None:
+        """起点提前时必须回源，且更早的历史真的出现在结果里。"""
+        prov = self._long_provider()
+        with client_factory([prov]) as c:
+            narrow = unwrap(_chart(c, start=NARROW_START_S, end=LONG_END_S))
+            assert narrow["points"][0]["date"] == NARROW_START_S
+            assert len(prov.fetch_calls) == 1
+
+            wide = unwrap(_chart(c, start=WIDE_START_S, end=LONG_END_S))
+            assert len(prov.fetch_calls) == 2, "区间起点提前必须回源补历史"
+            assert wide["points"][0]["date"] == WIDE_START_S, "更早的历史必须补上"
+            assert len(wide["points"]) > len(narrow["points"])
+            assert wide["meta"]["fromCache"] is False
+
+    def test_same_wide_range_second_time_hits_cache(self, client_factory) -> None:
+        """补过一次之后，同样的宽区间应恢复缓存命中。"""
+        prov = self._long_provider()
+        with client_factory([prov]) as c:
+            _chart(c, start=NARROW_START_S, end=LONG_END_S)
+            _chart(c, start=WIDE_START_S, end=LONG_END_S)
+            assert len(prov.fetch_calls) == 2
+
+            again = unwrap(_chart(c, start=WIDE_START_S, end=LONG_END_S))
+            assert len(prov.fetch_calls) == 2, "宽区间已取过数，不应再回源"
+            assert again["meta"]["fromCache"] is True
+
+    def test_narrow_after_wide_not_refetched(self, client_factory) -> None:
+        """宽窗口之后查窄窗口，缓存记录不得被缩小导致多余回源。"""
+        prov = self._long_provider()
+        with client_factory([prov]) as c:
+            _chart(c, start=WIDE_START_S, end=LONG_END_S)
+            assert len(prov.fetch_calls) == 1
+
+            narrow = unwrap(_chart(c, start=NARROW_START_S, end=LONG_END_S))
+            assert len(prov.fetch_calls) == 1, "窄窗口已被宽窗口覆盖，不应回源"
+            assert narrow["points"][0]["date"] == NARROW_START_S
+
+    def test_widened_range_points_match_full_series(self, client_factory) -> None:
+        """补历史后的点数应与直接查宽区间一致（不是两次结果的拼接误差）。"""
+        rows = build_rows(date(2024, 1, 1), 500)
+        window = [r for r in rows if WIDE_START_S <= r.trade_date.isoformat() <= LONG_END_S]
+
+        narrow_prov = self._long_provider()
+        with client_factory([narrow_prov]) as c:
+            _chart(c, start=NARROW_START_S, end=LONG_END_S)
+            widened = unwrap(_chart(c, start=WIDE_START_S, end=LONG_END_S))
+
+        direct_prov = self._long_provider()
+        with client_factory([direct_prov]) as c:
+            direct = unwrap(_chart(c, start=WIDE_START_S, end=LONG_END_S))
+
+        assert len(widened["points"]) == len(window) == len(direct["points"])
+        assert widened["points"] == direct["points"]
+        assert widened["bands"] == direct["bands"]

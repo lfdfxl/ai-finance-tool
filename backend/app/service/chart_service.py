@@ -8,9 +8,15 @@
 
 缓存策略（「重复查询优先读缓存」）:
     1. stock 维度：stocks 表按 (market, code) 唯一，命中即复用。
-    2. daily_metrics 维度：区间内若已有行，且最新一行距查询终点不超过
-       ``CACHE_STALE_DAYS`` 个自然日，则视为缓存充分，**不再请求上游**。
-       否则回源拉取并用 ``bulk_upsert`` 幂等合并（不覆盖已有有效值）。
+    2. daily_metrics 维度：区间内已有行，且**同时**满足下面两条判据才视为缓存
+       充分、不再请求上游；否则回源拉取并用 ``bulk_upsert`` 幂等合并
+       （不覆盖已有有效值）：
+         a) 末端新鲜：最新一行距查询终点不超过 ``CACHE_STALE_DAYS`` 个自然日；
+         b) 起点已覆盖：``metrics_coverage`` 记录的「已取过数的请求窗口」
+            覆盖本次查询起点。
+       只判 a) 会漏掉「先查 3 年、再改查 10 年」：既有缓存被判充分而不再回源，
+       图表被静默截断在首次查询的起始日。行数少不等于数据缺 —— 也可能只是
+       当初没问过那么早。补 b) 的代价是每次「扩大区间」回源一次，之后即恢复命中。
     3. valuation_bands_cache 维度：缓存键含 (start, end, adjust, method) 与
        两个分位点，全部一致才复用，避免跨区间/跨分位点误用。
 
@@ -76,6 +82,7 @@ from app.dto.chart import (
 )
 from app.errors import DataSourceUnavailableError, NoDataError, StockNotFoundError
 from app.repository.band_cache_repo import BandCacheRepository
+from app.repository.coverage_repo import MetricsCoverageRepository
 from app.repository.metrics_repo import MetricsRepository
 from app.repository.stock_repo import StockRepository
 
@@ -137,6 +144,9 @@ class ChartService:
         metrics_from_cache = (
             bool(rows)
             and self._cache_is_fresh(rows, query.end)
+            # 光看「末端新鲜」不够：区间被扩大时本地压根没有更早的行，
+            # 必须再确认「这么早的区间我们确实问过上游」才敢不回源。
+            and MetricsCoverageRepository(session).covers_start(stock.id, start_dt)
             and not self._contains_fallback_rows(rows)
         )
 
@@ -228,6 +238,9 @@ class ChartService:
         对已收敛的历史区间，该条件天然满足，因此重复查询直接命中本地；
         对含最近交易日的区间，会定期回源刷新。
 
+        **只负责区间末端**：起点是否覆盖由 ``metrics_coverage`` 判断（见模块顶部
+        缓存策略第 2 条）。只看末端会让「先查 3 年、再查 10 年」整段历史缺失。
+
         Args:
             rows: 区间内已缓存的行。
             end: 查询终点日期。
@@ -271,6 +284,10 @@ class ChartService:
         真实数据成功回源时，还会清除区间内未被真实数据覆盖的示例行
         （见 ``MetricsRepository.delete_sample_range``），避免伪造点混入真实折线。
 
+        同时登记 ``metrics_coverage``：缓存充分性判定必须知道「这个窗口问过没有」。
+        只靠 ``daily_metrics`` 的行数无法区分「上游没有更早的数据」与「从来没问过
+        更早的数据」，两者在库里长得一模一样（见模块顶部缓存策略第 2 条）。
+
         写入后若确实改变了底层数据（``affected > 0`` 或有示例行被清除），
         必须让该股票的估值带缓存失效：P20/P50/P80 是从 daily_metrics
         分位计算出来的派生量，底层数据一变（示例 -> 真实、新增交易日、修正值），
@@ -301,6 +318,12 @@ class ChartService:
         # 判据取「本次确实写入了真实行」，而不是 provider 自报的 result.is_sample：
         # 数据本身才是唯一可信来源，避免上游标记不一致时误清或漏清。
         if any(not r.is_sample for r in result.rows):
+            # 登记「该请求窗口已取过数」。登记的是**请求窗口**而非返回数据的边界，
+            # 否则「只问了 3 年」会被固化成「该股最早只有 3 年数据」，缺陷写进库里。
+            # 纯示例兜底不走这里（上游全挂拿回的是伪造行，不算问过）。
+            MetricsCoverageRepository(session).mark(
+                stock.id, query.start_dt, query.end_dt
+            )
             # 真实数据已到达：清除区间内未被真实数据覆盖的示例行。
             # 典型场景：示例兜底时造出了「今天」的数据，而真实行情最新只到上一个交易日；
             # 若不清除，这些伪造点会以真实点的形态留在同一条折线上。
