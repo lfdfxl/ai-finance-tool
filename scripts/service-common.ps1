@@ -868,7 +868,10 @@ function Move-AsideBrokenVenv {
 function Write-PythonSkip {
     <# 就地播报被跳过的候选解释器：把原因留在它发生的位置，而不是等解析结束后补印。#>
     param(
-        [Parameter(Mandatory = $true)][System.Collections.ArrayList]$Rejected,
+        # 刻意不加 Mandatory：调用方传进来的恰好是「刚创建的空 ArrayList」，
+        # PowerShell 会把空集合判成未传参并直接报「无法将参数绑定到参数，因为该参数为空集合」，
+        # 表现为第一个被跳过的候选解释器就把整个启动流程打断。与 Add-PythonCandidate 保持同一约定。
+        [System.Collections.ArrayList]$Rejected,
         [Parameter(Mandatory = $true)][string]$Reason
     )
     [void]$Rejected.Add($Reason)
