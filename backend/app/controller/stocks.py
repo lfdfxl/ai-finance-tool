@@ -1,9 +1,9 @@
 """股票相关接口控制器。
 
-用途: 暴露搜索与估值图表两个只读接口，负责参数绑定、服务调用与响应包装。
+用途: 暴露搜索、同业对比与估值图表三个只读接口，负责参数绑定、服务调用与响应包装。
 模块: controller.stocks
 作者: WorkBuddy
-创建/更新/update: 2026-09-15
+创建/更新/update: 2026-10-27
 依赖: fastapi, app.deps, app.service.*
 """
 
@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.deps import Container, get_container, get_request_id, get_session
 from app.domain.enums import Adjust, BandMethod, Market, Metric
 from app.dto.chart import ValuationChartQuery
+from app.dto.peer import MAX_PEERS, MIN_PEERS, PeerCompareQuery
 from app.dto.stock import MarketFilter, SearchHistoryCreate, StockSearchQuery
 from app.errors import InvalidParamError
 from app.util.validator import clean_validation_message, validate_code
@@ -82,6 +83,75 @@ def search_stocks(
         {"items": [i.model_dump() for i in items], "total": len(items), "warnings": warnings},
         request_id,
     )
+
+
+@router.get(
+    "/stocks/peer-compare",
+    summary="多股同业对比",
+    description=(
+        f"一次对比 {MIN_PEERS}~{MAX_PEERS} 只 A 股，返回逐股指标、行业基准与同业排名。\n\n"
+        "**对比维度**\n"
+        "- 行情：最新价、涨跌幅、成交额、换手率、量比、一年区间位置；\n"
+        "- 规模：总市值、流通市值；\n"
+        "- 估值：PE(TTM)、PE(动态)、PB(MRQ)；\n"
+        "- 盈利：ROE(加权)、毛利率、净利率；\n"
+        "- 成长：营收同比、净利同比；\n"
+        "- 财务结构：资产负债率；\n"
+        "- 行业：所属行业（一/二级）、行业成分股数、行业**中位数/均值**、"
+        "个股在行业内的名次与分位。\n\n"
+        "**口径说明**\n"
+        "- 行情与估值来自腾讯财经 `qt.gtimg.cn`，实测与东方财富 push2 "
+        "在 PE(TTM)、PB、总市值、换手率、量比等字段上逐项一致；\n"
+        "- 财务类指标来自东方财富 F10，是**最新报告期**口径（如「2026中报」），"
+        "**不是 TTM**，响应中的 `reportPeriod` 会标明；\n"
+        "- 行业基准由**成分股实时快照自行聚合**（中位数为主、均值并列），"
+        "不采用上游给出的「行业平均」——后者用算术平均，遇亏损股会严重失真；\n"
+        "- 亏损股（PE ≤ 0）不参与估值类的中位数与排名；B 股不计入 A 股同业基准；\n"
+        "- 所有数值以**字符串**下发，金额单位为亿元，百分比为百分数。\n\n"
+        "**排名方向**：`peTtm`/`peDynamic`/`pb` 越小越靠前（asc），"
+        "市值/ROE/毛利率/净利率/营收增速/净利增速越大越靠前（desc），"
+        "资产负债率只展示不排名。"
+    ),
+    response_description="对比表数据，含 metrics / stocks / industries / warnings",
+)
+def peer_compare(
+    request: Request,
+    codes: str = Query(
+        ...,
+        min_length=5,
+        max_length=120,
+        description="逗号分隔的 A 股代码，2~6 只，如 600519,000858,600809",
+    ),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """多股同业对比。
+
+    Args:
+        request: 请求对象。
+        codes: 逗号分隔的代码串。
+        container: 依赖容器。
+        request_id: 请求追踪 ID。
+
+    Returns:
+        统一响应信封，``data`` 为 ``PeerCompareData`` 的字典形式。
+
+    Raises:
+        InvalidParamError: 代码非法或数量不在 2..6。
+        DataSourceUnavailableError: 行情源不可用。
+
+    Example:
+        GET /api/v1/stocks/peer-compare?codes=600519,000858,600809
+    """
+    try:
+        query = PeerCompareQuery(codes=codes)
+    except Exception as exc:  # noqa: BLE001 - pydantic 校验错误转业务错误
+        raise InvalidParamError(
+            f"对比参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
+        ) from exc
+
+    data = container.peer_service.compare(query)
+    return _ok(data.model_dump(), request_id)
 
 
 @router.get(

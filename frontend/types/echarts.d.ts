@@ -18,6 +18,9 @@ declare class EChartsInstance {
     opts?: { notMerge?: boolean; lazyUpdate?: boolean; replaceMerge?: string[] }
   ): void;
 
+  /** 清空当前图形（保留实例，用于「无数据」时先撤掉旧图）。 */
+  clear(): void;
+
   resize(opts?: { width?: number; height?: number; silent?: boolean }): void;
 
   dispose(): void;

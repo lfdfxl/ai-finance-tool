@@ -32,6 +32,7 @@
 import { BAND_KINDS, DEFAULT_METRIC, METRIC, TEXT } from "./chart/constants.js";
 import { describeChartState, buildChartOption } from "./chart/option.js";
 import { validateChartPayload } from "./chart/validate.js";
+import { initPeerView, showPeerView } from "./peer.js";
 import { log, logError } from "./logger.js";
 
 (function () {
@@ -1004,6 +1005,60 @@ import { log, logError } from "./logger.js";
     });
   }
 
+  /* ------------------------------------------------------------ 视图切换 */
+
+  /**
+   * 当前视图。
+   *
+   * @type {"valuation-chart"|"peer-compare"}
+   */
+  var activeView = "valuation-chart";
+
+  /**
+   * 切换左侧菜单对应的视图。
+   *
+   * 两个视图共用同一个 `<main>`，靠 `hidden` 互斥显示。切换到图表视图时
+   * 必须重算图表尺寸 —— 容器从 `display:none` 恢复后 ECharts 拿到的是 0×0，
+   * 不 resize 会画成空白（这是 ECharts 的经典坑）。
+   *
+   * @param {string} name 视图名
+   * @returns {void}
+   */
+  function switchView(name) {
+    if (name !== "valuation-chart" && name !== "peer-compare") return;
+    activeView = name;
+
+    Array.from(document.querySelectorAll(".menu-item[data-view]")).forEach(function (item) {
+      var isActive = item.getAttribute("data-view") === name;
+      item.classList.toggle("is-active", isActive);
+      if (isActive) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    });
+
+    el("viewChart").hidden = name !== "valuation-chart";
+    el("viewPeer").hidden = name !== "peer-compare";
+
+    if (name === "peer-compare") {
+      showPeerView();
+    } else if (state.chart) {
+      state.chart.resize();
+    }
+    log("info", "view.changed", { view: name });
+  }
+
+  /**
+   * 绑定左侧二级菜单的视图切换。
+   *
+   * @returns {void}
+   */
+  function bindViewSwitch() {
+    Array.from(document.querySelectorAll(".menu-item[data-view]")).forEach(function (item) {
+      item.addEventListener("click", function () {
+        switchView(String(item.getAttribute("data-view")));
+      });
+    });
+  }
+
   /* ------------------------------------------------------------ 启动 */
 
   /**
@@ -1047,6 +1102,8 @@ import { log, logError } from "./logger.js";
     bindTimeControls();
     bindMetricButtons();
     bindPlaceholders();
+    bindViewSwitch();
+    initPeerView();
 
     applyQuickRange(3);   // 默认 3 年
     loadHistory();

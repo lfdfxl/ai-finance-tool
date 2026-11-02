@@ -16,10 +16,12 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
 from app.db.session import Database
 from app.service.chart_service import ChartService
 from app.service.history_service import SearchHistoryService
+from app.service.peer_service import PeerService
 from app.service.search_service import SearchService
 
 
@@ -35,6 +37,8 @@ class Container:
         search_service: 搜索服务。
         history_service: 搜索历史服务。
         chart_service: 图表服务。
+        peer_provider: 同业对比数据源（腾讯行情 + 东财 F10）。
+        peer_service: 同业对比服务。
     """
 
     def __init__(
@@ -49,10 +53,16 @@ class Container:
         self.search_service = SearchService(self.registry)
         self.history_service = SearchHistoryService(self.settings.search_history_limit)
         self.chart_service = ChartService(self.registry, self.settings)
+        self.peer_provider = PeerDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.peer_service = PeerService(self.peer_provider)
 
     def close(self) -> None:
         """释放资源。"""
         self.registry.close()
+        self.peer_provider.close()
         self.db.dispose()
 
 

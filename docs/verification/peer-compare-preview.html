@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同业对比 · 静态预览</title>
+<style>
+ body{margin:0;padding:22px;background:#f5f7fa;color:#1f2733;
+   font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif}
+ .wrap{max-width:1180px;margin:0 auto}
+ h1{font-size:19px;margin:0 0 6px}
+ .sub{font-size:12.5px;color:#5b6676;line-height:1.8;margin:0 0 16px}
+ .card{background:#fff;border:1px solid #e3e8ef;border-radius:10px;padding:14px 16px;margin-bottom:14px}
+ .inds{display:flex;gap:12px;flex-wrap:wrap}
+ .ind{flex:1;min-width:280px;border:1px solid #e3e8ef;border-radius:8px;padding:10px 12px;background:#fafbfc}
+ .ind-name{font-weight:600;font-size:14px}
+ .ind-meta{font-size:11.5px;color:#8b96a5;margin:2px 0 6px}
+ .ind-nums{font-size:12.5px;color:#5b6676}
+ table{width:100%;border-collapse:collapse;font-size:12.5px}
+ th,td{padding:7px 10px;border-bottom:1px solid #e3e8ef;text-align:right;white-space:nowrap}
+ thead th{background:#fafbfc;font-weight:600}
+ th.metric-col,td.metric-col{text-align:left;color:#5b6676;font-weight:500;min-width:140px}
+ .th-name{display:block} .th-code{display:block;font-size:10.5px;color:#8b96a5;font-weight:400}
+ .num{font-family:"SF Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+ .is-up{color:#e5484d} .is-down{color:#16a34a} .is-muted{color:#8b96a5}
+ .rank-badge{display:inline-block;margin-left:5px;padding:0 5px;font-size:10.5px;line-height:16px;
+   border-radius:4px;background:#e8f1fa;color:#2b6cb0}
+ .unit{color:#8b96a5;font-weight:400;font-size:11.5px}
+ .chart{height:auto;margin-bottom:12px}
+ .chart svg{width:100%;height:auto;display:block}
+ h2{font-size:14px;margin:0 0 10px}
+ .src{font-size:11.5px;color:#8b96a5;line-height:1.8}
+</style></head><body><div class="wrap">
+<h1>同业对比 · 静态预览</h1>
+<div class="sub">
+真实接口 <code>/api/v1/stocks/peer-compare</code> 的返回结果（数据日期 2026-10-27）＋
+同源 ECharts SSR 渲染图。页面内为可交互版本，本文件只是快照。<br>
+行情来自腾讯财经，财报与行业来自东方财富 F10；财务指标为<b>最新报告期</b>（2026中报），非 TTM。
+</div>
+
+<div class="card"><h2>行业基准（由成分股实时行情聚合）</h2><div class="inds"><div class="ind"><div class="ind-name">白酒Ⅱ</div><div class="ind-meta">19 只成分股 · 取到 19 只</div><div class="ind-nums">PE 中位 <b>25.11</b>　PB 中位 <b>2.32</b>　ROE 中位 <b>4.95</b></div></div><div class="ind"><div class="ind-name">银行Ⅱ</div><div class="ind-meta">42 只成分股 · 取到 42 只</div><div class="ind-nums">PE 中位 <b>6.18</b>　PB 中位 <b>0.58</b>　ROE 中位 <b>4.97</b></div></div></div></div>
+
+<div class="card"><h2>对比表（3 只，徽标 = 同业排名）</h2>
+<table><thead><tr><th class="metric-col">指标</th><th><span class="th-name">贵州茅台</span><span class="th-code">600519 · 白酒Ⅱ</span></th><th><span class="th-name">五粮液</span><span class="th-code">000858 · 白酒Ⅱ</span></th><th><span class="th-name">工商银行</span><span class="th-code">601398 · 银行Ⅱ</span></th></tr></thead>
+<tbody><tr><td class="metric-col">最新价<span class="unit">（元）</span></td><td class="num">1349.98</td><td class="num">75.63</td><td class="num">8.58</td></tr><tr><td class="metric-col">涨跌幅<span class="unit">（%）</span></td><td class="num is-up">1.12</td><td class="num is-up">2.40</td><td class="num is-up">3.13</td></tr><tr><td class="metric-col">总市值<span class="unit">（亿元）</span></td><td class="num">16875.85<span class="rank-badge">1/19</span></td><td class="num">2935.66<span class="rank-badge">2/19</span></td><td class="num">30579.66<span class="rank-badge">1/42</span></td></tr><tr><td class="metric-col">PE(TTM)<span class="unit">（倍）</span></td><td class="num">20.72<span class="rank-badge">5/14</span></td><td class="num">22.44<span class="rank-badge">6/14</span></td><td class="num">8.17<span class="rank-badge">39/42</span></td></tr><tr><td class="metric-col">PB(MRQ)<span class="unit">（倍）</span></td><td class="num">6.72<span class="rank-badge">18/19</span></td><td class="num">2.48<span class="rank-badge">11/19</span></td><td class="num">0.78<span class="rank-badge">32/42</span></td></tr><tr><td class="metric-col">ROE(加权)<span class="unit">（%）</span></td><td class="num">16.75<span class="rank-badge">1/19</span></td><td class="num">7.14<span class="rank-badge">7/19</span></td><td class="num">4.32<span class="rank-badge">31/42</span></td></tr><tr><td class="metric-col">净利率<span class="unit">（%）</span></td><td class="num">50.75<span class="rank-badge">1/19</span></td><td class="num">31.66<span class="rank-badge">5/19</span></td><td class="num">37.88<span class="rank-badge">24/42</span></td></tr><tr><td class="metric-col">营收同比<span class="unit">（%）</span></td><td class="num is-up">1.30<span class="rank-badge">4/19</span></td><td class="num is-up">20.87<span class="rank-badge">1/19</span></td><td class="num is-up">9.08<span class="rank-badge">13/42</span></td></tr><tr><td class="metric-col">净利同比<span class="unit">（%）</span></td><td class="num is-down">-1.95<span class="rank-badge">5/19</span></td><td class="num is-up">89.30<span class="rank-badge">1/19</span></td><td class="num is-up">3.32<span class="rank-badge">22/42</span></td></tr><tr><td class="metric-col">资产负债率<span class="unit">（%）</span></td><td class="num">15.19</td><td class="num">34.62</td><td class="num">92.37</td></tr><tr class="group-row"><td colspan="4">行业中位数（各自所属行业）</td></tr><tr class="median-row"><td class="metric-col">最新价<span class="unit">（元）</span></td><td class="num is-muted">—</td><td class="num is-muted">—</td><td class="num is-muted">—</td></tr><tr class="median-row"><td class="metric-col">涨跌幅<span class="unit">（%）</span></td><td class="num is-muted">2.10</td><td class="num is-muted">2.10</td><td class="num is-muted">1.52</td></tr><tr class="median-row"><td class="metric-col">总市值<span class="unit">（亿元）</span></td><td class="num is-muted">113.79</td><td class="num is-muted">113.79</td><td class="num is-muted">834.69</td></tr><tr class="median-row"><td class="metric-col">PE(TTM)<span class="unit">（倍）</span></td><td class="num is-muted">25.11</td><td class="num is-muted">25.11</td><td class="num is-muted">6.18</td></tr><tr class="median-row"><td class="metric-col">PB(MRQ)<span class="unit">（倍）</span></td><td class="num is-muted">2.32</td><td class="num is-muted">2.32</td><td class="num is-muted">0.58</td></tr><tr class="median-row"><td class="metric-col">ROE(加权)<span class="unit">（%）</span></td><td class="num is-muted">4.95</td><td class="num is-muted">4.95</td><td class="num is-muted">4.97</td></tr><tr class="median-row"><td class="metric-col">净利率<span class="unit">（%）</span></td><td class="num is-muted">12.44</td><td class="num is-muted">12.44</td><td class="num is-muted">39.84</td></tr><tr class="median-row"><td class="metric-col">营收同比<span class="unit">（%）</span></td><td class="num is-muted">-15.34</td><td class="num is-muted">-15.34</td><td class="num is-muted">5.54</td></tr><tr class="median-row"><td class="metric-col">净利同比<span class="unit">（%）</span></td><td class="num is-muted">-40.10</td><td class="num is-muted">-40.10</td><td class="num is-muted">3.33</td></tr><tr class="median-row"><td class="metric-col">资产负债率<span class="unit">（%）</span></td><td class="num is-muted">33.73</td><td class="num is-muted">33.73</td><td class="num is-muted">92.01</td></tr></tbody></table>
+</div>
+
+<div class="card"><h2>综合分位（估值/盈利/成长/规模）</h2><div class="chart"><svg width="1100" height="380" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" baseProfile="full" viewBox="0 0 1100 380">
+<rect width="1100" height="380" x="0" y="0" fill="none"></rect>
+<path d="M550 181.6L526.4 205.2L550 228.8L573.6 205.2L550 181.6L550 205.2ZM550 134.5L479.3 205.2L550 275.9L620.7 205.2L550 134.5L550 158.1L597.1 205.2L550 252.3L502.9 205.2L550 158.1ZM550 87.4L432.2 205.2L550 323L667.8 205.2L550 87.4L550 111L644.2 205.2L550 299.4L455.8 205.2L550 111Z" fill="#ffffff" class="zr0-cls-0"></path>
+<path d="M550 158.1L502.9 205.2L550 252.3L597.1 205.2L550 158.1L550 181.6L573.6 205.2L550 228.8L526.4 205.2L550 181.6ZM550 111L455.8 205.2L550 299.4L644.2 205.2L550 111L550 134.5L620.7 205.2L550 275.9L479.3 205.2L550 134.5Z" fill="#fafbfc" class="zr0-cls-0"></path>
+<path d="M550 205.2M550 181.6L526.4 205.2L550 228.8L573.6 205.2L550 181.6M550 158.1L502.9 205.2L550 252.3L597.1 205.2L550 158.1M550 134.5L479.3 205.2L550 275.9L620.7 205.2L550 134.5M550 111L455.8 205.2L550 299.4L644.2 205.2L550 111M550 87.4L432.2 205.2L550 323L667.8 205.2L550 87.4" fill="transparent" stroke="#e3e8ef" class="zr0-cls-0"></path>
+<path d="M550.5 205.2L550.5 87.4" fill="transparent" stroke="#e3e8ef" stroke-linecap="round" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="-5.75" transform="translate(550 72.4)" fill="#5b6676">估值（便宜）</text>
+<path d="M550 205.5L432.2 205.5" fill="transparent" stroke="#e3e8ef" stroke-linecap="round" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="end" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(417.2 205.2)" fill="#5b6676">盈利能力</text>
+<path d="M550.5 205.2L550.5 323" fill="transparent" stroke="#e3e8ef" stroke-linecap="round" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.75" transform="translate(550 338)" fill="#5b6676">成长性</text>
+<path d="M550 205.5L667.8 205.5" fill="transparent" stroke="#e3e8ef" stroke-linecap="round" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(682.8 205.2)" fill="#5b6676">规模</text>
+<polyline points="550 161.1 432.2 205.2 550 300.1 667.8 205.2 550 161.1" fill="transparent" stroke="#2f6fed" stroke-width="2" stroke-linejoin="round" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr0-cls-1"></polyline>
+<polygon points="550 161.1 432.2 205.2 550 300.1 667.8 205.2 550 161.1" fill="#2f6fed" fill-opacity="0.1" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr0-cls-2"></polygon>
+<polyline points="550 142.8 460.6 205.2 550 323 661.2 205.2 550 142.8" fill="transparent" stroke="#e8890c" stroke-width="2" stroke-linejoin="round" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="chart" class="zr0-cls-1"></polyline>
+<polygon points="550 142.8 460.6 205.2 550 323 661.2 205.2 550 142.8" fill="#e8890c" fill-opacity="0.1" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="chart" class="zr0-cls-3"></polygon>
+<polyline points="550 186.5 508.3 205.2 550 275.6 667.8 205.2 550 186.5" fill="transparent" stroke="#8b5cf6" stroke-width="2" stroke-linejoin="round" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="chart" class="zr0-cls-1"></polyline>
+<polygon points="550 186.5 508.3 205.2 550 275.6 667.8 205.2 550 186.5" fill="#8b5cf6" fill-opacity="0.1" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="chart" class="zr0-cls-4"></polygon>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,550,161.1428)" fill="#2f6fed" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr0-cls-2"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,432.2,205.2)" fill="#2f6fed" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr0-cls-2"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,550,300.1468)" fill="#2f6fed" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr0-cls-2"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,667.8,205.2)" fill="#2f6fed" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr0-cls-2"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,550,142.766)" fill="#e8890c" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="chart" class="zr0-cls-3"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,460.5898,205.2)" fill="#e8890c" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="chart" class="zr0-cls-3"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,550,323)" fill="#e8890c" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="chart" class="zr0-cls-3"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,661.2032,205.2)" fill="#e8890c" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="chart" class="zr0-cls-3"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,550,186.4698)" fill="#8b5cf6" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="chart" class="zr0-cls-4"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,508.2988,205.2)" fill="#8b5cf6" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="chart" class="zr0-cls-4"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,550,275.6444)" fill="#8b5cf6" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="chart" class="zr0-cls-4"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(2.5,0,0,2.5,667.8,205.2)" fill="#8b5cf6" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="chart" class="zr0-cls-4"></path>
+<path d="M-5 -5l213.5 0l0 21.5l-213.5 0Z" transform="translate(448.25 361.5)" fill="rgb(0,0,0)" fill-opacity="0" stroke="#ccc" stroke-width="0" class="zr0-cls-0"></path>
+<path d="M2 0L12 0A2 2 0 0 1 14 2L14 6A2 2 0 0 1 12 8L2 8A2 2 0 0 1 0 6L0 2A2 2 0 0 1 2 0" transform="translate(448.25 363.25)" fill="#2f6fed" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="legend" ecmeta_silent="true" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" x="19" y="4" transform="translate(448.25 363.25)" fill="#5b6676">贵州茅台</text>
+<path d="M0 -1.7l65 0l0 11.5l-65 0Z" transform="translate(448.25 363.25)" fill="transparent" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="legend" class="zr0-cls-5"></path>
+<path d="M2 0L12 0A2 2 0 0 1 14 2L14 6A2 2 0 0 1 12 8L2 8A2 2 0 0 1 0 6L0 2A2 2 0 0 1 2 0" transform="translate(523.25 363.25)" fill="#e8890c" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="legend" ecmeta_silent="true" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" x="19" y="4" transform="translate(523.25 363.25)" fill="#5b6676">五粮液</text>
+<path d="M0 -1.7l53.5 0l0 11.5l-53.5 0Z" transform="translate(523.25 363.25)" fill="transparent" ecmeta_series_index="0" ecmeta_data_index="1" ecmeta_ssr_type="legend" class="zr0-cls-5"></path>
+<path d="M2 0L12 0A2 2 0 0 1 14 2L14 6A2 2 0 0 1 12 8L2 8A2 2 0 0 1 0 6L0 2A2 2 0 0 1 2 0" transform="translate(586.75 363.25)" fill="#8b5cf6" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="legend" ecmeta_silent="true" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" x="19" y="4" transform="translate(586.75 363.25)" fill="#5b6676">工商银行</text>
+<path d="M0 -1.7l65 0l0 11.5l-65 0Z" transform="translate(586.75 363.25)" fill="transparent" ecmeta_series_index="0" ecmeta_data_index="2" ecmeta_ssr_type="legend" class="zr0-cls-5"></path>
+<path d="M-5 -5l205 0l0 23l-205 0Z" transform="translate(13 11)" fill="rgb(0,0,0)" fill-opacity="0" stroke="#ccc" stroke-width="0" class="zr0-cls-0"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:13px;font-family:sans-serif;font-weight:600;" y="6.5" transform="translate(13 11)" fill="#1f2733">综合分位（同业对比，越高越好）</text>
+<style ><![CDATA[
+.zr0-cls-0:hover {
+pointer-events:none;
+}
+.zr0-cls-1:hover {
+cursor:pointer;
+}
+.zr0-cls-2:hover {
+cursor:pointer;
+fill:rgba(51,122,255,1);
+}
+.zr0-cls-3:hover {
+cursor:pointer;
+fill:rgba(255,150,13,1);
+}
+.zr0-cls-4:hover {
+cursor:pointer;
+fill:rgba(152,101,255,1);
+}
+.zr0-cls-5:hover {
+cursor:pointer;
+fill:rgba(0,0,0,0);
+}
+
+]]>
+
+</style>
+</svg></div></div>
+<div class="card"><h2>估值 vs 成长（同行业：白酒Ⅱ）</h2><div class="chart"><svg width="1100" height="380" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" baseProfile="full" viewBox="0 0 1100 380">
+<rect width="1100" height="380" x="0" y="0" fill="none"></rect>
+<path d="M58 326.5L1076 326.5" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M58 270.5L1076 270.5" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M58 214.5L1076 214.5" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M58 158.5L1076 158.5" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M58 102.5L1076 102.5" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M58 46.5L1076 46.5" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M58.5 46L58.5 326" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M227.5 46L227.5 326" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M397.5 46L397.5 326" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M567.5 46L567.5 326" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M736.5 46L736.5 326" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M906.5 46L906.5 326" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<path d="M1076.5 46L1076.5 326" fill="transparent" stroke="#f0f3f7" class="zr3-cls-14"></path>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:11px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" xml:space="preserve" y="-5.5" transform="translate(58 31)" fill="#8b96a5">净利同比 %</text>
+<path d="M58 214.5L1076 214.5" fill="transparent" stroke="#cdd5e0" stroke-linecap="round" class="zr3-cls-14"></path>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:11px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.5" transform="translate(567 352)" fill="#8b96a5">PE(TTM)</text>
+<path d="M58 326.5L53 326.5" fill="transparent" stroke="#6E7079" class="zr3-cls-14"></path>
+<path d="M58 270.5L53 270.5" fill="transparent" stroke="#6E7079" class="zr3-cls-14"></path>
+<path d="M58 214.5L53 214.5" fill="transparent" stroke="#6E7079" class="zr3-cls-14"></path>
+<path d="M58 158.5L53 158.5" fill="transparent" stroke="#6E7079" class="zr3-cls-14"></path>
+<path d="M58 102.5L53 102.5" fill="transparent" stroke="#6E7079" class="zr3-cls-14"></path>
+<path d="M58 46.5L53 46.5" fill="transparent" stroke="#6E7079" class="zr3-cls-14"></path>
+<path d="M58.5 214L58.5 219" fill="transparent" stroke="#cdd5e0" class="zr3-cls-14"></path>
+<path d="M227.5 214L227.5 219" fill="transparent" stroke="#cdd5e0" class="zr3-cls-14"></path>
+<path d="M397.5 214L397.5 219" fill="transparent" stroke="#cdd5e0" class="zr3-cls-14"></path>
+<path d="M567.5 214L567.5 219" fill="transparent" stroke="#cdd5e0" class="zr3-cls-14"></path>
+<path d="M736.5 214L736.5 219" fill="transparent" stroke="#cdd5e0" class="zr3-cls-14"></path>
+<path d="M906.5 214L906.5 219" fill="transparent" stroke="#cdd5e0" class="zr3-cls-14"></path>
+<path d="M1076.5 214L1076.5 219" fill="transparent" stroke="#cdd5e0" class="zr3-cls-14"></path>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(50 326)" fill="#8b96a5">-60</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(50 270)" fill="#8b96a5">-30</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(50 214)" fill="#8b96a5">0</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(50 158)" fill="#8b96a5">30</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(50 102)" fill="#8b96a5">60</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(50 46)" fill="#8b96a5">90</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(58 334)" fill="#8b96a5">20</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(227.6667 334)" fill="#8b96a5">21</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(397.3333 334)" fill="#8b96a5">22</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(567 334)" fill="#8b96a5">23</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(736.6667 334)" fill="#8b96a5">24</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(906.3333 334)" fill="#8b96a5">25</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(1076 334)" fill="#8b96a5">26</text>
+<path d="M1 0A1 1 0 1 1 1 -0.01" transform="matrix(26,0,0,26,180.16,217.64)" fill="#2f6fed" fill-opacity="0.85" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr3-cls-15"></path>
+<path d="M1 0A1 1 0 1 1 1 -0.01" transform="matrix(13.545,0,0,13.545,471.9867,47.3067)" fill="#e8890c" fill-opacity="0.85" ecmeta_series_index="1" ecmeta_data_index="0" ecmeta_ssr_type="chart" class="zr3-cls-16"></path>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:11px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="-5.5" transform="translate(180.16 186.64)" fill="#5b6676" fill-opacity="0.85">贵州茅台</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:11px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="-5.5" transform="translate(471.9867 28.7612)" fill="#5b6676" fill-opacity="0.85">五粮液</text>
+<g clip-path="url(#zr3-c0)">
+<path d="M925 288.9" fill="transparent" stroke="#5470c6" stroke-width="2" stroke-opacity="0" stroke-linejoin="bevel" class="zr3-cls-14"></path>
+</g>
+<path d="M1 0A1 1 0 1 1 1 -0.1A1 1 0 0 1 1 0" transform="matrix(0,0,0,0,924.9966,288.8533)" fill="#fff" stroke="#5470c6" stroke-width="0" ecmeta_series_index="2" ecmeta_data_index="0" ecmeta_ssr_type="chart" ecmeta_silent="true" class="zr3-cls-14"></path>
+<path d="M925.5 326L925.5 46" fill="transparent" stroke="#8b96a5" stroke-dasharray="4,2" ecmeta_series_index="2" ecmeta_data_index="0" ecmeta_ssr_type="chart" ecmeta_silent="true" class="zr3-cls-14"></path>
+<path d="M58 289.5L1076 289.5" fill="transparent" stroke="#8b96a5" stroke-dasharray="4,2" ecmeta_series_index="2" ecmeta_data_index="1" ecmeta_ssr_type="chart" ecmeta_silent="true" class="zr3-cls-14"></path>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" xml:space="preserve" y="-5" transform="translate(924.9967 41)" fill="#8b96a5">PE 中位</text>
+<text dominant-baseline="central" text-anchor="start" style="font-size:10px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(1081 288.8533)" fill="#8b96a5">增速中位</text>
+<path d="M-5 -5l180.8 0l0 23l-180.8 0Z" transform="translate(13 11)" fill="rgb(0,0,0)" fill-opacity="0" stroke="#ccc" stroke-width="0" class="zr3-cls-14"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:13px;font-family:sans-serif;font-weight:600;" xml:space="preserve" y="6.5" transform="translate(13 11)" fill="#1f2733">估值 vs 成长（气泡=总市值）</text>
+<defs >
+<clipPath id="zr3-c0">
+<path d="M57 45l1020 0l0 282l-1020 0Z" fill="#000" class="zr3-cls-14"></path>
+</clipPath>
+</defs>
+<style ><![CDATA[
+.zr3-cls-14:hover {
+pointer-events:none;
+}
+.zr3-cls-15:hover {
+cursor:pointer;
+fill:rgba(51,122,255,1);
+}
+.zr3-cls-16:hover {
+cursor:pointer;
+fill:rgba(255,150,13,1);
+}
+
+]]>
+
+</style>
+</svg></div></div>
+<div class="card"><h2>近一年归一化走势（首日=100）</h2><div class="chart"><svg width="1100" height="380" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" baseProfile="full" viewBox="0 0 1100 380">
+<rect width="1100" height="380" x="0" y="0" fill="none"></rect>
+<path d="M52 324.5L1076 324.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 284.5L1076 284.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 244.5L1076 244.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 205.5L1076 205.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 165.5L1076 165.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 125.5L1076 125.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 85.5L1076 85.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 46.5L1076 46.5" fill="transparent" stroke="#f0f3f7" class="zr2-cls-10"></path>
+<path d="M52 324.5L1076 324.5" fill="transparent" stroke="#cdd5e0" stroke-linecap="round" class="zr2-cls-10"></path>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 324)" fill="#8b96a5">50</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 284.2857)" fill="#8b96a5">60</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 244.5714)" fill="#8b96a5">70</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 204.8571)" fill="#8b96a5">80</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 165.1429)" fill="#8b96a5">90</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 125.4286)" fill="#8b96a5">100</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 85.7143)" fill="#8b96a5">110</text>
+<text dominant-baseline="central" text-anchor="end" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" transform="translate(44 46)" fill="#8b96a5">120</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(52 332)" fill="#8b96a5">2025-10-27</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(124.2324 332)" fill="#8b96a5">2025-11-19</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(196.4647 332)" fill="#8b96a5">2025-12-12</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(268.6971 332)" fill="#8b96a5">2026-01-08</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(340.9295 332)" fill="#8b96a5">2026-02-02</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(413.1618 332)" fill="#8b96a5">2026-03-05</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(485.3942 332)" fill="#8b96a5">2026-03-30</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(557.6266 332)" fill="#8b96a5">2026-04-23</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(629.8589 332)" fill="#8b96a5">2026-05-21</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(702.0913 332)" fill="#8b96a5">2026-06-15</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(774.3237 332)" fill="#8b96a5">2026-07-09</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(846.556 332)" fill="#8b96a5">2026-08-03</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(918.7884 332)" fill="#8b96a5">2026-08-26</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(991.0207 332)" fill="#8b96a5">2026-09-18</text>
+<text dominant-baseline="central" text-anchor="middle" style="font-size:10.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" y="5.25" transform="translate(1063.2531 332)" fill="#8b96a5">2026-10-21</text>
+<g clip-path="url(#zr2-c0)">
+<path d="M52 125.4L56.2 124.1L60.5 127.9L64.7 129.3L69 128.4L73.2 127L77.5 128.7L81.7 131.2L86 126.9L90.2 127.5L94.5 119.2L98.7 120.1L103 118.4L107.2 116.9L111.5 120.8L115.7 116.7L120 115.3L124.2 116.7L128.5 117.8L132.7 117.9L137 122.1L141.2 124.2L145.5 122.9L149.7 123.4L154 122.5L158.2 123.2L162.5 126.7L166.7 128.6L171 130.1L175.2 128.4L179.5 131.8L183.7 136.7L188 136.2L192.2 133.6L196.5 131.1L200.7 129.6L205 130.7L209.2 127.5L213.5 128.1L217.7 127.3L222 127.8L226.2 127.9L230.5 129.9L234.7 126.1L239 126.1L243.2 129.6L247.5 133.1L251.7 136.7L256 122.7L260.2 122.1L264.4 123.4L268.7 126.6L272.9 124.7L277.2 123.5L281.4 127L285.7 130.7L289.9 133.3L294.2 135.3L298.4 137L302.7 137.7L306.9 144.1L311.2 147.3L315.4 148.1L319.7 146.7L323.9 146.4L328.2 152L332.4 119.4L336.7 129.8L340.9 122.4L345.2 108.7L349.4 94.4L353.7 85.8L357.9 97.2L362.2 94.4L366.4 100.2L370.7 100.3L374.9 105.4L379.2 105.7L383.4 111L387.7 103.9L391.9 111.2L396.2 114.4L400.4 118.7L404.7 122.6L408.9 129.8L413.2 130.4L417.4 129.6L421.7 131L425.9 129.6L430.2 130.1L434.4 132.4L438.7 126.2L442.9 112.9L447.2 105.8L451.4 110.5L455.7 115L459.9 117.2L464.1 127.8L468.4 128L472.6 127.2L476.9 129.8L481.1 125.5L485.4 124.4L489.6 115.8L493.9 113.1L498.1 113L502.4 113L506.6 118.7L510.9 111.5L515.1 112.8L519.4 114.7L523.6 117.8L527.9 116.7L532.1 110.8L536.4 112.2L540.6 128L544.9 127L549.1 126.7L553.4 127.4L557.6 124.7L561.9 113.4L566.1 129.2L570.4 128.7L574.6 129.8L578.9 134.5L583.1 137.3L587.4 138.4L591.6 137.9L595.9 141.2L600.1 143.1L604.4 146.1L608.6 146.7L612.9 149.3L617.1 152.2L621.4 151.8L625.6 154.5L629.9 155.6L634.1 161.5L638.4 162.8L642.6 166.3L646.9 157.9L651.1 165.6L655.4 151.3L659.6 156L663.9 156.7L668.1 163.9L672.3 167.9L676.6 166.5L680.8 169.3L685.1 171.3L689.3 165.6L693.6 164.7L697.8 161.1L702.1 167L706.3 171.4L710.6 175.9L714.8 183.1L719.1 175.5L723.3 180.9L727.6 185.2L731.8 183.9L736.1 188.3L740.3 180.8L744.6 183.5L748.8 181.3L753.1 178.5L757.3 180.9L761.6 177.3L765.8 182.5L770.1 179.5L774.3 184.4L778.6 177.9L782.8 176.2L787.1 175.1L791.3 164.7L795.6 162.4L799.8 164.1L804.1 142.9L808.3 148.4L812.6 149.3L816.8 153L821.1 151.5L825.3 153.7L829.6 145L833.8 144.7L838.1 133.1L842.3 136.2L846.6 133.8L850.8 142.6L855.1 148.9L859.3 148.3L863.6 148.1L867.8 136.7L872 137.4L876.3 138.4L880.5 134.9L884.8 138.7L889 152.7L893.3 151.3L897.5 148.5L901.8 153.1L906 158.5L910.3 149.4L914.5 149.6L918.8 149.9L923 152.9L927.3 151.5L931.5 150.8L935.8 150.8L940 151.4L944.3 151L948.5 142.1L952.8 146.2L957 148.1L961.3 153.3L965.5 155L969.8 157.8L974 157L978.3 158.5L982.5 162.7L986.8 160.2L991 163L995.3 164.3L999.5 164L1003.8 164.7L1008 168.8L1012.3 166.8L1016.5 169.2L1020.8 162.6L1025 163.4L1029.3 161.3L1033.5 154.1L1037.8 157.9L1042 154.7L1046.3 147L1050.5 142.4L1054.8 143.6L1059 141.6L1063.3 147.9L1067.5 145.4L1071.8 140.7L1076 136.4" fill="transparent" stroke="#2f6fed" stroke-width="1.8" stroke-linejoin="bevel" class="zr2-cls-12"></path>
+</g>
+<g clip-path="url(#zr2-c1)">
+<path d="M52 125.4L56.2 126.1L60.5 130.5L64.7 131.7L69 129.9L73.2 130L77.5 136.2L81.7 139.6L86 139.6L90.2 137.6L94.5 123.7L98.7 123.7L103 125.1L107.2 122.3L111.5 125.7L115.7 125.9L120 125.2L124.2 126.8L128.5 125.5L132.7 127.5L137 131.5L141.2 131.6L145.5 132.4L149.7 133.5L154 133.8L158.2 134.5L162.5 138.3L166.7 141.6L171 145.6L175.2 143.8L179.5 149.7L183.7 157.9L188 155.3L192.2 154.4L196.5 155.4L200.7 152.5L205 150.6L209.2 149.2L213.5 150.5L217.7 150.2L222 150.9L226.2 153L230.5 154.5L234.7 150L239 152.8L243.2 158.7L247.5 161.1L251.7 166L256 159.3L260.2 158.4L264.4 160.6L268.7 162.7L272.9 161.9L277.2 157L281.4 158.9L285.7 162.2L289.9 165.5L294.2 168.7L298.4 170.8L302.7 169.6L306.9 176L311.2 177L315.4 176.2L319.7 178.4L323.9 183L328.2 184.1L332.4 149.4L336.7 169.3L340.9 161.4L345.2 161.4L349.4 157.1L353.7 155.8L357.9 162.4L362.2 161.1L366.4 164.1L370.7 165.7L374.9 170.6L379.2 165.6L383.4 168.7L387.7 168.7L391.9 173.1L396.2 172.5L400.4 175.4L404.7 177.7L408.9 183L413.2 181.5L417.4 178.2L421.7 181.3L425.9 179.4L430.2 179L434.4 178.7L438.7 176.3L442.9 170.9L447.2 170L451.4 173.7L455.7 177.8L459.9 178.2L464.1 185.7L468.4 181.9L472.6 178.1L476.9 182.1L481.1 177.4L485.4 174.6L489.6 175.2L493.9 171.4L498.1 169.3L502.4 174.5L506.6 175.8L510.9 172.1L515.1 177.5L519.4 179.4L523.6 178.2L527.9 175.8L532.1 174.3L536.4 174.6L540.6 180.1L544.9 181.9L549.1 182.5L553.4 184.3L557.6 182.5L561.9 182.1L566.1 185.8L570.4 185.8L574.6 192.2L578.9 196.6L583.1 213.2L587.4 212L591.6 213.7L595.9 214.8L600.1 219.1L604.4 224L608.6 224.5L612.9 231.8L617.1 236.3L621.4 235.6L625.6 236.6L629.9 237.1L634.1 241.6L638.4 241.2L642.6 243.9L646.9 242.1L651.1 250.4L655.4 238.7L659.6 243.7L663.9 246.2L668.1 247.4L672.3 251.7L676.6 251.8L680.8 255.7L685.1 258.6L689.3 258.5L693.6 256.2L697.8 255.8L702.1 256.8L706.3 261.3L710.6 264.2L714.8 269.8L719.1 267.4L723.3 273.6L727.6 278.6L731.8 272.8L736.1 279.1L740.3 276.2L744.6 276.2L748.8 274.4L753.1 277.9L757.3 278.9L761.6 277L765.8 284.1L770.1 284.9L774.3 286.9L778.6 277.3L782.8 280.3L787.1 278.3L791.3 267.9L795.6 267.6L799.8 271.6L804.1 259.6L808.3 266L812.6 264.7L816.8 264.4L821.1 268.8L825.3 267.6L829.6 264.5L833.8 263.3L838.1 251.6L842.3 253.5L846.6 253.3L850.8 257.4L855.1 262.1L859.3 265.7L863.6 263.5L867.8 259.7L872 263.9L876.3 262.9L880.5 263.4L884.8 268.2L889 272.3L893.3 272.3L897.5 274.6L901.8 273.9L906 277L910.3 276L914.5 275.9L918.8 274.6L923 277.3L927.3 275.9L931.5 276.7L935.8 274.8L940 278.3L944.3 278.8L948.5 274.3L952.8 276.1L957 275.4L961.3 277.1L965.5 279.4L969.8 282L974 281.6L978.3 282.1L982.5 283.7L986.8 284.1L991 281.1L995.3 280.2L999.5 279.2L1003.8 279.9L1008 282.3L1012.3 284.9L1016.5 285.4L1020.8 280.9L1025 280.6L1029.3 279.2L1033.5 277.5L1037.8 279.5L1042 278.3L1046.3 276.6L1050.5 274L1054.8 271.4L1059 271.3L1063.3 274.2L1067.5 275.2L1071.8 267.8L1076 261.7" fill="transparent" stroke="#e8890c" stroke-width="1.8" stroke-linejoin="bevel" class="zr2-cls-12"></path>
+</g>
+<g clip-path="url(#zr2-c2)">
+<path d="M52 125.4L56.2 121.2L60.5 129.7L64.7 129.2L69 132.3L73.2 125.9L77.5 113.7L81.7 113.2L86 115.8L90.2 118L94.5 114.2L98.7 112.1L103 110.5L107.2 109.4L111.5 107.3L115.7 111.6L120 110L124.2 108.4L128.5 106.2L132.7 107.3L137 110L141.2 104.1L145.5 112.1L149.7 112.1L154 114.8L158.2 115.8L162.5 115.8L166.7 118L171 118L175.2 121.2L179.5 121.2L183.7 115.3L188 123.8L192.2 120.6L196.5 122.2L200.7 123.3L205 124.4L209.2 123.3L213.5 113.7L217.7 119.6L222 119L226.2 117.4L230.5 118L234.7 120.6L239 123.3L243.2 120.1L247.5 121.2L251.7 116.9L256 122.8L260.2 123.8L264.4 126.5L268.7 129.7L272.9 128.6L277.2 127L281.4 123.3L285.7 129.7L289.9 130.2L294.2 134L298.4 138.2L302.7 137.7L306.9 147.8L311.2 152.1L315.4 155.3L319.7 153.7L323.9 154.2L328.2 155.8L332.4 152.6L336.7 153.1L340.9 149.4L345.2 156.9L349.4 153.7L353.7 150.5L357.9 152.6L362.2 151.6L366.4 150.5L370.7 151L374.9 156.9L379.2 160.6L383.4 163.3L387.7 163.8L391.9 168.6L396.2 170.7L400.4 168.6L404.7 160.1L408.9 162.2L413.2 160.6L417.4 160.6L421.7 161.1L425.9 164.3L430.2 160.1L434.4 158L438.7 155.8L442.9 153.1L447.2 145.7L451.4 145.7L455.7 138.2L459.9 139.8L464.1 153.1L468.4 149.4L472.6 148.3L476.9 144.1L481.1 145.2L485.4 136.1L489.6 132.3L493.9 135.6L498.1 132.9L502.4 139.8L506.6 145.2L510.9 149.4L515.1 148.9L519.4 149.9L523.6 146.8L527.9 141.9L532.1 139.8L536.4 141.9L540.6 143L544.9 136.1L549.1 133.4L553.4 138.8L557.6 135.6L561.9 135.6L566.1 139.3L570.4 138.2L574.6 141.4L578.9 142.5L583.1 147.3L587.4 145.7L591.6 141.9L595.9 141.4L600.1 140.9L604.4 145.2L608.6 141.4L612.9 144.6L617.1 147.3L621.4 143.5L625.6 150.5L629.9 149.4L634.1 147.8L638.4 148.3L642.6 147.8L646.9 151L651.1 155.3L655.4 145.7L659.6 141.4L663.9 139.3L668.1 142.5L672.3 145.2L676.6 139.3L680.8 130.8L685.1 128.6L689.3 120.6L693.6 122.2L697.8 115.8L702.1 127L706.3 135L710.6 138.2L714.8 148.9L719.1 146.8L723.3 137.1L727.6 145.7L731.8 147.3L736.1 149.4L740.3 145.7L744.6 153.7L748.8 154.2L753.1 154.7L757.3 155.3L761.6 151L765.8 143.5L770.1 137.7L774.3 143L778.6 139.8L782.8 129.2L787.1 130.8L791.3 130.2L795.6 136.6L799.8 127L804.1 118L808.3 127.6L812.6 125.4L816.8 121.2L821.1 117.4L825.3 118.5L829.6 105.7L833.8 106.8L838.1 96.1L842.3 104.7L846.6 106.2L850.8 122.2L855.1 129.7L859.3 127L863.6 129.2L867.8 129.2L872 125.4L876.3 129.7L880.5 125.4L884.8 127.6L889 127.6L893.3 121.7L897.5 114.8L901.8 115.8L906 116.4L910.3 110L914.5 109.4L918.8 108.4L923 113.7L927.3 111.6L931.5 100.4L935.8 96.1L940 92.4L944.3 98.8L948.5 97.2L952.8 105.7L957 107.3L961.3 104.1L965.5 98.8L969.8 98.2L974 92.4L978.3 97.2L982.5 98.2L986.8 96.6L991 100.4L995.3 98.2L999.5 97.7L1003.8 99.3L1008 97.2L1012.3 96.1L1016.5 95.6L1020.8 89.2L1025 87.6L1029.3 92.4L1033.5 80.6L1037.8 78L1042 80.1L1046.3 77.5L1050.5 78.5L1054.8 72.1L1059 73.2L1063.3 72.1L1067.5 64.7L1071.8 79L1076 65.2" fill="transparent" stroke="#8b5cf6" stroke-width="1.8" stroke-linejoin="bevel" class="zr2-cls-12"></path>
+</g>
+<g clip-path="url(#zr2-c3)">
+<path d="M52 125.4L56.2 125.4L60.5 125.4L64.7 125.4L69 125.4L73.2 125.4L77.5 125.4L81.7 125.4L86 125.4L90.2 125.4L94.5 125.4L98.7 125.4L103 125.4L107.2 125.4L111.5 125.4L115.7 125.4L120 125.4L124.2 125.4L128.5 125.4L132.7 125.4L137 125.4L141.2 125.4L145.5 125.4L149.7 125.4L154 125.4L158.2 125.4L162.5 125.4L166.7 125.4L171 125.4L175.2 125.4L179.5 125.4L183.7 125.4L188 125.4L192.2 125.4L196.5 125.4L200.7 125.4L205 125.4L209.2 125.4L213.5 125.4L217.7 125.4L222 125.4L226.2 125.4L230.5 125.4L234.7 125.4L239 125.4L243.2 125.4L247.5 125.4L251.7 125.4L256 125.4L260.2 125.4L264.4 125.4L268.7 125.4L272.9 125.4L277.2 125.4L281.4 125.4L285.7 125.4L289.9 125.4L294.2 125.4L298.4 125.4L302.7 125.4L306.9 125.4L311.2 125.4L315.4 125.4L319.7 125.4L323.9 125.4L328.2 125.4L332.4 125.4L336.7 125.4L340.9 125.4L345.2 125.4L349.4 125.4L353.7 125.4L357.9 125.4L362.2 125.4L366.4 125.4L370.7 125.4L374.9 125.4L379.2 125.4L383.4 125.4L387.7 125.4L391.9 125.4L396.2 125.4L400.4 125.4L404.7 125.4L408.9 125.4L413.2 125.4L417.4 125.4L421.7 125.4L425.9 125.4L430.2 125.4L434.4 125.4L438.7 125.4L442.9 125.4L447.2 125.4L451.4 125.4L455.7 125.4L459.9 125.4L464.1 125.4L468.4 125.4L472.6 125.4L476.9 125.4L481.1 125.4L485.4 125.4L489.6 125.4L493.9 125.4L498.1 125.4L502.4 125.4L506.6 125.4L510.9 125.4L515.1 125.4L519.4 125.4L523.6 125.4L527.9 125.4L532.1 125.4L536.4 125.4L540.6 125.4L544.9 125.4L549.1 125.4L553.4 125.4L557.6 125.4L561.9 125.4L566.1 125.4L570.4 125.4L574.6 125.4L578.9 125.4L583.1 125.4L587.4 125.4L591.6 125.4L595.9 125.4L600.1 125.4L604.4 125.4L608.6 125.4L612.9 125.4L617.1 125.4L621.4 125.4L625.6 125.4L629.9 125.4L634.1 125.4L638.4 125.4L642.6 125.4L646.9 125.4L651.1 125.4L655.4 125.4L659.6 125.4L663.9 125.4L668.1 125.4L672.3 125.4L676.6 125.4L680.8 125.4L685.1 125.4L689.3 125.4L693.6 125.4L697.8 125.4L702.1 125.4L706.3 125.4L710.6 125.4L714.8 125.4L719.1 125.4L723.3 125.4L727.6 125.4L731.8 125.4L736.1 125.4L740.3 125.4L744.6 125.4L748.8 125.4L753.1 125.4L757.3 125.4L761.6 125.4L765.8 125.4L770.1 125.4L774.3 125.4L778.6 125.4L782.8 125.4L787.1 125.4L791.3 125.4L795.6 125.4L799.8 125.4L804.1 125.4L808.3 125.4L812.6 125.4L816.8 125.4L821.1 125.4L825.3 125.4L829.6 125.4L833.8 125.4L838.1 125.4L842.3 125.4L846.6 125.4L850.8 125.4L855.1 125.4L859.3 125.4L863.6 125.4L867.8 125.4L872 125.4L876.3 125.4L880.5 125.4L884.8 125.4L889 125.4L893.3 125.4L897.5 125.4L901.8 125.4L906 125.4L910.3 125.4L914.5 125.4L918.8 125.4L923 125.4L927.3 125.4L931.5 125.4L935.8 125.4L940 125.4L944.3 125.4L948.5 125.4L952.8 125.4L957 125.4L961.3 125.4L965.5 125.4L969.8 125.4L974 125.4L978.3 125.4L982.5 125.4L986.8 125.4L991 125.4L995.3 125.4L999.5 125.4L1003.8 125.4L1008 125.4L1012.3 125.4L1016.5 125.4L1020.8 125.4L1025 125.4L1029.3 125.4L1033.5 125.4L1037.8 125.4L1042 125.4L1046.3 125.4L1050.5 125.4L1054.8 125.4L1059 125.4L1063.3 125.4L1067.5 125.4L1071.8 125.4L1076 125.4" fill="transparent" stroke="#cdd5e0" stroke-dasharray="4,2" stroke-linejoin="bevel" class="zr2-cls-10"></path>
+</g>
+<path d="M-5 -5l292 0l0 21.5l-292 0Z" transform="translate(408.98 361.5)" fill="rgb(0,0,0)" fill-opacity="0" stroke="#ccc" stroke-width="0" class="zr2-cls-10"></path>
+<path d="M0 4L14 4" transform="translate(409.98 363.25)" fill="#000" stroke="#2f6fed" stroke-width="2" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<path d="M10.2 4A3.2 3.2 0 1 1 10.2 3.7A3.2 3.2 0 0 1 10.2 4" transform="translate(409.98 363.25)" fill="#fff" stroke="#2f6fed" stroke-width="2" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" x="19" y="4" transform="translate(409.98 363.25)" fill="#5b6676">贵州茅台</text>
+<path d="M-1 -1.7l66 0l0 11.5l-66 0Z" transform="translate(409.98 363.25)" fill="transparent" ecmeta_series_index="0" ecmeta_data_index="0" ecmeta_ssr_type="legend" class="zr2-cls-13"></path>
+<path d="M0 4L14 4" transform="translate(485.98 363.25)" fill="#000" stroke="#e8890c" stroke-width="2" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<path d="M10.2 4A3.2 3.2 0 1 1 10.2 3.7A3.2 3.2 0 0 1 10.2 4" transform="translate(485.98 363.25)" fill="#fff" stroke="#e8890c" stroke-width="2" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" x="19" y="4" transform="translate(485.98 363.25)" fill="#5b6676">五粮液</text>
+<path d="M-1 -1.7l54.5 0l0 11.5l-54.5 0Z" transform="translate(485.98 363.25)" fill="transparent" ecmeta_series_index="1" ecmeta_data_index="1" ecmeta_ssr_type="legend" class="zr2-cls-13"></path>
+<path d="M0 4L14 4" transform="translate(550.48 363.25)" fill="#000" stroke="#8b5cf6" stroke-width="2" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<path d="M10.2 4A3.2 3.2 0 1 1 10.2 3.7A3.2 3.2 0 0 1 10.2 4" transform="translate(550.48 363.25)" fill="#fff" stroke="#8b5cf6" stroke-width="2" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" x="19" y="4" transform="translate(550.48 363.25)" fill="#5b6676">工商银行</text>
+<path d="M-1 -1.7l66 0l0 11.5l-66 0Z" transform="translate(550.48 363.25)" fill="transparent" ecmeta_series_index="2" ecmeta_data_index="2" ecmeta_ssr_type="legend" class="zr2-cls-13"></path>
+<path d="M0 4L14 4" transform="translate(626.48 363.25)" fill="#000" stroke="#cdd5e0" stroke-width="2" stroke-dasharray="8,4" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<path d="M10.2 4A3.2 3.2 0 1 1 10.2 3.7A3.2 3.2 0 0 1 10.2 4" transform="translate(626.48 363.25)" fill="#fff" stroke="#cdd5e0" stroke-width="2" stroke-linecap="butt" stroke-miterlimit="10" class="zr2-cls-10"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:11.5px;font-family:"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;" xml:space="preserve" x="19" y="4" transform="translate(626.48 363.25)" fill="#5b6676">基准 100</text>
+<path d="M-1 -1.7l65.5 0l0 11.5l-65.5 0Z" transform="translate(626.48 363.25)" fill="transparent" ecmeta_series_index="3" ecmeta_data_index="3" ecmeta_ssr_type="legend" class="zr2-cls-13"></path>
+<path d="M-5 -5l215.7 0l0 23l-215.7 0Z" transform="translate(13 11)" fill="rgb(0,0,0)" fill-opacity="0" stroke="#ccc" stroke-width="0" class="zr2-cls-10"></path>
+<text dominant-baseline="central" text-anchor="start" style="font-size:13px;font-family:sans-serif;font-weight:600;" xml:space="preserve" y="6.5" transform="translate(13 11)" fill="#1f2733">近一年走势（首日=100） · 近一年</text>
+<defs >
+<clipPath id="zr2-c0">
+<path d="M51 45.1l1027 0l0 279.8l-1027 0Z" fill="#000" class="zr2-cls-11"></path>
+</clipPath>
+<clipPath id="zr2-c1">
+<path d="M51 45.1l1027 0l0 279.8l-1027 0Z" fill="#000" class="zr2-cls-11"></path>
+</clipPath>
+<clipPath id="zr2-c2">
+<path d="M51 45.1l1027 0l0 279.8l-1027 0Z" fill="#000" class="zr2-cls-11"></path>
+</clipPath>
+<clipPath id="zr2-c3">
+<path d="M51 45.5l1026 0l0 279l-1026 0Z" fill="#000" class="zr2-cls-10"></path>
+</clipPath>
+</defs>
+<style ><![CDATA[
+.zr2-cls-10:hover {
+pointer-events:none;
+}
+.zr2-cls-11:hover {
+cursor:pointer;
+fill:rgba(0,0,0,1);
+}
+.zr2-cls-12:hover {
+cursor:pointer;
+}
+.zr2-cls-13:hover {
+cursor:pointer;
+fill:rgba(0,0,0,0);
+}
+
+]]>
+
+</style>
+</svg></div></div>
+
+<div class="src">
+跨行业对比（白酒Ⅱ + 银行Ⅱ）时刻意不画中位数线，避免两个行业的基准互相误导。
+数据仅供参考，不构成投资建议。行情可能延迟。
+</div>
+</div></body></html>

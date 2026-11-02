@@ -96,3 +96,63 @@ test("参考折线说明文案与图例后缀都在 constants 里, 不散落在 
   // app.js 只引用常量, 不自己写死文案
   assert.ok(APP_JS.includes("TEXT.referenceNote"), "角标说明应取自 TEXT.referenceNote");
 });
+
+/* ------------------------------------------------------------------ 同业对比 */
+
+const PEER_CSS = readFileSync(new URL("../assets/app.css", import.meta.url), "utf8");
+
+test("同业对比视图与图表视图并列, 且默认隐藏", () => {
+  assert.ok(HTML.includes('id="viewChart"'), "缺少图表视图容器");
+  assert.ok(HTML.includes('id="viewPeer"'), "缺少同业对比视图容器");
+  const peer = HTML.match(/<section class="view" id="viewPeer"([^>]*)>/);
+  assert.ok(peer, "同业对比视图应由 .view 包裹");
+  assert.ok(peer[1].includes("hidden"), "同业对比视图默认必须是隐藏的");
+});
+
+test("同业对比的工具条齐全（搜索 / 已选 / 按钮）", () => {
+  for (const id of ["peerSearchInput", "peerSearchList", "peerChips", "peerCount",
+                    "peerCompareBtn", "peerClearBtn"]) {
+    assert.ok(HTML.includes('id="' + id + '"'), "缺少同业对比节点: " + id);
+  }
+  // 只对比 A 股，搜索必须带市场约束，否则会混进港股
+  const peerJs = readFileSync(new URL("../assets/peer.js", import.meta.url), "utf8");
+  assert.ok(peerJs.includes('market: "A_SHARE"'), "同业搜索应限定 A 股");
+  assert.ok(peerJs.includes("MAX_PEERS"), "应有标的数量上限");
+});
+
+test("同业对比的初始空态不能用 .chart-empty（它是绝对定位遮罩）", () => {
+  // .chart-empty 是 position:absolute;inset:0;background:#fff 的图表遮罩，
+  // 放进视图里会覆盖整页（实测把左侧菜单和工具条一起盖住），因此必须用独立类。
+  const emptyTag = HTML.match(/<div id="peerEmpty"[^>]*>/);
+  assert.ok(emptyTag, "缺少 peerEmpty 节点");
+  assert.ok(!emptyTag[0].includes("chart-empty"),
+    "peerEmpty 不能复用 .chart-empty（会变成覆盖整页的白色遮罩）");
+  assert.ok(emptyTag[0].includes("peer-empty"), "peerEmpty 应使用 .peer-empty");
+
+  const rule = PEER_CSS.match(/\.peer-empty\s*\{([\s\S]*?)\}/);
+  assert.ok(rule, "app.css 里应有 .peer-empty 规则");
+  const body = rule[1].replace(/\s+/g, "");
+  assert.ok(!body.includes("position:absolute"),
+    ".peer-empty 必须是正常文档流，不能绝对定位");
+});
+
+test("两个视图共用 .content，且 .view 自身负责纵向排布", () => {
+  const rule = PEER_CSS.match(/^\.view\s*\{([\s\S]*?)\}/m);
+  assert.ok(rule, "app.css 里应有 .view 规则");
+  const viewBody = rule[1].replace(/\s+/g, "");
+  assert.ok(viewBody.includes("flex-direction:column"), ".view 应纵向排布");
+  assert.ok(viewBody.includes("gap:"), ".view 应保留卡片间距");
+});
+
+test("app.js 以 module 方式接入同业对比视图", () => {
+  assert.ok(APP_JS.includes('from "./peer.js"'), "app.js 应导入 peer.js");
+  assert.ok(APP_JS.includes("initPeerView()"), "app.js 应初始化同业对比视图");
+  assert.ok(APP_JS.includes("switchView("), "app.js 应有视图切换");
+});
+
+test("peer.js 的纯逻辑拆分到 peer/ 子模块，便于单测", () => {
+  for (const name of ["table", "charts", "types"]) {
+    const file = readFileSync(new URL(`../assets/peer/${name}.js`, import.meta.url), "utf8");
+    assert.ok(file.length > 200, `peer/${name}.js 内容过短，疑似空文件`);
+  }
+});
