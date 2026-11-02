@@ -114,6 +114,28 @@ def create_app() -> FastAPI:
     return app
 
 
+class NoCacheStaticFiles(StaticFiles):
+    """带 ``Cache-Control: no-cache`` 的静态文件服务。
+
+    为什么必须这么做（2026-10-30 实测）:
+        本地工具的前端会频繁改动，而 Starlette 的 StaticFiles 默认只发
+        ``ETag`` / ``Last-Modified``、**不发 Cache-Control**，浏览器于是按
+        「启发式新鲜度」（约 mtime 之后 10% 的时间）直接复用缓存、不来校验。
+        结果改了 ``assets/peer.js`` 之后，页面上的旧 ES module 仍然生效 ——
+        服务端 curl 拿到的已是新内容，用户看到的却还是旧界面，极易误判成
+        「功能没做」。
+
+    ``no-cache`` 不是「不缓存」，而是「每次使用前必须回源校验」：
+    文件没变时服务端仍返回 304，开销可忽略；文件一变立刻生效。
+    """
+
+    async def get_response(self, path: str, scope):  # type: ignore[no-untyped-def]
+        """在父类响应上补一个 Cache-Control 头。"""
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def _mount_frontend(app: FastAPI) -> None:
     """挂载前端静态资源与首页。
 
@@ -131,11 +153,11 @@ def _mount_frontend(app: FastAPI) -> None:
 
     assets = FRONTEND_DIR / "assets"
     if assets.exists():
-        app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
+        app.mount("/assets", NoCacheStaticFiles(directory=str(assets)), name="assets")
 
     vendor = FRONTEND_DIR / "vendor"
     if vendor.exists():
-        app.mount("/vendor", StaticFiles(directory=str(vendor)), name="vendor")
+        app.mount("/vendor", NoCacheStaticFiles(directory=str(vendor)), name="vendor")
 
 
 app = create_app()
