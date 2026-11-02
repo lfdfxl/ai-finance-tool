@@ -11,7 +11,12 @@
     2. daily_metrics 维度：区间内已有行，且**同时**满足下面两条判据才视为缓存
        充分、不再请求上游；否则回源拉取并用 ``bulk_upsert`` 幂等合并
        （不覆盖已有有效值）：
-         a) 末端新鲜：最新一行距查询终点不超过 ``CACHE_STALE_DAYS`` 个自然日；
+         a) 末端到齐：最新一行**不早于**「该窗口应到的最新交易日」
+            （``expected_last_trading_day``：取 min(end, today) 的前一日再回退到
+            最近的周一至周五）。**不使用固定天数** —— 旧规则 ``end - 10 天``
+            会把「缓存停在 10-20、用户查到 10-29」误判为新鲜，图表静默停更一周
+            （2026-10-29 修）。唯一例外是节流窗口：若 ``metrics_coverage.updated_at``
+            显示刚向上游校验过，则放过，避免节假日/停牌反复回源；
          b) 起点已覆盖：``metrics_coverage`` 记录的「已取过数的请求窗口」
             覆盖本次查询起点。
        只判 a) 会漏掉「先查 3 年、再改查 10 年」：既有缓存被判充分而不再回源，
@@ -69,7 +74,7 @@ from app.domain.enums import (
     Market,
     Metric,
 )
-from app.domain.models import DailyMetric, Stock
+from app.domain.models import DailyMetric, Stock, utcnow
 from app.domain.valuation import compute_bands
 from app.dto.chart import (
     BandSet,
@@ -88,8 +93,12 @@ from app.repository.stock_repo import StockRepository
 
 logger = logging.getLogger(__name__)
 
-#: 缓存新鲜度阈值（自然日）。最新缓存行早于 ``end - CACHE_STALE_DAYS`` 即判定过期。
-CACHE_STALE_DAYS = 10
+#: 回源节流窗口（分钟）。
+#:
+#: 末端「确实落后于应到交易日」时才会走到这里：若刚刚才向上游校验过，就不再重复回源。
+#: 为什么需要：节假日、长期停牌时上游本就没有更新数据，没有节流会每次请求都打一次上游。
+#: 15 分钟只影响「重复刷新」的代价，不影响正确性 —— 超过窗口必然重新校验。
+CACHE_REVALIDATE_MINUTES = 15
 
 #: 超过该点数时对响应做抽稀（等间隔），避免前端渲染卡顿
 MAX_RESPONSE_POINTS = 2000
@@ -99,6 +108,34 @@ CANONICAL_ADJUST = Adjust.QFQ
 
 #: 报告期稀疏序列的判定阈值：有值行占比低于该值即认为是报告期粒度
 SPARSE_RATIO = 0.3
+
+
+def expected_last_trading_day(end: date, today: date) -> date:
+    """估算「该查询窗口末端应到的最新交易日」。
+
+    不依赖交易日历（项目未引入），分两种情形：
+
+    - ``end >= today``（用户要看"到现在"）：锚点取 ``today - 1 天``。
+      当日 K 线要收盘后才完整，若要求「最新缓存行 >= 今天」，盘中每次打开
+      页面都会回源，而当天数据本来还不存在。
+    - ``end < today``（历史区间）：锚点就是 ``end``。
+      **不能也减一天** —— 例如今天 10-29 而用户查到 10-21，缓存只到 10-20 时
+      减一天会把 10-21 当作"不必有"，于是 10-21 的数据被静默吞掉。
+
+    锚点若落在周末则回退到最近的周五。节假日/停牌会让估算比上游真实最新日更晚，
+    此时由 ``_cache_is_fresh`` 的节流判据兜底，不会造成重复打上游。
+
+    Args:
+        end: 查询终点（用户可选未来日期）。
+        today: 当前日期。
+
+    Returns:
+        估算出的应到最新交易日。
+    """
+    anchor = (today - timedelta(days=1)) if end >= today else end
+    while anchor.weekday() >= 5:      # 5=周六 6=周日
+        anchor -= timedelta(days=1)
+    return anchor
 
 
 class ChartService:
@@ -115,6 +152,11 @@ class ChartService:
     def __init__(self, registry: ProviderRegistry, settings: Optional[Settings] = None) -> None:
         self.registry = registry
         self.settings = settings or get_settings()
+        #: 进程内记录「上次回源时上游真实的最新交易日」：
+        #: ``stock_id -> (upstream_latest, 当时的请求终点, 校验时刻)``。
+        #: 用途见 ``_cache_is_fresh`` 的节流判据 —— 只有「问过、且当时上游就没有更新的数据、
+        #: 且终点没变」才允许暂时不回源。不落库：重启后重新校验一次即可，代价可忽略。
+        self._last_upstream: Dict[int, Tuple[date, date, datetime]] = {}
 
     # ------------------------------------------------------------------ 主流程
 
@@ -141,12 +183,21 @@ class ChartService:
 
         metrics_repo = MetricsRepository(session)
         rows = list(metrics_repo.fetch_range(stock.id, start_dt, end_dt))
+        coverage_repo = MetricsCoverageRepository(session)
+        mark = self._last_upstream.get(stock.id)
         metrics_from_cache = (
             bool(rows)
-            and self._cache_is_fresh(rows, query.end)
-            # 光看「末端新鲜」不够：区间被扩大时本地压根没有更早的行，
+            # 末端：最新行必须不早于「该窗口应到的最新交易日」（见 expected_last_trading_day）
+            and self._cache_is_fresh(
+                rows,
+                query.end,
+                upstream_latest=mark[0] if mark is not None else None,
+                checked_end=mark[1] if mark is not None else None,
+                checked_at=mark[2] if mark is not None else None,
+            )
+            # 起点：光看「末端新鲜」不够。区间被扩大时本地压根没有更早的行，
             # 必须再确认「这么早的区间我们确实问过上游」才敢不回源。
-            and MetricsCoverageRepository(session).covers_start(stock.id, start_dt)
+            and coverage_repo.covers_start(stock.id, start_dt)
             and not self._contains_fallback_rows(rows)
         )
 
@@ -167,12 +218,16 @@ class ChartService:
         points = self._build_points(rows, requested_adjust, hfq_series)
 
         band_repo = BandCacheRepository(session)
-        bands, bands_hit = self._resolve_bands(
+        bands, _bands_hit = self._resolve_bands(
             session, band_repo, stock, query, rows, hfq_series
         )
 
         meta = self._build_meta(stock, query, rows, hfq_series)
-        meta.fromCache = bool(metrics_from_cache and bands_hit)
+        # fromCache 表达的是「用户看到的价格/估值序列是否原样来自本地缓存、
+        # 未向上游校验过」。此前把它写成 metrics_from_cache and bands_hit，
+        # 会导致「行情确实是缓存里的旧数据、只是估值带重算了一次」时也显示「回源」，
+        # 掩盖真正的缓存陈旧问题（2026-10-29 修）。bands_hit 仅影响估值带是否复用。
+        meta.fromCache = bool(metrics_from_cache)
 
         return ValuationChartData(
             stock=ChartStockInfo(
@@ -231,27 +286,77 @@ class ChartService:
     # ------------------------------------------------------------------ 缓存
 
     @staticmethod
-    def _cache_is_fresh(rows: Sequence[DailyMetric], end: date) -> bool:
+    def _cache_is_fresh(
+        rows: Sequence[DailyMetric],
+        end: date,
+        *,
+        today: Optional[date] = None,
+        upstream_latest: Optional[date] = None,
+        checked_end: Optional[date] = None,
+        checked_at: Optional[datetime] = None,
+    ) -> bool:
         """判断本地缓存是否足够新鲜。
 
-        规则：最新缓存交易日不早于 ``end - CACHE_STALE_DAYS`` 即视为新鲜。
-        对已收敛的历史区间，该条件天然满足，因此重复查询直接命中本地；
-        对含最近交易日的区间，会定期回源刷新。
+        判据：最新缓存交易日必须**不早于**「该窗口应到的最新交易日」
+        （见 ``expected_last_trading_day``）。
+
+        **为什么不能用固定天数**（2026-10-29 修）:
+            旧规则是 ``latest >= end - 10 天``。用户在 10-29 选终点 10-29，
+            而缓存只到 10-20 —— 差 9 天 < 10，被判「新鲜」直接命中缓存，
+            图表停更 7 个交易日却毫无提示。同一缺陷对历史区间同样成立：
+            先查 2026-08-25、再查 2026-09-01，会把 08-26~09-01 静默吞掉。
+            固定天数本来只是想吸收周末/节假日，却连缺失的交易日一起吸收了。
+
+        现在的规则把容忍度收敛到「最多一个自然日」（用于当日 K 线未收盘），
+        其余情况一律回源。节假日/停牌导致估算偏乐观时，由下方三条节流条件
+        （``upstream_latest`` + ``checked_end`` + ``checked_at``）兜底，避免重复打上游。
 
         **只负责区间末端**：起点是否覆盖由 ``metrics_coverage`` 判断（见模块顶部
-        缓存策略第 2 条）。只看末端会让「先查 3 年、再查 10 年」整段历史缺失。
+        缓存策略第 2 条）。
 
         Args:
             rows: 区间内已缓存的行。
             end: 查询终点日期。
+            today: 当前日期（默认取系统日期；测试可注入）。
+            upstream_latest: 上次回源时上游真实的最新交易日。
+            checked_end: 上次回源时的请求终点。
+            checked_at: 上次回源时刻（UTC naive）。
 
         Returns:
             True 表示可直接使用缓存。
         """
         if not rows:
             return False
-        latest = max(r.trade_date for r in rows)
-        return latest.date() >= (end - timedelta(days=CACHE_STALE_DAYS))
+        latest_raw = max(r.trade_date for r in rows)
+        # 模型列是 DateTime（datetime）；单测里也允许直接给 date，两种都兼容
+        latest = latest_raw.date() if isinstance(latest_raw, datetime) else latest_raw
+        expected = expected_last_trading_day(end, today or date.today())
+        if latest >= expected:
+            return True
+
+        # 末端落后于「应到交易日」。仍有一个合法情形可以暂时不回源：
+        #   ① 刚刚才向上游校验过（节流窗口内）；
+        #   ② 那次校验拿到的上游最新日**就等于**当前缓存最新日
+        #      → 说明上游此刻确实没有更新的数据（节假日/长期停牌），回源也是白跑；
+        #   ③ 那次校验的**终点与本次相同**
+        #      → 用户改了终点（例如把 10-20 改成 10-29）属于新问题，必须重新问。
+        # 三条缺一不可。缺 ② 会把"缓存真的缺数据"也压住；缺 ③ 会让用户改终点后仍看到旧图。
+        if (
+            upstream_latest is not None
+            and checked_at is not None
+            and checked_end is not None
+            and checked_end == end
+            and latest >= upstream_latest
+        ):
+            elapsed = utcnow() - checked_at
+            if elapsed < timedelta(minutes=CACHE_REVALIDATE_MINUTES):
+                logger.info(
+                    "缓存末端落后但同终点刚校验过且上游无更新，跳过回源 "
+                    "latest=%s expected=%s upstream=%s elapsed=%.1fs",
+                    latest, expected, upstream_latest, elapsed.total_seconds(),
+                )
+                return True
+        return False
 
     @staticmethod
     def _contains_fallback_rows(rows: Sequence[DailyMetric]) -> bool:
@@ -324,6 +429,14 @@ class ChartService:
             MetricsCoverageRepository(session).mark(
                 stock.id, query.start_dt, query.end_dt
             )
+            # 记下「这次问到了哪里」：节流判据只看真实数据行，不看 provider 自报。
+            real_dates = [r.trade_date for r in result.rows if not r.is_sample]
+            if real_dates:
+                latest_raw = max(real_dates)
+                latest = (
+                    latest_raw.date() if isinstance(latest_raw, datetime) else latest_raw
+                )
+                self._last_upstream[stock.id] = (latest, query.end, utcnow())
             # 真实数据已到达：清除区间内未被真实数据覆盖的示例行。
             # 典型场景：示例兜底时造出了「今天」的数据，而真实行情最新只到上一个交易日；
             # 若不清除，这些伪造点会以真实点的形态留在同一条折线上。
