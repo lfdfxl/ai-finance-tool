@@ -71,3 +71,15 @@ node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ----- AI 助手工作区 -----
+# .workbuddy/ 存放本机 AI 会话产物 (工作日志、记忆等)。它与上面的 .vscode/.idea
+# 同属"本机环境产生、别人 clone 后无法复用"的数据, 因此不入库:
+# 否则每次 git status 都会挂一条未跟踪记录, 也容易误把本机对话记录推到公开仓库。
+#
+# 例外说明: 如果你之后希望两台电脑共享工作日志, 不要直接删掉这条规则,
+# 改为「忽略整个目录 + 只放行 memory/」的写法, 语义更清楚:
+#     .workbuddy/*
+#     !.workbuddy/memory/
+#     !.workbuddy/memory/**
+.workbuddy/
