@@ -484,11 +484,16 @@ export function showFundView(pane) {
     if (target === "fund-dca") runDca();
     else loadChart();
   }
-  // 视线回到搜索层下方，避免子视图内容在屏幕外看不见
-  var layer = el("fundSearchLayer");
-  if (layer && !layer.hidden) {
-    var top = layer.getBoundingClientRect().bottom + window.scrollY - 12;
-    window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  // 内容区如果已经被滚到视口外（用户先前滚到下面去了），带回内容区顶部。
+  // 页面本来就在顶部时**不要动**：早先的实现把滚动目标算在搜索层自己底部，
+  // 滚完搜索层只剩 12px 露在视口里，看起来就像「搜索层消失了」。
+  // 判据用顶栏高度（56px）：正文区顶部被顶栏遮住才需要回滚。
+  var body = document.querySelector(".body");
+  if (body) {
+    var rect = body.getBoundingClientRect();
+    if (rect.top < 56) {
+      window.scrollTo({ top: Math.max(0, rect.top + window.scrollY - 8), behavior: "smooth" });
+    }
   }
 }
 
