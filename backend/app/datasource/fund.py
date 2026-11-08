@@ -381,22 +381,34 @@ class FundDataProvider:
             self._catalog_at = time.time()
             return entries
 
-    def search(self, keyword: str, limit: int = 10) -> List[FundCatalogEntry]:
+    def search(self, keyword: str, limit: int = 10, category: Optional[str] = None) -> List[FundCatalogEntry]:
         """在清单里做模糊匹配（兼容入口，只要候选列表）。"""
-        items, _ = self.search_detail(keyword, limit)
+        items, _ = self.search_detail(keyword, limit, category)
         return items
 
-    def search_detail(self, keyword: str, limit: int = 10) -> Tuple[List[FundCatalogEntry], int]:
+    def search_detail(
+        self, keyword: str, limit: int = 10, category: Optional[str] = None
+    ) -> Tuple[List[FundCatalogEntry], int]:
         """模糊词搜索，返回 ``(本页候选, 总命中数)``。
 
         与股票搜索的差别：基金名称长、同系列有大量 A/C/E 份额，用户通常只记得
         主题词、公司名或分类词，因此这里支持「多词 AND + 分类 + 中文子序列」，
         并按匹配质量排序而不是简单按代码排。
+
+        Args:
+            keyword: 关键字（支持空格分词）。
+            limit: 本页条数。
+            category: 分类 key（``ALL``/空表示不过滤）；先按分类缩小候选池，
+                再做模糊匹配，因此 total 是「该分类内的匹配数」。
         """
+        from app.domain.fund_category import filter_entries
+
         tokens = tokenize(keyword)
+        catalog = self.fetch_catalog()
+        if category and category != "ALL":
+            catalog = filter_entries(catalog, category)
         if not tokens:
             return [], 0
-        catalog = self.fetch_catalog()
         scored: List[Tuple[int, int, str, FundCatalogEntry]] = []
         for entry in catalog:
             matched = fuzzy_match_score(

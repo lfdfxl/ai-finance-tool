@@ -42,18 +42,21 @@ class FakeFundProvider:
     def fetch_catalog(self):
         self.catalog_calls += 1
         return [
-            FundCatalogEntry(
-                code="110022", pinyin="YFDXF", name="测试基金",
-                category="股票型", pinyin_full="CESHIJIJIN"
-            )
+            FundCatalogEntry("110022", "YFDXF", "测试基金", "股票型", "CESHIJIJIN"),
+            FundCatalogEntry("512890", "HLDBS", "红利低波ETF", "指数型-股票", "HONGLIDIBOETF"),
+            FundCatalogEntry("000001", "HXCZ", "华夏成长", "混合型-灵活", "HUAXIACHENGZHANG"),
         ]
 
-    def search(self, keyword: str, limit: int = 10):
-        items, _ = self.search_detail(keyword, limit)
+    def search(self, keyword: str, limit: int = 10, category=None):
+        items, _ = self.search_detail(keyword, limit, category)
         return items
 
-    def search_detail(self, keyword: str, limit: int = 10):
+    def search_detail(self, keyword: str, limit: int = 10, category=None):
+        from app.domain.fund_category import filter_entries
+
         all_items = self.fetch_catalog()
+        if category and category != "ALL":
+            all_items = filter_entries(all_items, category)
         hits = [e for e in all_items if keyword in e.code or keyword in e.name]
         return hits[:limit], len(hits)
 
@@ -115,6 +118,46 @@ class TestFundSearchApi:
         _inject(client)
         r = client.get("/api/v1/funds/search", params={"q": " "})
         assert r.status_code in (400, 422)
+
+    def test_categories_tree(self, client: TestClient) -> None:
+        _inject(client)
+        r = client.get("/api/v1/funds/categories")
+        assert r.status_code == 200
+        groups = r.json()["data"]["groups"]
+        assert groups and groups[0]["group"] == "资产类型"
+        keys = {item["key"] for g in groups for item in g["items"]}
+        assert {"ALL", "STOCK", "BOND", "INDEX", "ETF"} <= keys
+
+    def test_search_filtered_by_category(self, client: TestClient) -> None:
+        _inject(client)
+        r = client.get("/api/v1/funds/search", params={"q": "测试", "category": "BOND"})
+        assert r.status_code == 200
+        assert r.json()["data"]["total"] == 0, "债券型分类下不该有股票型基金"
+
+    def test_search_all_categories(self, client: TestClient) -> None:
+        _inject(client)
+        r = client.get("/api/v1/funds/search", params={"q": "红利", "category": "ALL"})
+        assert r.json()["data"]["total"] == 1
+
+    def test_search_history_record_and_list(self, client: TestClient) -> None:
+        _inject(client)
+        payload = {"clientId": "cid-test", "code": "110022", "name": "测试基金", "category": "股票型"}
+        assert client.post("/api/v1/funds/search-history", json=payload).status_code == 200
+        # 同一只基金重复搜索只保留一条
+        client.post("/api/v1/funds/search-history", json=payload)
+        r = client.get("/api/v1/funds/search-history", params={"clientId": "cid-test"})
+        items = r.json()["data"]["items"]
+        assert len(items) == 1
+        assert items[0]["code"] == "110022"
+
+    def test_search_history_is_scoped_by_client(self, client: TestClient) -> None:
+        _inject(client)
+        client.post(
+            "/api/v1/funds/search-history",
+            json={"clientId": "cid-a", "code": "110022", "name": "测试基金", "category": ""},
+        )
+        r = client.get("/api/v1/funds/search-history", params={"clientId": "cid-b"})
+        assert r.json()["data"]["items"] == []
 
 
 class TestFundNavChartApi:

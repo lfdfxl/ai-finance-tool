@@ -36,6 +36,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from sqlalchemy.orm import Session
 
 from app.datasource.fund import FundDataProvider, FundDataSourceError
+from app.domain import fund_category
 from app.domain.models import Fund, FundNav
 from app.domain.valuation import compute_bands
 from app.dto.fund import (
@@ -62,6 +63,7 @@ from app.repository.fund_repo import (
     FundNavRepository,
     FundProfileRepository,
     FundRepository,
+    FundSearchHistoryRepository,
 )
 
 #: 净值口径中文名
@@ -77,6 +79,8 @@ MA_WINDOWS = (120, 250)
 NAV_PUBLISH_LAG_DAYS = 4
 #: 基金档案卡缓存时长（小时）：规模、经理、费率按报告期/季度更新，无需每次回源
 PROFILE_TTL_HOURS = 24
+#: 基金搜索历史保留条数
+FUND_HISTORY_LIMIT = 10
 SOURCE_NAME = "tiantianfund:pingzhongdata"
 
 
@@ -160,7 +164,7 @@ class FundService:
     # ------------------------------------------------------------------ 搜索
 
     def search(self, session: Session, query: FundSearchQuery) -> Tuple[List[FundHit], List[str], int]:
-        """基金模糊词搜索；上游不可用时降级到本地已缓存档案。
+        """基金模糊词搜索（可按分类限定）；上游不可用时降级到本地已缓存档案。
 
         Returns:
             ``(本页候选, 告警, 总命中数)``。总命中数用于提示用户「还有多少条没显示」，
@@ -168,10 +172,14 @@ class FundService:
         """
         warnings: List[str] = []
         try:
-            entries, total = self.provider.search_detail(query.q, query.limit)
+            entries, total = self.provider.search_detail(
+                query.q, query.limit, query.category
+            )
         except FundDataSourceError as exc:
             warnings.append(f"基金清单暂不可用，已改用本地缓存：{exc}")
-            local, total = FundRepository(session).search_local(query.q, query.limit)
+            local, total = FundRepository(session).search_local(
+                query.q, query.limit, query.category
+            )
             return (
                 [FundHit(code=f.code, name=f.name, category=f.category, pinyin=f.pinyin) for f in local],
                 warnings,
@@ -192,6 +200,39 @@ class FundService:
         if not hits:
             warnings.append("未找到匹配的基金，试试更短的词或多个关键词，如「白酒 指数」「易方达 消费」")
         return hits, warnings, total
+
+    # ---------------------------------------------------------------- 档案卡
+
+    @staticmethod
+    def categories() -> List[Dict[str, object]]:
+        """分类树（前端下拉用）。
+
+        口径集中在 ``app.domain.fund_category``，前后端不各写一份，
+        避免「前端一个分类、后端另一个分类」的错位。
+        """
+        return fund_category.tree()
+
+    def record_search(
+        self, session: Session, client_id: str, code: str, name: str, category: str = ""
+    ) -> None:
+        """记录一次基金搜索（同一只基金只留最新一条，最多保留 10 条）。
+
+        这里**显式提交**而不是等请求级事务结束：FastAPI 的 yield 依赖清理发生在
+        响应发送之后，紧接着的「读历史」请求可能先于提交执行，导致刚写入的记录
+        读不出来（实测会）。历史写入是单条 insert，提前提交没有副作用。
+        """
+        if not client_id or not code:
+            return
+        FundSearchHistoryRepository(session).record(
+            client_id, code, name, category, keep_limit=FUND_HISTORY_LIMIT
+        )
+        session.commit()
+
+    def list_history(self, session: Session, client_id: str, limit: int = FUND_HISTORY_LIMIT):
+        """取最近的基金搜索历史（倒序）。"""
+        if not client_id:
+            return []
+        return FundSearchHistoryRepository(session).list_recent(client_id, limit)
 
     # ---------------------------------------------------------------- 档案卡
 

@@ -54,15 +54,27 @@ FUND_DISCLAIMER = (
 
 
 class FundSearchQuery(BaseModel):
-    """基金搜索参数。"""
+    """基金搜索参数。
+
+    Attributes:
+        q: 关键字，支持空格分词做多词 AND 匹配。
+        limit: 候选数量上限。
+        category: 分类 key（ALL 表示全部分类），取值见 app.domain.fund_category。
+    """
 
     q: str = Field(min_length=1, max_length=30, description="关键字：代码 / 名称 / 拼音")
     limit: int = Field(default=10, ge=1, le=20, description="候选数量上限")
+    category: str = Field(default="ALL", max_length=32, description="分类 key，ALL 为全部")
 
     @field_validator("q", mode="before")
     @classmethod
     def _strip(cls, v: object) -> str:
         return str(v).strip()
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _norm_category(cls, v: object) -> str:
+        return str(v or "ALL").strip() or "ALL"
 
 
 class FundNavChartQuery(BaseModel):
@@ -102,6 +114,23 @@ class FundNavChartQuery(BaseModel):
     @property
     def end_dt(self) -> datetime:
         return datetime(self.end.year, self.end.month, self.end.day)
+
+
+class FundSearchHistoryCreate(BaseModel):
+    """记录一次基金搜索。"""
+
+    clientId: str = Field(min_length=1, max_length=64, description="匿名客户端 ID")
+    code: str = Field(min_length=6, max_length=6, description="6 位基金代码")
+    name: str = Field(min_length=1, max_length=128, description="基金简称")
+    category: str = Field(default="", max_length=64)
+
+
+class FundSearchHistoryItem(BaseModel):
+    """一条基金搜索历史。"""
+
+    code: str
+    name: str
+    category: str = ""
 
 
 class FundHit(BaseModel):

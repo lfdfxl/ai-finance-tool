@@ -141,6 +141,19 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 
 .body { display: flex; flex: 1; align-items: stretch; }
 
+/* 第二层：基金搜索层，横跨全宽，位于左侧菜单之上。
+   用 padding + 边框与下方内容区分隔，滚动时保持在内容流里（不做 sticky，
+   避免与页面滚动条打架）。 */
+.fund-layer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 20px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.fund-layer[hidden] { display: none; }
+
 /* 左侧菜单 */
 .sidebar {
   display: flex;
@@ -825,9 +838,11 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 
 /* ---- 基金档案卡 ---- */
 .fund-profile { padding: 16px 18px; }
+.fund-profile-detail[hidden] { display: none; }
+.fund-profile-toggle { flex: none; align-self: center; }
 .fund-profile-head {
   display: flex; align-items: flex-start; justify-content: space-between;
-  gap: 14px; flex-wrap: wrap; margin-bottom: 12px;
+  gap: 10px 14px; flex-wrap: wrap; margin-bottom: 12px;
 }
 .fund-profile-head h2 { margin: 0; font-size: 16px; color: var(--text); }
 .fund-profile-sub { margin: 4px 0 0; font-size: 11.5px; color: var(--text-3); }
@@ -870,4 +885,90 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 
 @media (max-width: 720px) {
   .fund-profile-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+}
+
+/* ---- 模拟定投 ---- */
+.dca-panel { padding: 16px 18px; }
+.dca-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 12px;
+}
+.dca-head h2 { margin: 0; font-size: 16px; color: var(--text); }
+.dca-sub { margin: 4px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+.dca-head-actions { display: flex; gap: 8px; }
+.dca-global { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
+.dca-input, .dca-plan select, .dca-plan input {
+  height: 34px; padding: 0 9px;
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text); font-size: 12.5px;
+}
+.dca-input { width: 150px; }
+.dca-hint {
+  margin: 10px 0 14px; font-size: 11px; line-height: 1.75; color: var(--text-3);
+}
+.dca-hint b { color: var(--text-2); }
+
+.dca-plans { display: flex; flex-direction: column; gap: 8px; }
+.dca-plan {
+  display: grid;
+  grid-template-columns: 1fr .9fr 1.15fr .8fr .72fr .72fr .72fr .72fr .72fr 30px;
+  gap: 7px; align-items: end;
+  padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+.dca-plan label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: var(--text-3); }
+.dca-plan select, .dca-plan input { width: 100%; min-width: 0; }
+.dca-plan-del {
+  height: 34px; border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text-3); cursor: pointer; font-size: 15px;
+}
+.dca-plan-del:hover { color: #a12a2a; border-color: #f4c4c4; }
+
+.dca-result { margin-top: 16px; }
+.dca-state {
+  padding: 11px 13px; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface-2); font-size: 11.5px; line-height: 1.8; color: var(--text-2);
+}
+.dca-state.is-trend { background: #fff8ec; border-color: #f6dfae; color: #7a5308; }
+.dca-state h3 { margin: 0 0 6px; font-size: 12.5px; font-weight: 500; color: var(--text); }
+.dca-state .dca-state-grid { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.dca-state .dca-state-grid span { font-family: var(--font-mono); color: var(--text); }
+.dca-benchmark {
+  padding: 9px 13px; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  font-size: 11.5px; line-height: 1.7; color: var(--text-2);
+}
+.dca-conclusion {
+  padding: 11px 13px; margin-bottom: 12px;
+  border: 1px solid #f6dfae; border-radius: var(--radius-s);
+  background: #fff8ec; color: #7a5308; font-size: 12px; line-height: 1.8;
+}
+.dca-table-wrap { overflow-x: auto; }
+.dca-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dca-table th, .dca-table td {
+  padding: 8px 9px; text-align: right; white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.dca-table th { font-weight: 600; color: var(--text-3); background: var(--surface-2); }
+.dca-table th:first-child, .dca-table td:first-child { text-align: left; }
+.dca-table td { font-family: var(--font-mono); color: var(--text); }
+.dca-table tr.is-best { background: rgba(37, 99, 235, .06); }
+.dca-table .is-up { color: #c0392b; }
+.dca-table .is-down { color: #12813f; }
+.dca-table .is-muted { color: var(--text-3); }
+
+.dca-chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin-top: 14px; }
+.dca-chart {
+  height: 320px; border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface);
+}
+.dca-foot { margin: 12px 0 0; font-size: 11px; line-height: 1.8; color: var(--text-3); }
+
+@media (max-width: 1100px) {
+  .dca-plan { grid-template-columns: repeat(4, 1fr) 32px; }
+}
+@media (max-width: 720px) {
+  .dca-plan { grid-template-columns: repeat(2, 1fr) 32px; }
+  .dca-chart { height: 280px; }
 }

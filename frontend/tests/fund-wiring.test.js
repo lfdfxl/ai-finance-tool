@@ -24,7 +24,11 @@ test("基金视图与配套 DOM 齐备", () => {
     "fundPercentile", "fundMetaBar", "fundChart", "fundChartEmpty",
     "fundChartLoading", "fundDisclaimerNote",
     "fundProfileCard", "fundProfileName", "fundProfileSub", "fundProfileNav",
-    "fundProfileGrid", "fundProfileHoldings", "fundProfileNote"
+    "fundProfileGrid", "fundProfileHoldings", "fundProfileNote",
+    "fundCategorySelect", "fundHistoryItems", "fundHistoryWrap",
+    "dcaStart", "dcaEnd", "dcaBudget", "dcaPresetBtn", "dcaAddBtn",
+    "dcaRunBtn", "dcaPlans", "dcaAlert", "dcaResult", "dcaConclusion",
+    "dcaTableWrap", "dcaCurveChart", "dcaBarChart", "dcaFoot"
   ]) {
     assert.ok(html.includes('id="' + id + '"'), "缺少 #" + id);
   }
@@ -63,4 +67,85 @@ test("搜索框明确提示模糊词用法，档案卡由前端接线加载", ()
   assert.match(viewJs, /loadProfile\(\)/);
   assert.match(viewJs, /\/funds\/.*\/profile/);
   assert.match(viewJs, /buildProfileModel/);
+});
+
+test("模拟定投面板已接线，且页面明确标注回测口径与风险", () => {
+  const dcaView = readFileSync(join(root, "assets", "fund", "dca", "view.js"), "utf8");
+  assert.match(dcaView, /dca-backtest/);
+  assert.match(dcaView, /initDcaView/);
+  assert.match(dcaView, /resizeDcaCharts/);
+  assert.match(html, /一键对比全部维度/);
+  assert.match(html, /年度对比预算/);
+  assert.match(html, /期初一次性买入、现金分红口径、回撤加仓/);
+  assert.match(html, /趋势型资产不适用于这套位置分位/);
+  assert.match(html, /股息率与无风险利率之差/);
+  assert.ok(html.includes('id="dcaState"'), "缺少资产状态卡");
+  assert.ok(html.includes('id="dcaBenchmark"'), "缺少机会成本基准卡");
+  for (const f of ["constants.js", "validate.js", "option.js", "view.js"]) {
+    assert.ok(existsSync(join(root, "assets", "fund", "dca", f)), "缺少 " + f);
+  }
+  const mainView = readFileSync(join(root, "assets", "fund", "view.js"), "utf8");
+  assert.match(mainView, /initDcaView\(\)/);
+  assert.match(mainView, /resizeDcaCharts\(\)/);
+});
+
+test("基金页面三层结构：搜索层（含分类与历史）、公共档案区、两个子视图", () => {
+  // 第二层：搜索 + 分类下拉 + 搜索历史
+  assert.match(html, /id="fundSearchBox"/);
+  assert.match(html, /id="fundCategorySelect"/);
+  assert.match(html, /id="fundHistoryItems"/);
+  assert.match(html, /最近搜索/);
+
+  // 搜索层必须**在左侧菜单（.body）之上**，横跨全宽
+  const layerIdx = html.indexOf('id="fundSearchLayer"');
+  const bodyIdx = html.indexOf('<div class="body">');
+  const sidebarIdx = html.indexOf('id="fundMenu"');
+  assert.ok(layerIdx > 0 && bodyIdx > 0);
+  assert.ok(layerIdx < bodyIdx, "搜索层应位于 .body 之上");
+  assert.ok(bodyIdx < sidebarIdx, "左侧菜单在 .body 内，应在搜索层下方");
+
+  // 第三层：左侧菜单拆成「净值走势 / 历史位置」与「模拟定投」两项
+  assert.match(html, /data-view="fund-nav"/);
+  assert.match(html, /data-view="fund-dca"/);
+  assert.match(html, /净值走势 \/ 历史位置/);
+  assert.match(html, /模拟定投/);
+
+  // 两个子视图用 data-fund-pane 分组
+  assert.match(html, /data-fund-pane="fund-nav"/);
+  assert.match(html, /data-fund-pane="fund-dca"/);
+
+  const mainView = readFileSync(join(root, "assets", "fund", "view.js"), "utf8");
+  assert.match(mainView, /showFundView\(pane\)/);
+  assert.match(mainView, /funds\/categories/);
+  assert.match(mainView, /funds\/search-history/);
+  assert.match(mainView, /runDca\(\)/);
+});
+
+test("data-fund-pane 的取值必须与 JS 里的子视图标识一致", () => {
+  // 踩过的坑：HTML 写 nav/dca、JS 比对 fund-nav/fund-dca，
+  // 结果两个面板一起被隐藏，右侧一片空白。这里锁死两侧取值必须一致。
+  const values = [...html.matchAll(/data-fund-pane="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(values)].sort(), ["fund-dca", "fund-nav"]);
+
+  const mainView = readFileSync(join(root, "assets", "fund", "view.js"), "utf8");
+  const target = mainView.match(/pane === "([^"]+)" \? "([^"]+)" : "([^"]+)"/);
+  assert.ok(target, "未找到 showFundView 里的目标子视图取值");
+  const jsValues = [target[2], target[3]];
+  jsValues.forEach((v) => {
+    assert.ok(values.includes(v), "JS 里的 " + v + " 在 HTML 中没有对应的 data-fund-pane");
+  });
+});
+
+test("切换子视图会自动呈现数据，档案卡默认收起不挡内容", () => {
+  const mainView = readFileSync(join(root, "assets", "fund", "view.js"), "utf8");
+  // 切到「模拟定投」必须自动跑一次回测，否则用户只看到空面板
+  assert.match(mainView, /if \(changed && state\.fund\)/);
+  assert.match(mainView, /target === "fund-dca"\) runDca\(\)/);
+  // 档案卡默认收起，可展开
+  assert.ok(html.includes('id="fundProfileToggle"'));
+  assert.ok(html.includes('id="fundProfileDetail"'));
+  assert.match(mainView, /setProfileExpanded\(false\)/);
+  // app.js 负责第二层的显隐
+  const appJs = readFileSync(join(root, "assets", "app.js"), "utf8");
+  assert.match(appJs, /el\("fundSearchLayer"\)\.hidden = !isFund/);
 });

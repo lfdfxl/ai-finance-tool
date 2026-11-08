@@ -19,6 +19,7 @@ import {
 } from "./constants.js";
 import { buildFundOption, describeFundState } from "./option.js";
 import { buildProfileModel } from "./profile.js";
+import { initDcaView, resizeDcaCharts, runDca } from "./dca/view.js";
 import { validateFundHits, validateFundPayload, validateFundProfile } from "./validate.js";
 
 var API = "/api/v1";
@@ -33,7 +34,8 @@ var state = {
   searchTimer: null,
   searchItems: [],
   requestSeq: 0,
-  profileSeq: 0
+  profileSeq: 0,
+  pane: "fund-nav"
 };
 
 function el(id) {
@@ -75,6 +77,49 @@ function apiGet(path, params) {
       }
       return body.data;
     });
+}
+
+/** POST 请求封装（搜索历史回写）。 */
+function apiPost(path, payload) {
+  return fetch(API + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(payload)
+  }).then(function (res) { return res.json().catch(function () { return null; }); })
+    .then(function (body) {
+      if (!body) throw new Error("服务无响应或响应格式异常");
+      if (body.code !== "OK") throw new Error(body.message || "请求失败");
+      return body.data;
+    });
+}
+
+/** 匿名 clientId：与股票模块共用同一个 localStorage key，历史都在同一身份下。 */
+function getClientId() {
+  var KEY = "affin.clientId";
+  try {
+    var v = window.localStorage.getItem(KEY);
+    if (v) return v;
+    var id = "cid-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    window.localStorage.setItem(KEY, id);
+    return id;
+  } catch (e) {
+    return "session-" + Math.random().toString(36).slice(2);
+  }
+}
+
+/** 从搜索历史响应里取 items 数组（结构未知，逐层收窄）。 */
+function readItems(data) {
+  if (typeof data !== "object" || data === null) return [];
+  var raw = /** @type {Record<string, unknown>} */ (data)["items"];
+  if (!Array.isArray(raw)) return [];
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var item = raw[i];
+    if (typeof item === "object" && item !== null) {
+      out.push(/** @type {Record<string, unknown>} */ (item));
+    }
+  }
+  return out;
 }
 
 function showAlert(level, msg) {
@@ -161,7 +206,11 @@ function renderHits(q, err, warnings, total) {
 }
 
 function doSearch(q) {
-  apiGet("/funds/search", { q: q, limit: 10 })
+  apiGet("/funds/search", {
+    q: q,
+    limit: 10,
+    category: el("fundCategorySelect").value || "ALL"
+  })
     .then(function (data) {
       var parsed = validateFundHits(data);
       state.searchItems = parsed.items;
@@ -182,11 +231,82 @@ function selectFund(item) {
   el("fundSub").textContent = (item.category || "公募基金") + " · 净值走势与历史位置";
   el("fundSearchInput").value = item.name;
   closeList();
+  recordFundHistory(item);
   loadProfile();
-  loadChart();
+  // 点选后**按当前所在子视图**直接出数据：在「净值走势」出走势图，
+  // 在「模拟定投」直接跑一次回测，用户不用再点一次「查询」。
+  if (state.pane === "fund-dca") runDca();
+  else loadChart();
+}
+
+/* ------------------------------------------------------------ 分类与历史 */
+
+/** 拉取分类树并渲染到下拉（口径由后端单一真源提供）。 */
+function loadCategories() {
+  apiGet("/funds/categories")
+    .then(function (data) {
+      var groups = (data && data.groups) || [];
+      var html = "";
+      for (var i = 0; i < groups.length; i++) {
+        var g = groups[i];
+        html += '<optgroup label="' + esc(g.group) + '">';
+        var items = g.items || [];
+        for (var j = 0; j < items.length; j++) {
+          html += '<option value="' + esc(items[j].key) + '">' + esc(items[j].label) + "</option>";
+        }
+        html += "</optgroup>";
+      }
+      var select = el("fundCategorySelect");
+      select.innerHTML = html || '<option value="ALL">全部</option>';
+    })
+    .catch(function () {
+      el("fundCategorySelect").innerHTML = '<option value="ALL">全部</option>';
+    });
+}
+
+function loadFundHistory() {
+  apiGet("/funds/search-history", { clientId: getClientId(), limit: 10 })
+    .then(function (data) { renderFundHistory(readItems(data)); })
+    .catch(function () { renderFundHistory([]); });
+}
+
+function renderFundHistory(items) {
+  var wrap = el("fundHistoryItems");
+  if (!items.length) {
+    wrap.innerHTML = '<span class="history-empty">暂无记录</span>';
+    return;
+  }
+  wrap.innerHTML = items.map(function (it, i) {
+    return '<button type="button" class="history-chip" data-index="' + i + '">'
+      + esc(it.name) + '<span class="code">' + esc(it.code) + "</span></button>";
+  }).join("");
+  Array.from(wrap.querySelectorAll(".history-chip")).forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var item = items[Number(btn.getAttribute("data-index"))];
+      if (item) selectFund(item);
+    });
+  });
+}
+
+function recordFundHistory(item) {
+  apiPost("/funds/search-history", {
+    clientId: getClientId(),
+    code: item.code,
+    name: item.name,
+    category: item.category || ""
+  }).then(function () { loadFundHistory(); }).catch(function () { /* 历史写失败不影响主流程 */ });
 }
 
 /* -------------------------------------------------------------- 档案卡 */
+
+/** 展开 / 收起档案明细（默认收起，只留一行摘要）。 */
+function setProfileExpanded(expanded) {
+  var detail = el("fundProfileDetail");
+  var btn = el("fundProfileToggle");
+  detail.hidden = !expanded;
+  btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+  btn.textContent = expanded ? "收起档案" : "展开完整档案";
+}
 
 function renderProfile(profile) {
   var model = buildProfileModel(profile);
@@ -222,6 +342,8 @@ function renderProfile(profile) {
     holdings.innerHTML = "";
   }
   el("fundProfileNote").textContent = model.note;
+  // 换基金时回到收起状态，避免上一只基金的明细挡住当前内容
+  setProfileExpanded(false);
 }
 
 function loadProfile() {
@@ -262,7 +384,10 @@ function renderPosition(payload) {
   el("fundPercentile").textContent = p.currentPercentile + "%";
   el("fundLatestNav").textContent =
     "最新" + (NAV_TYPE_LABEL[payload.meta.navType] || "净值") + " " + (p.latestValue || "—");
-  el("fundPositionNote").textContent = p.note || TEXT.notValuation;
+  el("fundPositionNote").textContent = (p.note || TEXT.notValuation)
+    + " 注意：波动上行的趋势型资产（如红利低波指数基金）会长期处在偏高位置，"
+    + "位置分位容易持续亮红灯，不能据此判断贵贱；更该参考股息率与国债利差，"
+    + "本工具暂未接入该类授权数据源，故不提供，也不猜测。";
 }
 
 function renderMeta(payload) {
@@ -338,14 +463,47 @@ function ensureChart() {
 
 /* ---------------------------------------------------------------- 初始化 */
 
-/** 顶部 Tab 切到基金时调用：容器从 display:none 恢复后必须重算尺寸。 */
-export function showFundView() {
+/** 顶部 Tab 切到基金、或左侧菜单切换子视图时调用。
+ *  用 data-fund-pane 标记区分「净值走势」与「模拟定投」两块内容，
+ *  避免为了切视图大段搬运 DOM。
+ *  @param {"fund-nav"|"fund-dca"} pane 目标子视图
+ */
+export function showFundView(pane) {
+  var target = pane === "fund-dca" ? "fund-dca" : "fund-nav";
+  var changed = state.pane !== target;
+  state.pane = target;
+  Array.from(document.querySelectorAll("[data-fund-pane]")).forEach(function (node) {
+    node.hidden = node.getAttribute("data-fund-pane") !== target;
+  });
   if (state.chart) state.chart.resize();
+  resizeDcaCharts();
+  // 切到基金子视图时，若已选基金，**直接把该基金的数据呈现出来**：
+  // 切到「模拟定投」跑一次回测，切到「净值走势」出走势图。
+  // 少了这一步，用户点了左侧菜单却只看到空白面板，会以为功能坏了。
+  if (changed && state.fund) {
+    if (target === "fund-dca") runDca();
+    else loadChart();
+  }
+  // 视线回到搜索层下方，避免子视图内容在屏幕外看不见
+  var layer = el("fundSearchLayer");
+  if (layer && !layer.hidden) {
+    var top = layer.getBoundingClientRect().bottom + window.scrollY - 12;
+    window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  }
 }
 
 /** 应用启动时调用一次，绑定基金视图的全部事件。 */
 export function initFundView() {
   var searchInput = el("fundSearchInput");
+  loadCategories();
+  loadFundHistory();
+  el("fundCategorySelect").addEventListener("change", function () {
+    var q = searchInput.value.trim();
+    if (q) doSearch(q);
+  });
+  el("fundProfileToggle").addEventListener("click", function () {
+    setProfileExpanded(el("fundProfileDetail").hidden);
+  });
   searchInput.addEventListener("input", function () {
     var q = searchInput.value.trim();
     if (state.searchTimer) clearTimeout(state.searchTimer);
@@ -389,4 +547,8 @@ export function initFundView() {
   });
 
   applyQuickRange(DEFAULT_YEARS);
+  initDcaView();
+  // 初始化两个子视图的显隐：只有「净值走势 / 历史位置」那组可见。
+  // HTML 里 data-fund-pane 只是标记，显隐统一由 showFundView 控制。
+  showFundView("fund-nav");
 }

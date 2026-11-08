@@ -22,7 +22,13 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from app.domain.models import Fund, FundNav, FundNavCoverage, FundProfileRow
+from app.domain.models import (
+    Fund,
+    FundNav,
+    FundNavCoverage,
+    FundProfileRow,
+    FundSearchHistory,
+)
 
 #: 一条净值记录：日期 + 单位净值 + 累计净值 + 复权净值 + 日增长率
 NavRow = Tuple[datetime, Optional[float], Optional[float], Optional[float], Optional[float]]
@@ -91,19 +97,25 @@ class FundRepository:
             count += 1
         return count
 
-    def search_local(self, keyword: str, limit: int = 10) -> Tuple[List[Fund], int]:
+    def search_local(
+        self, keyword: str, limit: int = 10, category: Optional[str] = None
+    ) -> Tuple[List[Fund], int]:
         """在本地已缓存档案里做**同样的模糊词搜索**并返回总命中数。
 
         上游清单不可用时的降级路径，必须和在线搜索用同一套评分函数，
         否则用户会遇到「断网后连刚看过的基金都搜不出来」。
         """
         from app.datasource.fund import fuzzy_match_score, tokenize
+        from app.domain.fund_category import filter_entries
 
         tokens = tokenize(keyword)
         if not tokens:
             return [], 0
+        rows = list(self.session.execute(select(Fund)).scalars())
+        if category and category != "ALL":
+            rows = filter_entries(rows, category)
         scored: List[Tuple[int, int, str, Fund]] = []
-        for f in self.session.execute(select(Fund)).scalars():
+        for f in rows:
             matched = fuzzy_match_score(
                 f.code, f.name, f.pinyin, f.pinyin_full, f.category, tokens
             )
@@ -278,3 +290,57 @@ class FundProfileRepository:
             row.payload = payload_json
             row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         self.session.flush()
+
+
+class FundSearchHistoryRepository:
+    """``fund_search_histories`` 基金搜索历史。"""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def record(
+        self, client_id: str, code: str, name: str, category: str = "", keep_limit: int = 10
+    ) -> None:
+        """记录一次搜索（同一只基金只保留最新一条），并裁剪到最近 keep_limit 条。"""
+        existing = self.session.execute(
+            select(FundSearchHistory).where(
+                (FundSearchHistory.client_id == client_id) & (FundSearchHistory.code == code)
+            )
+        ).first()
+        if existing is not None:
+            row = existing[0]
+            row.name = name
+            row.category = category
+            row.searched_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        else:
+            self.session.add(
+                FundSearchHistory(
+                    client_id=client_id, code=code, name=name, category=category
+                )
+            )
+        self.session.flush()
+        self._trim(client_id, keep_limit)
+
+    def _trim(self, client_id: str, keep_limit: int) -> None:
+        """只保留最近 keep_limit 条，其余删除。"""
+        rows = list(
+            self.session.execute(
+                select(FundSearchHistory)
+                .where(FundSearchHistory.client_id == client_id)
+                .order_by(FundSearchHistory.searched_at.desc(), FundSearchHistory.id.desc())
+            ).scalars()
+        )
+        for stale in rows[keep_limit:]:
+            self.session.delete(stale)
+        self.session.flush()
+
+    def list_recent(self, client_id: str, limit: int = 10) -> List[FundSearchHistory]:
+        """取最近若干条搜索历史（倒序）。"""
+        return list(
+            self.session.execute(
+                select(FundSearchHistory)
+                .where(FundSearchHistory.client_id == client_id)
+                .order_by(FundSearchHistory.searched_at.desc(), FundSearchHistory.id.desc())
+                .limit(limit)
+            ).scalars()
+        )

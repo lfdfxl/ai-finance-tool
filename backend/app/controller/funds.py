@@ -16,11 +16,12 @@ from __future__ import annotations
 import re
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.deps import get_container, get_request_id, get_session, Container
-from app.dto.fund import FundNavChartQuery, FundSearchQuery
+from app.dto.dca import DcaBacktestQuery
+from app.dto.fund import FundNavChartQuery, FundSearchHistoryCreate, FundSearchQuery
 from app.errors import InvalidParamError
 from app.util.validator import clean_validation_message
 
@@ -47,6 +48,7 @@ def search_funds(
     request: Request,
     q: str = Query(..., min_length=1, max_length=30, description="关键字：代码 / 名称 / 拼音"),
     limit: int = Query(10, ge=1, le=20, description="候选数量上限"),
+    category: str = Query("ALL", max_length=32, description="分类 key，ALL 为全部"),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
@@ -57,10 +59,10 @@ def search_funds(
         统一信封，``data`` 为 ``{items, total, warnings}``。
 
     Example:
-        GET /api/v1/funds/search?q=易方达消费&limit=10
+        GET /api/v1/funds/search?q=易方达消费&limit=10&category=MIXED
     """
     try:
-        query = FundSearchQuery(q=q, limit=limit)
+        query = FundSearchQuery(q=q, limit=limit, category=category)
     except Exception as exc:  # noqa: BLE001 - pydantic 校验错误转业务错误
         raise InvalidParamError(
             f"搜索参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
@@ -71,6 +73,66 @@ def search_funds(
         {"items": [i.model_dump() for i in items], "total": total, "warnings": warnings},
         request_id,
     )
+
+
+@router.get(
+    "/funds/categories",
+    summary="基金分类树",
+    description=(
+        "返回基金分类（按支付宝/蚂蚁财富的一级分类 + 天天基金细分类整理）。\n\n"
+        "一级：全部 / 股票型 / 混合型 / 债券型 / 指数型 / QDII / 货币型 / FOF / 场内ETF / 其他；\n"
+        "另有债券型、指数型、混合型、QDII、货币型、FOF 的二级细分。\n\n"
+        "注：天天基金清单里 ETF 与其联接基金混在「指数型」等分类中，"
+        "「场内ETF」按名称（名称含 ETF 且不含「联接」）判定。"
+    ),
+)
+def get_fund_categories(
+    request: Request,
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """基金分类树。"""
+    return _ok({"groups": container.fund_service.categories()}, request_id)
+
+
+@router.get(
+    "/funds/search-history",
+    summary="基金搜索历史",
+    description="按匿名 clientId 返回最近 10 条基金搜索历史（倒序）。",
+)
+def get_fund_search_history(
+    request: Request,
+    clientId: str = Query(..., min_length=1, max_length=64, description="匿名客户端 ID"),
+    limit: int = Query(10, ge=1, le=20, description="返回条数上限"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """基金搜索历史。"""
+    rows = container.fund_service.list_history(session, clientId, limit)
+    items = [
+        {"code": r.code, "name": r.name, "category": r.category} for r in rows
+    ]
+    return _ok({"items": items, "total": len(items)}, request_id)
+
+
+@router.post(
+    "/funds/search-history",
+    summary="记录基金搜索历史",
+    description="记录一次基金搜索；同一只基金只保留最新一条，最多保留 10 条。",
+)
+def post_fund_search_history(
+    request: Request,
+    payload: FundSearchHistoryCreate = Body(...),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """记录基金搜索历史。"""
+    container.fund_service.record_search(
+        session, payload.clientId, payload.code, payload.name, payload.category
+    )
+    return _ok({"recorded": True}, request_id)
 
 
 @router.get(
@@ -151,4 +213,42 @@ def get_fund_nav_chart(
         ) from exc
 
     data = container.fund_service.get_nav_chart(session, code, query)
+    return _ok(data.model_dump(), request_id)
+
+
+@router.post(
+    "/funds/{code}/dca-backtest",
+    summary="模拟定投回测与多方案对比",
+    description=(
+        "按交易日模拟每日 / 每周 / 每两周 / 每月定投，对比定额与慧定投式智能扣款。\n\n"
+        "**周期规则**（参照支付宝《基金定投协议》）：扣款日遇非交易日顺延至下一交易日，\n"
+        "顺延后与下一期重合只扣一次，起始日不扣款；周投可指定周几，月投可指定 1~28 号。\n\n"
+        "**智能扣款**：T-1 日参考价（沪深300 / 中证500 / 创业板指，或基金自身复权净值）\n"
+        "相对 180/250/500 日均线的偏离，叠加近 10 日振幅过滤，扣款率 60%~210%。\n\n"
+        "**口径**：按复权净值模拟红利再投资，未计申赎费、税费与滑点；\n"
+        "年化用 XIRR；另做多起点稳健性检验。历史回测不构成投资建议。"
+    ),
+)
+def run_dca_backtest(
+    request: Request,
+    code: str,
+    body: DcaBacktestQuery = Body(...),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """多方案定投回测。
+
+    Example:
+        POST /api/v1/funds/110022/dca-backtest
+        {"start":"2019-01-01","end":"2026-11-08","plans":[
+          {"id":"daily","frequency":"DAILY","strategy":"FIXED","baseAmount":100},
+          {"id":"weekly","frequency":"WEEKLY","weekday":2,"strategy":"FIXED","baseAmount":500},
+          {"id":"smart","frequency":"MONTHLY","dayOfMonth":5,
+           "strategy":"MA_INDEX","indexCode":"HS300","maWindow":250,"baseAmount":2000}
+        ]}
+    """
+    if not _FUND_CODE_RE.match(code or ""):
+        raise InvalidParamError("基金代码必须是 6 位数字", detail=f"code={code!r}")
+    data = container.dca_service.run(session, code, body)
     return _ok(data.model_dump(), request_id)

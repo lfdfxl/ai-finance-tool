@@ -17,10 +17,12 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.datasource.fund import FundDataProvider
+from app.datasource.index import IndexDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
 from app.db.session import Database
 from app.service.chart_service import ChartService
+from app.service.dca_service import DcaService
 from app.service.fund_service import FundService
 from app.service.history_service import SearchHistoryService
 from app.service.peer_service import PeerService
@@ -43,6 +45,8 @@ class Container:
         peer_service: 同业对比服务。
         fund_provider: 基金数据源（天天基金公开接口）。
         fund_service: 基金搜索与净值走势服务。
+        index_provider: 参考指数日线数据源（智能定投用）。
+        dca_service: 模拟定投回测服务。
     """
 
     def __init__(
@@ -67,12 +71,18 @@ class Container:
             max_retries=self.settings.http_max_retries,
         )
         self.fund_service = FundService(self.fund_provider)
+        self.index_provider = IndexDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.dca_service = DcaService(self.fund_service, self.index_provider)
 
     def close(self) -> None:
         """释放资源。"""
         self.registry.close()
         self.peer_provider.close()
         self.fund_provider.close()
+        self.index_provider.close()
         self.db.dispose()
 
 

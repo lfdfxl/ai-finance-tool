@@ -343,6 +343,54 @@ class FundProfileRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class FundSearchHistory(Base):
+    """基金搜索历史（匿名 clientId 关联）。
+
+    与股票 ``SearchHistory`` 分开：那张表带 stock_id 外键与 market 字段，
+    语义是「证券」，基金塞进去会污染去重与统计口径。
+
+    Attributes:
+        client_id: 前端生成的匿名 ID（UUID4，存 localStorage）。
+        code: 基金代码。
+        name: 基金简称（冗余，避免联表）。
+        category: 分类（冗余，展示用）。
+        searched_at: 搜索时间（UTC）。
+    """
+
+    __tablename__ = "fund_search_histories"
+    __table_args__ = (
+        Index("ix_fund_search_hist_client_time", "client_id", "searched_at"),
+        UniqueConstraint("client_id", "code", name="uq_fund_search_hist_client_code"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    code: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    searched_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
+class IndexDaily(Base):
+    """参考指数日线收盘价（智能定投用）。
+
+    与 ``FundNav`` 分开：指数是市场基准，不是基金净值，混在一张表会让
+    「按指数均线扣款」和「按基金净值均线扣款」两种策略的数据来源说不清。
+
+    Attributes:
+        index_code: 指数代码（HS300 / CSI500 / GEM）。
+        trade_date: 交易日。
+        close_price: 不复权收盘点位。
+    """
+
+    __tablename__ = "index_daily"
+    __table_args__ = (Index("ix_index_daily_date", "trade_date"),)
+
+    index_code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    trade_date: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    close_price: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+
+
 class DataSource(Base):
     """数据源登记表（合规档案：来源、授权、启用状态）。
 
@@ -379,6 +427,8 @@ ALL_TABLES = (
     FundNav,
     FundNavCoverage,
     FundProfileRow,
+    FundSearchHistory,
+    IndexDaily,
 )
 
 __all__ = [
@@ -393,6 +443,8 @@ __all__ = [
     "FundNav",
     "FundNavCoverage",
     "FundProfileRow",
+    "FundSearchHistory",
+    "IndexDaily",
     "ALL_TABLES",
     "utcnow",
     "func",

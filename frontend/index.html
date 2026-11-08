@@ -34,6 +34,40 @@
       </nav>
     </header>
 
+    <!-- ============ 第二层：基金搜索层（横跨全宽，凌驾于左侧菜单之上） ============
+         这一层不属于任何一个视图：切到「基金」Tab 时整条显示（搜索 + 分类 + 历史），
+         切回「股票」Tab 时整条隐藏。左侧菜单因此只负责第三层的内容切换。 -->
+    <section class="fund-layer" id="fundSearchLayer" hidden>
+      <section class="toolbar card fund-searchbar">
+        <div class="toolbar-row">
+          <div class="search" id="fundSearchBox">
+            <label class="field-label" for="fundSearchInput">基金搜索</label>
+            <div class="search-input-wrap">
+              <input id="fundSearchInput" class="search-input" type="text" autocomplete="off"
+                     placeholder="模糊词搜索：白酒 指数、易方达 消费、110022、YFDXF"
+                     aria-autocomplete="list" aria-controls="fundSearchList" aria-expanded="false" />
+              <select id="fundCategorySelect" class="market-select" aria-label="基金分类"></select>
+            </div>
+            <ul id="fundSearchList" class="search-list" role="listbox" hidden></ul>
+            <p class="fund-search-hint">支持多个词、主题词与拼音首字母，词之间用空格隔开，如「白酒 指数」「新能源 ETF」；
+              右侧下拉可先限定分类再搜（分类口径与支付宝一致：一级资产类型 + 二级细分类）</p>
+          </div>
+          <div class="control-group control-group--grow">
+            <span class="field-label">已选基金</span>
+            <div class="fund-selected" id="fundSelected">尚未选择，先从上方搜索并点选一只基金</div>
+          </div>
+        </div>
+
+        <!-- 搜索历史：与股票模块一致，匿名 clientId 关联、服务端去重，保留最近 10 条 -->
+        <div class="history" id="fundHistoryWrap">
+          <span class="history-label">最近搜索</span>
+          <div class="history-items" id="fundHistoryItems">
+            <span class="history-empty">暂无记录</span>
+          </div>
+        </div>
+      </section>
+    </section>
+
     <div class="body">
       <!-- 左侧菜单 -->
       <aside class="sidebar">
@@ -51,6 +85,9 @@
           <p class="menu-title">基金</p>
           <button class="menu-item is-active" data-view="fund-nav" aria-current="page">
             <span class="menu-dot"></span>净值走势 / 历史位置
+          </button>
+          <button class="menu-item" data-view="fund-dca">
+            <span class="menu-dot"></span>模拟定投
           </button>
         </nav>
 
@@ -251,24 +288,30 @@
 
         <!-- ============ 视图三：基金净值走势 / 历史位置 ============ -->
         <section class="view" id="viewFund" hidden>
-          <section class="toolbar card">
-            <div class="toolbar-row">
-              <div class="search" id="fundSearchBox">
-                <label class="field-label" for="fundSearchInput">基金搜索</label>
-                <div class="search-input-wrap">
-                  <input id="fundSearchInput" class="search-input" type="text" autocomplete="off"
-                         placeholder="模糊词搜索：白酒 指数、易方达 消费、110022、YFDXF"
-                         aria-autocomplete="list" aria-controls="fundSearchList" aria-expanded="false" />
-                </div>
-                <ul id="fundSearchList" class="search-list" role="listbox" hidden></ul>
-                <p class="fund-search-hint">支持多个词、主题词、分类词与拼音首字母，词之间用空格隔开，如「白酒 指数」「新能源 ETF」「债券 QDII」</p>
-              </div>
-              <div class="control-group control-group--grow">
-                <span class="field-label">已选基金</span>
-                <div class="fund-selected" id="fundSelected">尚未选择，先从左侧搜索并点选一只基金</div>
-              </div>
-            </div>
+          <div id="fundAlert" class="alert" hidden></div>
 
+          <!-- 基金档案卡：选中基金后展示基本信息，避免「搜完只有一张图」。
+               默认收起成一行摘要，点「展开完整档案」再看全部字段——
+               否则它会把这个子视图的内容（走势图 / 定投面板）挤到屏幕外。 -->
+          <section class="card fund-profile" id="fundProfileCard" hidden>
+            <div class="fund-profile-head">
+              <div>
+                <h2 id="fundProfileName">—</h2>
+                <p class="fund-profile-sub" id="fundProfileSub"></p>
+              </div>
+              <div class="fund-profile-nav" id="fundProfileNav"></div>
+              <button id="fundProfileToggle" class="chip fund-profile-toggle" type="button"
+                      aria-expanded="false">展开完整档案</button>
+            </div>
+            <div class="fund-profile-detail" id="fundProfileDetail" hidden>
+              <div class="fund-profile-grid" id="fundProfileGrid"></div>
+              <div class="fund-profile-holdings" id="fundProfileHoldings" hidden></div>
+              <p class="fund-profile-note" id="fundProfileNote"></p>
+            </div>
+          </section>
+
+          <!-- 第三层 · 净值走势 / 历史位置：时间区间只服务于这个子视图 -->
+          <section class="toolbar card" data-fund-pane="fund-nav">
             <div class="toolbar-row toolbar-row--time">
               <div class="control-group">
                 <span class="field-label">时间范围</span>
@@ -293,23 +336,7 @@
             </div>
           </section>
 
-          <div id="fundAlert" class="alert" hidden></div>
-
-          <!-- 基金档案卡：选中基金后展示基本信息，避免「搜完只有一张图」 -->
-          <section class="card fund-profile" id="fundProfileCard" hidden>
-            <div class="fund-profile-head">
-              <div>
-                <h2 id="fundProfileName">—</h2>
-                <p class="fund-profile-sub" id="fundProfileSub"></p>
-              </div>
-              <div class="fund-profile-nav" id="fundProfileNav"></div>
-            </div>
-            <div class="fund-profile-grid" id="fundProfileGrid"></div>
-            <div class="fund-profile-holdings" id="fundProfileHoldings" hidden></div>
-            <p class="fund-profile-note" id="fundProfileNote"></p>
-          </section>
-
-          <section class="chart-panel card">
+          <section class="chart-panel card" data-fund-pane="fund-nav">
             <div class="chart-head">
               <div class="chart-title">
                 <h1 id="fundName">请先搜索并选择一只基金</h1>
@@ -352,8 +379,61 @@
             </div>
           </section>
 
+          <!-- 模拟定投：多方案回测与对比（第三层 · 模拟定投子视图） -->
+          <section class="card dca-panel" data-fund-pane="fund-dca">
+            <div class="dca-head">
+              <div>
+                <h2>模拟定投</h2>
+                <p class="dca-sub">按历史复权净值回测不同频率与智能扣款方案，先看总投入是否可比，再看收益率</p>
+              </div>
+              <div class="dca-head-actions">
+                <button id="dcaPresetBtn" class="chip" type="button">一键对比全部维度</button>
+                <button id="dcaAddBtn" class="chip" type="button">+ 添加方案</button>
+              </div>
+            </div>
+
+            <div class="dca-global">
+              <div class="control-group">
+                <label class="field-label" for="dcaStart">起始日期</label>
+                <input id="dcaStart" class="date-input" type="date" />
+              </div>
+              <div class="control-group">
+                <label class="field-label" for="dcaEnd">结束日期</label>
+                <input id="dcaEnd" class="date-input" type="date" />
+              </div>
+              <div class="control-group">
+                <label class="field-label" for="dcaBudget">年度对比预算（元）</label>
+                <input id="dcaBudget" class="dca-input" type="number" min="1200" step="100" value="24000" />
+              </div>
+              <div class="control-group">
+                <label class="field-label">&nbsp;</label>
+                <button id="dcaRunBtn" class="btn-primary" type="button">开始回测</button>
+              </div>
+            </div>
+            <p class="dca-hint">预设按年度预算折算每期金额（日投 244 次 / 周投 52 次 / 双周 26 次 / 月投 12 次），
+              并额外给出<b>期初一次性买入、现金分红口径、回撤加仓</b>三个对照，让总投入或资金效率可比；
+              智能策略每期金额会浮动，总投入本就不同，跨方案请优先看年化 XIRR 与多起点结果。</p>
+
+            <div id="dcaPlans" class="dca-plans"></div>
+            <div id="dcaAlert" class="alert" hidden></div>
+
+            <div id="dcaResult" class="dca-result" hidden>
+              <div id="dcaState" class="dca-state" hidden></div>
+              <div id="dcaBenchmark" class="dca-benchmark" hidden></div>
+              <div id="dcaConclusion" class="dca-conclusion"></div>
+              <div id="dcaTableWrap" class="dca-table-wrap"></div>
+              <div class="dca-chart-grid">
+                <div id="dcaCurveChart" class="dca-chart" role="img"
+                     aria-label="各方案的累计投入与持仓市值曲线对比"></div>
+                <div id="dcaBarChart" class="dca-chart" role="img"
+                     aria-label="各方案的总收益率与年化收益率柱状对比"></div>
+              </div>
+              <p id="dcaFoot" class="dca-foot"></p>
+            </div>
+          </section>
+
           <!-- 口径说明：基金没有 PE/PB，必须把「位置 ≠ 估值」讲清楚 -->
-          <section class="card fund-explain">
+          <section class="card fund-explain" data-fund-pane="fund-nav">
             <h2>这张图怎么看</h2>
             <ul>
               <li><b>三条虚线不是估值线。</b>它们是当前净值在所选区间内的 P80 / P50 / P20 历史分位，
@@ -363,6 +443,11 @@
                   主动基金没有固定跟踪指数，没有可靠的估值锚，业界只能参考市场整体估值、重仓股估值或历史回撤。</li>
               <li><b>MA120 / MA250 是均线图。</b>即近 120 / 250 个净值日的移动平均，
                   是「均线定投法」常用的两条参考线，用于观察趋势，不是买卖信号。</li>
+              <li><b>趋势型资产不适用于这套位置分位。</b>红利低波一类长期波动上行的品种，
+                  净值会长期站上历史高位，位置分位持续报「偏高」并不代表贵；它的定价锚是
+                  <em>股息率与无风险利率之差</em>，而不是自己的历史价格。本工具暂未接入授权的
+                  股息率 / 国债收益率数据源，因此不提供股债利差，也不猜测；请到定投面板看
+                  「资产状态」里的回撤、波动与均线偏离等描述性指标。</li>
               <li><b>净值口径怎么选。</b>默认「累计净值」＝单位净值＋历次分红，分红日不会出现假跌，
                   最适合看长期走势；「单位净值」是申赎的实际计价；「复权净值」按日增长率连乘还原，
                   含红利再投资复利，但受上游日增长率四舍五入影响存在轻微累积误差。</li>

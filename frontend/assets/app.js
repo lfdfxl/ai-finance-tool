@@ -987,8 +987,9 @@ import { log, logError } from "./logger.js";
     Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
       tab.addEventListener("click", function () {
         var name = String(tab.getAttribute("data-tab"));
-        if (name === "fund") switchView("fund-nav");
-        else if (name === "stock" && activeView !== "fund-nav") return;
+        var inFund = activeView === "fund-nav" || activeView === "fund-dca";
+        if (name === "fund") switchView(inFund ? activeView : "fund-nav");
+        else if (name === "stock" && !inFund) return;
         else switchView("valuation-chart");
       });
     });
@@ -1027,11 +1028,12 @@ import { log, logError } from "./logger.js";
    * @returns {void}
    */
   function switchView(name) {
-    if (name !== "valuation-chart" && name !== "peer-compare" && name !== "fund-nav") return;
+    if (name !== "valuation-chart" && name !== "peer-compare"
+        && name !== "fund-nav" && name !== "fund-dca") return;
     activeView = name;
 
     // 基金是一级 Tab，切换时左侧菜单也跟着换，避免「人在基金页、菜单还是股票」。
-    var isFund = name === "fund-nav";
+    var isFund = name === "fund-nav" || name === "fund-dca";
     Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
       var on = (String(tab.getAttribute("data-tab")) === "fund") === isFund;
       tab.classList.toggle("is-active", on);
@@ -1050,11 +1052,13 @@ import { log, logError } from "./logger.js";
     el("viewChart").hidden = name !== "valuation-chart";
     el("viewPeer").hidden = name !== "peer-compare";
     el("viewFund").hidden = !isFund;
+    // 第二层搜索层横跨全宽，不属于任何一个视图：进基金显示、回股票隐藏
+    el("fundSearchLayer").hidden = !isFund;
 
     if (name === "peer-compare") {
       showPeerView();
     } else if (isFund) {
-      showFundView();
+      showFundView(name);
     } else if (state.chart) {
       state.chart.resize();
     }
