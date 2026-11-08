@@ -1,0 +1,154 @@
+"""基金模块 HTTP 接口。
+
+用途: 基金搜索与净值走势两个只读接口。
+模块: controller.funds
+作者: WorkBuddy
+创建/更新时间: 2026-11-08
+依赖: fastapi, app.deps, app.dto.fund, app.service.fund_service
+
+路由刻意放在 ``/funds`` 下，与 ``/stocks`` 完全分离：
+基金代码虽同为 6 位数字，但与 A 股代码段会撞号，混入股票路由会污染
+搜索、图表、同业对比的既有语义，也会让前端的 market 枚举无谓膨胀。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict
+
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy.orm import Session
+
+from app.deps import get_container, get_request_id, get_session, Container
+from app.dto.fund import FundNavChartQuery, FundSearchQuery
+from app.errors import InvalidParamError
+from app.util.validator import clean_validation_message
+
+router = APIRouter(prefix="/api/v1", tags=["funds"])
+
+_FUND_CODE_RE = re.compile(r"^\d{6}$")
+
+
+def _ok(data: Any, request_id: str) -> Dict[str, Any]:
+    """构造统一成功响应信封。"""
+    return {"code": "OK", "message": "success", "data": data, "requestId": request_id}
+
+
+@router.get(
+    "/funds/search",
+    summary="基金模糊搜索",
+    description=(
+        "按 6 位代码、基金简称、拼音首字母或全拼搜索公募基金。\n\n"
+        "数据来自天天基金全量清单（进程内缓存，约 2.8 万只）；\n"
+        "上游不可用时自动降级到本地已缓存的基金档案。"
+    ),
+)
+def search_funds(
+    request: Request,
+    q: str = Query(..., min_length=1, max_length=30, description="关键字：代码 / 名称 / 拼音"),
+    limit: int = Query(10, ge=1, le=20, description="候选数量上限"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """基金搜索。
+
+    Returns:
+        统一信封，``data`` 为 ``{items, total, warnings}``。
+
+    Example:
+        GET /api/v1/funds/search?q=易方达消费&limit=10
+    """
+    try:
+        query = FundSearchQuery(q=q, limit=limit)
+    except Exception as exc:  # noqa: BLE001 - pydantic 校验错误转业务错误
+        raise InvalidParamError(
+            f"搜索参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
+        ) from exc
+
+    items, warnings, total = container.fund_service.search(session, query)
+    return _ok(
+        {"items": [i.model_dump() for i in items], "total": total, "warnings": warnings},
+        request_id,
+    )
+
+
+@router.get(
+    "/funds/{code}/profile",
+    summary="基金档案卡",
+    description=(
+        "返回基金的基本信息：分类、成立日（以首个净值日近似）、最新净值与日涨跌、\n"
+        "近 1/3/6/12 月收益、基金规模与报告期、现任基金经理、申购费率与最小申购金额、\n"
+        "资产配置、持有人结构、业绩评价分与前十大重仓股代码。\n\n"
+        "口径提醒：规模 / 资产配置 / 持有人结构为**最近报告期**数据，\n"
+        "阶段收益率来自第三方快照，以基金公司公告为准。"
+    ),
+)
+def get_fund_profile(
+    request: Request,
+    code: str,
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """基金档案卡。
+
+    Example:
+        GET /api/v1/funds/110022/profile
+    """
+    if not _FUND_CODE_RE.match(code or ""):
+        raise InvalidParamError("基金代码必须是 6 位数字", detail=f"code={code!r}")
+    data = container.fund_service.get_profile(session, code)
+    return _ok(data.model_dump(), request_id)
+
+
+@router.get(
+    "/funds/{code}/nav-chart",
+    summary="基金净值走势与历史位置",
+    description=(
+        "返回区间内的单位净值、累计净值、复权净值，叠加 MA120 / MA250 均线、\n"
+        "P80 / P50 / P20 历史位置分位线与当前位置标签。\n\n"
+        "**口径提醒**：三条水平线是净值相对自身历史的位置分位，\n"
+        "不是 PE/PB 估值，不能据此判断基金贵贱。基金没有 PE/PB；\n"
+        "指数基金的真实估值应看所跟踪指数的 PE/PB 分位。\n\n"
+        "默认口径为累计净值（不会因分红出现假跌）。"
+    ),
+)
+def get_fund_nav_chart(
+    request: Request,
+    code: str,
+    start: str = Query(..., description="起始日期 YYYY-MM-DD"),
+    end: str = Query(..., description="结束日期 YYYY-MM-DD"),
+    navType: str = Query("CUMULATIVE", description="净值口径：CUMULATIVE / UNIT / ADJUSTED"),
+    highPercentile: float = Query(0.8, ge=0.5, le=1.0, description="高位分位，默认 0.8"),
+    lowPercentile: float = Query(0.2, ge=0.0, le=0.5, description="低位分位，默认 0.2"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """基金净值走势。
+
+    Returns:
+        统一信封，``data`` 为 ``FundNavChartData``。
+
+    Example:
+        GET /api/v1/funds/110022/nav-chart?start=2021-11-08&end=2026-11-08&navType=CUMULATIVE
+    """
+    if not _FUND_CODE_RE.match(code or ""):
+        raise InvalidParamError("基金代码必须是 6 位数字", detail=f"code={code!r}")
+    try:
+        # 分位点以字符串传入，让 DTO 内部转 Decimal，避免 float 精度噪声。
+        query = FundNavChartQuery(
+            start=start,
+            end=end,
+            navType=navType,
+            highPercentile=str(highPercentile),
+            lowPercentile=str(lowPercentile),
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise InvalidParamError(
+            f"图表参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
+        ) from exc
+
+    data = container.fund_service.get_nav_chart(session, code, query)
+    return _ok(data.model_dump(), request_id)

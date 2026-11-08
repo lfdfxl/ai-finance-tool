@@ -5,7 +5,7 @@
          本模块自身以 ES module 方式加载(见 index.html 的 type="module")
 
    本期范围: 股票模块 → 股价 / PE / PB 绘图
-     1. 顶部 Tab: 股票 / 基金(占位)
+     1. 顶部 Tab: 股票 / 基金（基金净值走势与历史位置）
      2. 左下角设置按钮(占位 -> 提示"暂未开放")
      3. 二级页面左侧菜单
      4. 搜索框: A股/港股, 代码/名称/拼音首字母模糊匹配
@@ -33,6 +33,7 @@ import { BAND_KINDS, DEFAULT_METRIC, METRIC, TEXT } from "./chart/constants.js";
 import { describeChartState, buildChartOption } from "./chart/option.js";
 import { validateChartPayload } from "./chart/validate.js";
 import { initPeerView, showPeerView } from "./peer.js";
+import { initFundView, showFundView } from "./fund/view.js";
 import { log, logError } from "./logger.js";
 
 (function () {
@@ -982,12 +983,13 @@ import { log, logError } from "./logger.js";
    *  @returns {void}
    */
   function bindPlaceholders() {
-    // 顶部 Tab：基金为占位
+    // 顶部 Tab：股票 / 基金 一级模块切换（基金视图已实现，不再是占位）
     Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
       tab.addEventListener("click", function () {
-        if (tab.classList.contains("is-placeholder")) {
-          showAlert("info", "基金模块本期仅占位，暂未开放。当前迭代只实现股票模块的股价 / PE / PB 绘图。");
-        }
+        var name = String(tab.getAttribute("data-tab"));
+        if (name === "fund") switchView("fund-nav");
+        else if (name === "stock" && activeView !== "fund-nav") return;
+        else switchView("valuation-chart");
       });
     });
 
@@ -1010,7 +1012,7 @@ import { log, logError } from "./logger.js";
   /**
    * 当前视图。
    *
-   * @type {"valuation-chart"|"peer-compare"}
+   * @type {"valuation-chart"|"peer-compare"|"fund-nav"}
    */
   var activeView = "valuation-chart";
 
@@ -1025,8 +1027,18 @@ import { log, logError } from "./logger.js";
    * @returns {void}
    */
   function switchView(name) {
-    if (name !== "valuation-chart" && name !== "peer-compare") return;
+    if (name !== "valuation-chart" && name !== "peer-compare" && name !== "fund-nav") return;
     activeView = name;
+
+    // 基金是一级 Tab，切换时左侧菜单也跟着换，避免「人在基金页、菜单还是股票」。
+    var isFund = name === "fund-nav";
+    Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
+      var on = (String(tab.getAttribute("data-tab")) === "fund") === isFund;
+      tab.classList.toggle("is-active", on);
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    el("stockMenu").hidden = isFund;
+    el("fundMenu").hidden = !isFund;
 
     Array.from(document.querySelectorAll(".menu-item[data-view]")).forEach(function (item) {
       var isActive = item.getAttribute("data-view") === name;
@@ -1037,9 +1049,12 @@ import { log, logError } from "./logger.js";
 
     el("viewChart").hidden = name !== "valuation-chart";
     el("viewPeer").hidden = name !== "peer-compare";
+    el("viewFund").hidden = !isFund;
 
     if (name === "peer-compare") {
       showPeerView();
+    } else if (isFund) {
+      showFundView();
     } else if (state.chart) {
       state.chart.resize();
     }
@@ -1104,6 +1119,7 @@ import { log, logError } from "./logger.js";
     bindPlaceholders();
     bindViewSwitch();
     initPeerView();
+    initFundView();
 
     applyQuickRange(3);   // 默认 3 年
     loadHistory();

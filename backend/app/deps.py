@@ -16,10 +16,12 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.datasource.fund import FundDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
 from app.db.session import Database
 from app.service.chart_service import ChartService
+from app.service.fund_service import FundService
 from app.service.history_service import SearchHistoryService
 from app.service.peer_service import PeerService
 from app.service.search_service import SearchService
@@ -39,6 +41,8 @@ class Container:
         chart_service: 图表服务。
         peer_provider: 同业对比数据源（腾讯行情 + 东财 F10）。
         peer_service: 同业对比服务。
+        fund_provider: 基金数据源（天天基金公开接口）。
+        fund_service: 基金搜索与净值走势服务。
     """
 
     def __init__(
@@ -58,11 +62,17 @@ class Container:
             max_retries=self.settings.http_max_retries,
         )
         self.peer_service = PeerService(self.peer_provider)
+        self.fund_provider = FundDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.fund_service = FundService(self.fund_provider)
 
     def close(self) -> None:
         """释放资源。"""
         self.registry.close()
         self.peer_provider.close()
+        self.fund_provider.close()
         self.db.dispose()
 
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI金融数据工具 · 股价 / PE / PB 绘图</title>
+  <title>AI金融数据工具 · 股票估值 / 基金净值</title>
   <link rel="stylesheet" href="/assets/app.css" />
 </head>
 <body>
@@ -30,18 +30,14 @@
       </div>
       <nav class="tabs" role="tablist" aria-label="模块切换">
         <button class="tab is-active" role="tab" aria-selected="true" data-tab="stock">股票</button>
-        <button class="tab is-placeholder" role="tab" aria-selected="false" data-tab="fund"
-                title="基金模块本期仅占位，暂未开放">
-          基金
-          <span class="tag-soon">占位</span>
-        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="fund">基金</button>
       </nav>
     </header>
 
     <div class="body">
       <!-- 左侧菜单 -->
       <aside class="sidebar">
-        <nav class="menu" aria-label="股票模块菜单">
+        <nav class="menu" id="stockMenu" aria-label="股票模块菜单">
           <p class="menu-title">股票</p>
           <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">
             <span class="menu-dot"></span>股价 / PE / PB 绘图
@@ -49,6 +45,12 @@
           <button class="menu-item is-disabled" disabled title="本期未开放">财务概览</button>
           <button class="menu-item" data-view="peer-compare" title="多股同业对比（A股）">
             <span class="menu-dot"></span>同业对比
+          </button>
+        </nav>
+        <nav class="menu" id="fundMenu" aria-label="基金模块菜单" hidden>
+          <p class="menu-title">基金</p>
+          <button class="menu-item is-active" data-view="fund-nav" aria-current="page">
+            <span class="menu-dot"></span>净值走势 / 历史位置
           </button>
         </nav>
 
@@ -245,6 +247,130 @@
           <footer class="disclaimer">
             数据仅供参考，不构成投资建议。行情可能延迟；财务指标为最新报告期口径。
           </footer>
+        </section>
+
+        <!-- ============ 视图三：基金净值走势 / 历史位置 ============ -->
+        <section class="view" id="viewFund" hidden>
+          <section class="toolbar card">
+            <div class="toolbar-row">
+              <div class="search" id="fundSearchBox">
+                <label class="field-label" for="fundSearchInput">基金搜索</label>
+                <div class="search-input-wrap">
+                  <input id="fundSearchInput" class="search-input" type="text" autocomplete="off"
+                         placeholder="模糊词搜索：白酒 指数、易方达 消费、110022、YFDXF"
+                         aria-autocomplete="list" aria-controls="fundSearchList" aria-expanded="false" />
+                </div>
+                <ul id="fundSearchList" class="search-list" role="listbox" hidden></ul>
+                <p class="fund-search-hint">支持多个词、主题词、分类词与拼音首字母，词之间用空格隔开，如「白酒 指数」「新能源 ETF」「债券 QDII」</p>
+              </div>
+              <div class="control-group control-group--grow">
+                <span class="field-label">已选基金</span>
+                <div class="fund-selected" id="fundSelected">尚未选择，先从左侧搜索并点选一只基金</div>
+              </div>
+            </div>
+
+            <div class="toolbar-row toolbar-row--time">
+              <div class="control-group">
+                <span class="field-label">时间范围</span>
+                <div class="date-range">
+                  <input id="fundStartDate" class="date-input" type="date" aria-label="起始日期" />
+                  <span class="date-sep">至</span>
+                  <input id="fundEndDate" class="date-input" type="date" aria-label="结束日期" />
+                </div>
+              </div>
+              <div class="control-group">
+                <span class="field-label">快捷区间（年）</span>
+                <div class="quick-ranges" id="fundQuickRanges" role="group" aria-label="快捷时间区间">
+                  <button class="chip" data-years="1" type="button">1年</button>
+                  <button class="chip" data-years="2" type="button">2年</button>
+                  <button class="chip" data-years="3" type="button">3年</button>
+                  <button class="chip" data-years="5" type="button">5年</button>
+                  <button class="chip" data-years="7" type="button">7年</button>
+                  <button class="chip" data-years="10" type="button">10年</button>
+                </div>
+              </div>
+              <button id="fundQueryBtn" class="btn-primary" type="button">查询</button>
+            </div>
+          </section>
+
+          <div id="fundAlert" class="alert" hidden></div>
+
+          <!-- 基金档案卡：选中基金后展示基本信息，避免「搜完只有一张图」 -->
+          <section class="card fund-profile" id="fundProfileCard" hidden>
+            <div class="fund-profile-head">
+              <div>
+                <h2 id="fundProfileName">—</h2>
+                <p class="fund-profile-sub" id="fundProfileSub"></p>
+              </div>
+              <div class="fund-profile-nav" id="fundProfileNav"></div>
+            </div>
+            <div class="fund-profile-grid" id="fundProfileGrid"></div>
+            <div class="fund-profile-holdings" id="fundProfileHoldings" hidden></div>
+            <p class="fund-profile-note" id="fundProfileNote"></p>
+          </section>
+
+          <section class="chart-panel card">
+            <div class="chart-head">
+              <div class="chart-title">
+                <h1 id="fundName">请先搜索并选择一只基金</h1>
+                <p id="fundSub" class="chart-sub">公募基金净值走势 · 数据仅供参考</p>
+              </div>
+
+              <!-- 口径切换：形态与股价 / PE / PB 菜单一致。
+                   切换会重新取数，因为三条 P80/P50/P20 线必须跟着当前口径重算。 -->
+              <div class="metric-buttons" id="fundNavButtons" role="group" aria-label="净值口径切换">
+                <button class="metric-btn is-active" data-navtype="CUMULATIVE" type="button">累计净值</button>
+                <button class="metric-btn" data-navtype="UNIT" type="button">单位净值</button>
+                <button class="metric-btn" data-navtype="ADJUSTED" type="button">复权净值</button>
+              </div>
+            </div>
+
+            <!-- 历史位置卡：明确写「位置」而不是「估值」 -->
+            <div id="fundPositionCard" class="fund-position" hidden>
+              <span id="fundZone" class="fund-zone">—</span>
+              <div class="fund-position-body">
+                <div class="fund-position-line">
+                  <span class="fund-position-label">当前位置分位</span>
+                  <strong id="fundPercentile">—</strong>
+                  <span id="fundLatestNav" class="fund-position-latest"></span>
+                </div>
+                <p id="fundPositionNote" class="fund-position-note"></p>
+              </div>
+            </div>
+
+            <div id="fundMetaBar" class="charts-meta" hidden></div>
+
+            <div class="chart-box">
+              <div id="fundChart" class="chart" role="img"
+                   aria-label="基金净值走势图：净值折线叠加 MA120、MA250 两条均线，以及 P80、P50、P20 三条历史位置分位水平线"></div>
+              <div id="fundChartEmpty" class="chart-empty">
+                <p>输入基金代码或名称，点选候选后即可查看近年净值走势</p>
+              </div>
+              <div id="fundChartLoading" class="chart-loading" hidden>
+                <span class="spinner" aria-hidden="true"></span> 加载中…
+              </div>
+            </div>
+          </section>
+
+          <!-- 口径说明：基金没有 PE/PB，必须把「位置 ≠ 估值」讲清楚 -->
+          <section class="card fund-explain">
+            <h2>这张图怎么看</h2>
+            <ul>
+              <li><b>三条虚线不是估值线。</b>它们是当前净值在所选区间内的 P80 / P50 / P20 历史分位，
+                  只说明「相对这只基金自己的过去，现在处在偏高还是偏低的位置」，<b>不能判断基金贵贱</b>。</li>
+              <li><b>基金没有 PE / PB。</b>指数基金要看的是它所跟踪<em>指数</em>的 PE/PB 历史分位
+                  （且慢、蛋卷、韭圈儿、理杏仁等工具的「估值红绿灯」就是这个口径）；
+                  主动基金没有固定跟踪指数，没有可靠的估值锚，业界只能参考市场整体估值、重仓股估值或历史回撤。</li>
+              <li><b>MA120 / MA250 是均线图。</b>即近 120 / 250 个净值日的移动平均，
+                  是「均线定投法」常用的两条参考线，用于观察趋势，不是买卖信号。</li>
+              <li><b>净值口径怎么选。</b>默认「累计净值」＝单位净值＋历次分红，分红日不会出现假跌，
+                  最适合看长期走势；「单位净值」是申赎的实际计价；「复权净值」按日增长率连乘还原，
+                  含红利再投资复利，但受上游日增长率四舍五入影响存在轻微累积误差。</li>
+            </ul>
+            <p class="fund-explain-note" id="fundDisclaimerNote">
+              数据仅供参考，不构成投资建议。基金过往业绩不代表未来。
+            </p>
+          </section>
         </section>
       </main>
     </div>

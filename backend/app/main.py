@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import PROJECT_ROOT, get_settings
+from app.controller import funds as funds_controller
 from app.controller import history as history_controller
 from app.controller import stocks as stocks_controller
 from app.deps import Container
@@ -108,6 +109,7 @@ def create_app() -> FastAPI:
 
     app.include_router(stocks_controller.router)
     app.include_router(history_controller.router)
+    app.include_router(funds_controller.router)
 
     _mount_frontend(app)
 

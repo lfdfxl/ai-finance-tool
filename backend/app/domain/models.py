@@ -1,7 +1,8 @@
 """SQLAlchemy ORM 模型（数据模型定义）。
 
 用途: 定义 stocks / daily_metrics / metrics_coverage / search_histories /
-      valuation_bands_cache / data_sources 六张表。
+      valuation_bands_cache / data_sources 六张股票模块表，以及
+      funds / fund_nav / fund_nav_coverage 三张基金模块表。
 模块: domain.models
 作者: WorkBuddy
 创建/更新时间: 2026-09-15
@@ -236,6 +237,112 @@ class ValuationBandCache(Base):
     computed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 
+class Fund(Base):
+    """基金档案。
+
+    与 ``Stock`` 刻意分开：基金代码同为 6 位数字，与 A 股代码段会撞号，
+    若混进 ``stocks`` 会污染搜索 / 图表 / 同业对比的每条既有链路。
+
+    Attributes:
+        code: 6 位基金代码，主键。
+        name: 基金简称。
+        pinyin: 拼音首字母（如 HXCZHH），用于搜索。
+        pinyin_full: 全拼，用于搜索。
+        category: 天天基金分类，如「混合型-灵活」「指数型-股票」。
+    """
+
+    __tablename__ = "funds"
+    __table_args__ = (
+        Index("ix_funds_name", "name"),
+        Index("ix_funds_pinyin", "pinyin"),
+    )
+
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    pinyin: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    pinyin_full: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    category: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    nav_rows: Mapped[list["FundNav"]] = relationship(
+        "FundNav", back_populates="fund", cascade="all, delete-orphan"
+    )
+
+
+class FundNav(Base):
+    """一只基金在某净值日期的三种口径净值。
+
+    口径见 ``migrations/005_fund.sql``：单位净值会在分红日跳水，
+    因此走势图默认用累计净值；复权净值由日增长率连乘还原，含红利再投资。
+
+    Attributes:
+        fund_code: 基金代码，联合主键之一。
+        trade_date: 净值日期（UTC naive，00:00:00）。
+        unit_nav: 单位净值。
+        cumulative_nav: 累计净值。
+        adjusted_nav: 复权净值。
+        daily_growth: 日增长率（百分数，如 0.07 表示 +0.07%）。
+    """
+
+    __tablename__ = "fund_nav"
+    __table_args__ = (Index("ix_fund_nav_date", "trade_date"),)
+
+    fund_code: Mapped[str] = mapped_column(
+        String(16), ForeignKey("funds.code", ondelete="CASCADE"), primary_key=True
+    )
+    trade_date: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    unit_nav: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+    cumulative_nav: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+    adjusted_nav: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+    daily_growth: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+
+    fund: Mapped["Fund"] = relationship("Fund", back_populates="nav_rows")
+
+
+class FundNavCoverage(Base):
+    """基金净值缓存的「已回源窗口」。
+
+    口径与 ``MetricsCoverage`` 完全一致：记录**请求窗口**而非返回数据边界。
+    若记成后者，「只查过 3 年」会被永久固化成「该基金最早只有 3 年数据」，
+    以后扩大区间就会静默截断（缺陷 #14 的成因）。
+
+    Attributes:
+        fund_code: 基金代码，主键。
+        start_date: 已覆盖窗口起点。
+        end_date: 已覆盖窗口终点。
+    """
+
+    __tablename__ = "fund_nav_coverage"
+
+    fund_code: Mapped[str] = mapped_column(
+        String(16), ForeignKey("funds.code", ondelete="CASCADE"), primary_key=True
+    )
+    start_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    end_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class FundProfileRow(Base):
+    """基金档案卡缓存。
+
+    用整段 JSON 存已校验的档案，避免上游字段增减时反复改表结构。
+    详见 ``migrations/006_fund_profile.sql``。
+
+    Attributes:
+        fund_code: 基金代码，主键。
+        payload: FundProfile 的 JSON（不含请求级的 fromCache）。
+        updated_at: 最近一次回源时间。
+    """
+
+    __tablename__ = "fund_profiles"
+
+    fund_code: Mapped[str] = mapped_column(
+        String(16), ForeignKey("funds.code", ondelete="CASCADE"), primary_key=True
+    )
+    payload: Mapped[str] = mapped_column(String, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
 class DataSource(Base):
     """数据源登记表（合规档案：来源、授权、启用状态）。
 
@@ -268,6 +375,10 @@ ALL_TABLES = (
     SearchHistory,
     ValuationBandCache,
     DataSource,
+    Fund,
+    FundNav,
+    FundNavCoverage,
+    FundProfileRow,
 )
 
 __all__ = [
@@ -278,6 +389,10 @@ __all__ = [
     "SearchHistory",
     "ValuationBandCache",
     "DataSource",
+    "Fund",
+    "FundNav",
+    "FundNavCoverage",
+    "FundProfileRow",
     "ALL_TABLES",
     "utcnow",
     "func",
