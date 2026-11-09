@@ -987,7 +987,8 @@ import { log, logError } from "./logger.js";
     Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
       tab.addEventListener("click", function () {
         var name = String(tab.getAttribute("data-tab"));
-        var inFund = activeView === "fund-nav" || activeView === "fund-dca";
+        var inFund = activeView === "fund-nav" || activeView === "fund-dca"
+          || activeView === "fund-compare";
         if (name === "fund") switchView(inFund ? activeView : "fund-nav");
         else if (name === "stock" && !inFund) return;
         else switchView("valuation-chart");
@@ -1029,11 +1030,11 @@ import { log, logError } from "./logger.js";
    */
   function switchView(name) {
     if (name !== "valuation-chart" && name !== "peer-compare"
-        && name !== "fund-nav" && name !== "fund-dca") return;
+        && name !== "fund-nav" && name !== "fund-dca" && name !== "fund-compare") return;
     activeView = name;
 
     // 基金是一级 Tab，切换时左侧菜单也跟着换，避免「人在基金页、菜单还是股票」。
-    var isFund = name === "fund-nav" || name === "fund-dca";
+    var isFund = name === "fund-nav" || name === "fund-dca" || name === "fund-compare";
     Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
       var on = (String(tab.getAttribute("data-tab")) === "fund") === isFund;
       tab.classList.toggle("is-active", on);
@@ -1058,9 +1059,9 @@ import { log, logError } from "./logger.js";
     if (name === "peer-compare") {
       showPeerView();
     } else if (isFund) {
-      // isFund 是布尔变量，tsc 不会据此收窄 name；这里显式窄化，顺带把
-      // "fund-dca" 之外的情况都归到净值走势，避免传进未定义的子视图名。
-      showFundView(name === "fund-dca" ? "fund-dca" : "fund-nav");
+      // 直接把当前子视图名传下去；不要在这里把「非 dca」硬编码成 fund-nav，
+      // 否则新增的「基金对比」菜单会被错误地路由到净值走势视图。
+      showFundView(/** @type {"fund-nav"|"fund-dca"|"fund-compare"} */ (name));
     } else if (state.chart) {
       state.chart.resize();
     }

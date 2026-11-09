@@ -20,6 +20,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.deps import get_container, get_request_id, get_session, Container
+from app.dto.compare import FundCompareQuery
 from app.dto.dca import DcaBacktestQuery
 from app.dto.fund import FundNavChartQuery, FundSearchHistoryCreate, FundSearchQuery
 from app.errors import InvalidParamError
@@ -251,4 +252,37 @@ def run_dca_backtest(
     if not _FUND_CODE_RE.match(code or ""):
         raise InvalidParamError("基金代码必须是 6 位数字", detail=f"code={code!r}")
     data = container.dca_service.run(session, code, body)
+    return _ok(data.model_dump(), request_id)
+
+
+@router.post(
+    "/funds/compare",
+    summary="多基金对比",
+    description=(
+        "对 2~4 只基金做同区间对比。\n\n"
+        "**归一化**：不同基金净值量级不同，不能直接叠加；以共同可比起点"
+        "（最晚成立基金的净值起始日）归一为累计收益率（0% 起点），只取所有基金"
+        "都有净值的共同交易日。\n\n"
+        "**指标**：区间收益率、年化、最大回撤、年化波动率、夏普比率、上涨交易日占比、"
+        "阶段涨幅（近 1/3/6 月、1/3 年），另给出**日收益率相关性矩阵**"
+        "（用于判断几只基金是否重复配置）。\n\n"
+        "**基准**：可叠加沪深300 / 中证500 / 创业板指。\n\n"
+        "口径：复权净值（含红利再投资），未计申赎费与税费；夏普按 1.5% 无风险利率估算。"
+        "历史业绩不代表未来，不构成投资建议。"
+    ),
+)
+def compare_funds(
+    request: Request,
+    body: FundCompareQuery = Body(...),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """多基金对比。
+
+    Example:
+        POST /api/v1/funds/compare
+        {"codes":["110022","012708"],"years":3,"benchmark":"HS300"}
+    """
+    data = container.compare_service.run(session, body)
     return _ok(data.model_dump(), request_id)

@@ -89,6 +89,9 @@
           <button class="menu-item" data-view="fund-dca">
             <span class="menu-dot"></span>模拟定投
           </button>
+          <button class="menu-item" data-view="fund-compare">
+            <span class="menu-dot"></span>基金对比
+          </button>
         </nav>
 
         <!-- 左下角：设置按钮占位 -->
@@ -455,6 +458,75 @@
             <p class="fund-explain-note" id="fundDisclaimerNote">
               数据仅供参考，不构成投资建议。基金过往业绩不代表未来。
             </p>
+          </section>
+
+          <!-- 第三层 · 基金对比：2~4 只基金归一化走势、风险指标与相关性 -->
+          <section class="card fund-compare" data-fund-pane="fund-compare" hidden>
+            <div class="dca-head">
+              <div>
+                <h2>基金对比</h2>
+                <p class="dca-sub">2~4 只基金 · 按共同起点归一化为累计收益率 · 参考天天基金 / 支付宝的「PK 对比」</p>
+              </div>
+              <div class="dca-head-actions">
+                <button id="comparePresetBtn" class="chip" type="button">载入示例</button>
+              </div>
+            </div>
+
+            <div class="compare-toolbar">
+              <div class="control-group control-group--grow">
+                <label class="field-label" for="compareSearchInput">添加对比基金</label>
+                <div class="compare-search-wrap">
+                  <input id="compareSearchInput" class="search-input" type="text" autocomplete="off"
+                         placeholder="输入代码或名称，如 110022、红利低波" aria-autocomplete="list"
+                         aria-controls="compareSearchList" aria-expanded="false" />
+                  <ul id="compareSearchList" class="search-list" role="listbox" hidden></ul>
+                </div>
+              </div>
+              <div class="control-group">
+                <span class="field-label">对比区间</span>
+                <div class="quick-ranges" id="compareYears" role="group" aria-label="对比区间">
+                  <button class="chip" data-years="1" type="button">1年</button>
+                  <button class="chip is-active" data-years="3" type="button">3年</button>
+                  <button class="chip" data-years="5" type="button">5年</button>
+                  <button class="chip" data-years="10" type="button">10年</button>
+                </div>
+              </div>
+              <div class="control-group">
+                <label class="field-label" for="compareBenchmark">对照基准</label>
+                <select id="compareBenchmark" class="market-select">
+                  <option value="HS300">沪深300</option>
+                  <option value="CSI500">中证500</option>
+                  <option value="GEM">创业板指</option>
+                  <option value="NONE">不叠加</option>
+                </select>
+              </div>
+              <div class="control-group">
+                <label class="field-label">&nbsp;</label>
+                <button id="compareRunBtn" class="btn-primary" type="button">开始对比</button>
+              </div>
+            </div>
+
+            <div class="compare-funds">
+              <span class="compare-funds-label">已加入（<span id="compareCount">0</span>/4）</span>
+              <div id="compareChips" class="compare-chips">
+                <span class="history-empty">搜索并添加至少 2 只基金</span>
+              </div>
+            </div>
+            <p class="compare-hint">不同基金净值量级不同，不能画在一起；这里以<b>共同可比起点</b>
+              （最晚成立基金的净值起始日）统一归一为 0% 起点，只取所有基金都有净值的交易日。
+              灰色虚线为宽基基准，可用来判断"是否跑赢大盘"。</p>
+
+            <div id="compareAlert" class="alert" hidden></div>
+
+            <div id="compareResult" class="compare-result" hidden>
+              <div id="compareMeta" class="compare-meta"></div>
+              <div id="compareChart" class="compare-chart" role="img"
+                   aria-label="多只基金归一化累计收益率走势对比，含宽基基准虚线"></div>
+              <div id="compareMetricWrap" class="compare-table-wrap"></div>
+              <div id="compareStageWrap" class="compare-table-wrap"></div>
+              <div id="compareCorrWrap" class="compare-table-wrap"></div>
+              <p id="compareDisclaimer" class="compare-foot"></p>
+            </div>
           </section>
         </section>
       </main>

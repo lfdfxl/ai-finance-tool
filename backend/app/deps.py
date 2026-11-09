@@ -22,6 +22,7 @@ from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
 from app.db.session import Database
 from app.service.chart_service import ChartService
+from app.service.compare_service import FundCompareService
 from app.service.dca_service import DcaService
 from app.service.fund_service import FundService
 from app.service.history_service import SearchHistoryService
@@ -76,6 +77,7 @@ class Container:
             max_retries=self.settings.http_max_retries,
         )
         self.dca_service = DcaService(self.fund_service, self.index_provider)
+        self.compare_service = FundCompareService(self.fund_service, self.index_provider)
 
     def close(self) -> None:
         """释放资源。"""

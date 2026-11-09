@@ -19,6 +19,7 @@ import {
 } from "./constants.js";
 import { buildFundOption, describeFundState } from "./option.js";
 import { buildProfileModel } from "./profile.js";
+import { initCompareView, resizeCompareCharts } from "./compare/view.js";
 import { initDcaView, resizeDcaCharts, runDca } from "./dca/view.js";
 import { validateFundHits, validateFundPayload, validateFundProfile } from "./validate.js";
 
@@ -42,7 +43,7 @@ import { validateFundHits, validateFundPayload, validateFundProfile } from "./va
  * @property {FundHit[]} searchItems 当前候选（下标即下拉项的 data-index）
  * @property {number} requestSeq 走势图请求序号（丢弃过期响应）
  * @property {number} profileSeq 档案请求序号
- * @property {"fund-nav"|"fund-dca"} pane 当前子视图
+ * @property {"fund-nav"|"fund-dca"|"fund-compare"} pane 当前子视图
  */
 
 var API = "/api/v1";
@@ -579,8 +580,11 @@ function ensureChart() {
  *  避免为了切视图大段搬运 DOM。
  *  @param {"fund-nav"|"fund-dca"} pane 目标子视图
  */
+/** @param {"fund-nav"|"fund-dca"|"fund-compare"} pane 目标子视图 */
 export function showFundView(pane) {
-  var target = /** @type {"fund-nav"|"fund-dca"} */ (pane === "fund-dca" ? "fund-dca" : "fund-nav");
+  var target = /** @type {"fund-nav"|"fund-dca"|"fund-compare"} */ (
+    pane === "fund-dca" ? "fund-dca" : (pane === "fund-compare" ? "fund-compare" : "fund-nav")
+  );
   var changed = state.pane !== target;
   state.pane = target;
   Array.from(document.querySelectorAll("[data-fund-pane]")).forEach(function (node) {
@@ -588,12 +592,12 @@ export function showFundView(pane) {
   });
   if (state.chart) state.chart.resize();
   resizeDcaCharts();
-  // 切到基金子视图时，若已选基金，**直接把该基金的数据呈现出来**：
-  // 切到「模拟定投」跑一次回测，切到「净值走势」出走势图。
-  // 少了这一步，用户点了左侧菜单却只看到空白面板，会以为功能坏了。
+  resizeCompareCharts();
+  // 切到基金子视图时，若已选基金，**直接把该基金的数据呈现出来**。
+  // 「基金对比」需要用户先添加至少 2 只基金，由面板自己的按钮触发，不自动跑。
   if (changed && state.fund) {
     if (target === "fund-dca") runDca();
-    else loadChart();
+    else if (target === "fund-nav") loadChart();
   }
   // 内容区如果已经被滚到视口外（用户先前滚到下面去了），带回内容区顶部。
   // 页面本来就在顶部时**不要动**：早先的实现把滚动目标算在搜索层自己底部，
@@ -665,7 +669,8 @@ export function initFundView() {
 
   applyQuickRange(DEFAULT_YEARS);
   initDcaView();
-  // 初始化两个子视图的显隐：只有「净值走势 / 历史位置」那组可见。
+  initCompareView();
+  // 初始化各子视图的显隐：只有「净值走势 / 历史位置」那组可见。
   // HTML 里 data-fund-pane 只是标记，显隐统一由 showFundView 控制。
   showFundView("fund-nav");
 }

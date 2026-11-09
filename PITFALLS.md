@@ -104,6 +104,35 @@ if (body) {
 
 ---
 
+## 三·补、新增子视图时的「四处取值一致性」（2026-11-09 追加）
+
+给基金页加第三个子菜单「基金对比」时，差点又踩一遍第二节的坑：
+子视图标识其实散落在**四个地方**，任何一处漏改都会静默出错。
+
+| 位置 | 例子 | 漏改的后果 |
+|---|---|---|
+| 左侧菜单 `data-view` | `fund-compare` | 菜单点不动 |
+| `app.js` 的 `switchView` 白名单 | `fund-compare` | 点击直接 `return`，什么也不发生 |
+| HTML `data-fund-pane` | `fund-compare` | 面板永远显示不出来 |
+| `fund/view.js` 的 `showFundView` target | `fund-compare` | 被兜底成 `fund-nav` |
+
+更隐蔽的是：新拉的代码里 `app.js` 有一句
+```js
+showFundView(name === "fund-dca" ? "fund-dca" : "fund-nav");
+```
+它把**所有非 dca 的子视图硬编码成 fund-nav**。加第三个菜单时必须直接传 `showFundView(name)`，
+否则点「基金对比」会跳到净值走势。
+
+**做法**：把「四处取值一致」写成一个测试（见 `frontend/tests/fund-wiring.test.js`），
+从 HTML 提取菜单与 pane 值、在 app.js / fund/view.js 里断言三个字面量都存在，
+并额外断言 `doesNotMatch(appJs, /showFundView\(name === "fund-dca"/)`。
+新增第四个子菜单时，这个测试会立刻逼着人把四处一起改完。
+
+**教训**：视图路由这种「字符串协议」不要靠人工记忆同步，
+要么用单一常量表生成，要么用测试把散落点锁死。
+
+---
+
 ## 四、`hidden` 属性与 author 的 `display` 规则
 
 `.view { display: flex; ... }` 这类 author 规则遇上 `element.hidden = true` 时，

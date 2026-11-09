@@ -121,19 +121,24 @@ test("基金页面三层结构：搜索层（含分类与历史）、公共档�
   assert.match(mainView, /runDca\(\)/);
 });
 
-test("data-fund-pane 的取值必须与 JS 里的子视图标识一致", () => {
-  // 踩过的坑：HTML 写 nav/dca、JS 比对 fund-nav/fund-dca，
-  // 结果两个面板一起被隐藏，右侧一片空白。这里锁死两侧取值必须一致。
-  const values = [...html.matchAll(/data-fund-pane="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(values)].sort(), ["fund-dca", "fund-nav"]);
+test("子视图标识在 菜单 / switchView / data-fund-pane / showFundView 四处一致", () => {
+  // 踩过的坑：HTML 写 nav/dca、JS 比对 fund-nav/fund-dca，两个面板一起被隐藏；
+  // 另一次是 app.js 把「非 dca」硬编码成 fund-nav，新增第三个菜单会被错误路由。
+  // 这里把四处取值锁死，任何一处漏改都会立刻失败。
+  const expected = ["fund-compare", "fund-dca", "fund-nav"];
+  const paneValues = [...new Set([...html.matchAll(/data-fund-pane="([^"]+)"/g)].map((m) => m[1]))].sort();
+  const menuValues = [...new Set([...html.matchAll(/data-view="(fund-[^"]+)"/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(paneValues, expected, "data-fund-pane 取值与菜单不一致");
+  assert.deepEqual(menuValues, expected, "左侧菜单缺少子视图");
 
+  const appJs = readFileSync(join(root, "assets", "app.js"), "utf8");
   const mainView = readFileSync(join(root, "assets", "fund", "view.js"), "utf8");
-  const target = mainView.match(/pane === "([^"]+)" \? "([^"]+)" : "([^"]+)"/);
-  assert.ok(target, "未找到 showFundView 里的目标子视图取值");
-  const jsValues = [target[2], target[3]];
-  jsValues.forEach((v) => {
-    assert.ok(values.includes(v), "JS 里的 " + v + " 在 HTML 中没有对应的 data-fund-pane");
+  expected.forEach((v) => {
+    assert.ok(appJs.includes('"' + v + '"'), "switchView 白名单缺少 " + v);
+    assert.ok(mainView.includes('"' + v + '"'), "showFundView 缺少 " + v);
   });
+  assert.doesNotMatch(appJs, /showFundView\(name === "fund-dca"/, "不得再把非 dca 硬编码为 fund-nav");
+  assert.match(appJs, /showFundView\(\/\*\* @type/, "应直接把子视图名传给 showFundView");
 });
 
 test("切换子视图会自动呈现数据，档案卡默认收起不挡内容", () => {
