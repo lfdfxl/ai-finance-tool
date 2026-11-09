@@ -82,16 +82,25 @@ class IndexDataProvider:
     ) -> None:
         self.timeout = timeout
         self.max_retries = max_retries
-        self._client = client or httpx.Client(
-            timeout=timeout,
-            follow_redirects=True,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "Referer": "https://quote.eastmoney.com/",
-            },
-        )
+        # 延迟到首次请求才建客户端，理由同 FundDataProvider：httpx.Client() 的
+        # SSL 上下文构建在本机约 4.1 秒，而测试每个用例都会新建 Container。
         self._owns_client = client is None
+        self._client: Optional[httpx.Client] = client
         self._cache: Dict[str, Tuple[float, List[IndexNavRow]]] = {}
+
+    @property
+    def client(self) -> httpx.Client:
+        """按需创建 HTTP 客户端（延迟理由见 ``__init__``）。"""
+        if self._client is None:
+            self._client = httpx.Client(
+                timeout=self.timeout,
+                follow_redirects=True,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    "Referer": "https://quote.eastmoney.com/",
+                },
+            )
+        return self._client
 
     def available(self) -> bool:
         return True
@@ -128,7 +137,7 @@ class IndexDataProvider:
         for attempt in range(self.max_retries + 1):
             host = _HOSTS[attempt % len(_HOSTS)]
             try:
-                response = self._client.get(host + _KLINE_PATH, params=params)
+                response = self.client.get(host + _KLINE_PATH, params=params)
                 response.raise_for_status()
                 data = response.json()
                 lines = (data.get("data") or {}).get("klines") or []
@@ -163,5 +172,6 @@ class IndexDataProvider:
         return rows
 
     def close(self) -> None:
-        if self._owns_client:
+        if self._owns_client and self._client is not None:
             self._client.close()
+            self._client = None

@@ -308,18 +308,28 @@ class FundDataProvider:
     ) -> None:
         self.timeout = timeout
         self.max_retries = max_retries
-        self._client = client or httpx.Client(
-            timeout=timeout,
-            follow_redirects=True,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "Referer": "http://fund.eastmoney.com/",
-            },
-        )
+        # 延迟到首次请求才建客户端。httpx.Client() 要构建 SSL 上下文，本机实测
+        # 单次约 4.1 秒；而测试每个用例都会新建一个 Container —— 急切创建会让
+        # 整个套件从 40 秒拖到 5 分钟以上（PeerDataProvider 踩过同一个坑）。
         self._owns_client = client is None
+        self._client: Optional[httpx.Client] = client
         self._catalog: Optional[List[FundCatalogEntry]] = None
         self._catalog_at = 0.0
         self._lock = threading.Lock()
+
+    @property
+    def client(self) -> httpx.Client:
+        """按需创建 HTTP 客户端（延迟理由见 ``__init__``）。"""
+        if self._client is None:
+            self._client = httpx.Client(
+                timeout=self.timeout,
+                follow_redirects=True,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    "Referer": "http://fund.eastmoney.com/",
+                },
+            )
+        return self._client
 
     def available(self) -> bool:
         """是否可用。清单已缓存时无需网络即可判定。"""
@@ -331,7 +341,7 @@ class FundDataProvider:
         last_error: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
             try:
-                response = self._client.get(url, params=params, headers=headers)
+                response = self.client.get(url, params=params, headers=headers)
                 response.raise_for_status()
                 return response.text
             except (httpx.HTTPError, OSError) as exc:
@@ -614,5 +624,6 @@ class FundDataProvider:
 
     def close(self) -> None:
         """释放 HTTP 连接；注入的客户端由调用方负责。"""
-        if self._owns_client:
+        if self._owns_client and self._client is not None:
             self._client.close()
+            self._client = None
