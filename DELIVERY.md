@@ -1427,6 +1427,67 @@ K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
 历史读写（含 POST 后立刻 GET）均正常；`data-fund-pane` 标记 4 处、两个子视图菜单就位；
 股票链路 health 正常。
 
+### 15.10 合入后的两处回归：启动性能与严格类型（2026-11-09）
+
+基金模块是从远程分支合入的，合入后出现两处回归。两处都不是新功能，而是**既有约定被打破**。
+
+**（1）启动性能：`httpx.Client` 又被急切创建了**
+
+- 现象：`Container` 构造 **8.2 秒**（改前 0.03 秒），集成测试跑到第 22 个就超时。
+- 根因：新增的 `FundDataProvider.__init__` 与 `IndexDataProvider.__init__` 直接
+  `httpx.Client(...)`。本机 SSL 上下文构造一次约 **4.1 秒**，两个实例就吃掉 8 秒以上。
+  这与 §14.5 修过的是**同一个坑**，只是换了模块。
+- 修复：与 `PeerDataProvider` 一致，改为 `self._client: Optional[httpx.Client] = client`
+  + `client` property 懒加载；`close()` 用 `self._owns_client` 判断归属，
+  不替调用方关它传进来的客户端。
+- 效果：`Container` 构造 8.2s → **0.03s**，后端 381 例 **57 秒**跑完。
+- **约定**：数据源 provider 一律按需建 http 客户端；合入外部代码后要复查这一条。
+
+**（2）严格类型：230 个 `tsc` 错误**
+
+- 现象：`tsc -p jsconfig.json` 由 0 error 变成 **230 error**。分布：
+  `fund/dca/view.js` 89、`fund/view.js` 69、`fund/option.js` 24、`fund/dca/option.js` 15、
+  `fund/validate.js` 14、`fund/profile.js` 8、`fund/dca/validate.js` 7、`app.js` 3、
+  `fund/dca/constants.js` 1。主要是 `TS7006`（参数隐式 any，112 个）与
+  `TS2339`（属性不存在于 `never`/`Element`，81 个）。
+- **不采用**「给新文件放宽 `checkJs`/加 `@ts-nocheck`」：那会把已有的契约保护一起关掉。
+  按项目既有风格补齐注解，让检查继续有效。
+- 新增 `frontend/assets/fund/types.js`：只有 JSDoc typedef、无运行时代码（末尾 `export {}`
+  使其成为模块），字段与 `app/dto/fund.py`、`app/dto/dca.py` 一一对应，
+  与 `assets/peer/types.js` 同一套做法。
+- 三个「一处注解治一片」的改动：
+  - `isObject(v)` 写成 **类型谓词** `@returns {v is Record<string, unknown>}`，
+    `validate*.js` 里几十处 `as any` 断言随之删掉；
+  - `el(id)` 补 `@returns {HTMLElement}`，另加 `field(id)`（input/select 通用，都有 `.value`）
+    与 `button(id)`（`.disabled`），替代原来的「用 `HTMLElement` 硬取 `.value`」；
+  - `state` 用 `@typedef` + `@type` 显式声明，否则 `fund: null` 会被推断成 `null` 类型，
+    后续 `state.fund.code` 全报 `never`。
+- 顺带改掉 4 处**同一含义但更安全**的写法（不改行为）：
+  - `window.echarts.init` → `echarts.init`，与 `app.js`/`peer.js` 一致（`window.echarts`
+    没有全局声明，且裸全局本就可用）；
+  - `ensureChart()` / `ensureCharts()` 改为**返回实例**，调用方不再对 `state.chart`
+    做「刚赋值又判空」的二次收窄；
+  - `readItems()` 只保留 `code`/`name` 均为字符串的历史项（后端
+    `FundSearchHistoryItem` 正是这三个字段，已核对）；
+  - 日期相减改成 `.getTime()` 相减（Date 直接相减在严格模式下不合法）。
+- `app.js` 两处：`activeView` 的类型联合补上 `"fund-dca"`；`showFundView(name)` 显式窄化成
+  `name === "fund-dca" ? "fund-dca" : "fund-nav"` —— `isFund` 是布尔变量，`tsc` 不会据此收窄。
+
+**验证**：
+
+| 项 | 结果 |
+| --- | --- |
+| `pytest`（junit 解析） | **381 tests, 0 failures, 0 errors**（57s） |
+| `node --test "tests/**/*.test.js"` | **158 passed** |
+| `tsc -p jsconfig.json` | **exit 0，0 error** |
+| 真实服务 11 项探测 | health / 搜索 / 分类 / 静态资源 `no-cache` / `types.js` 可取 /
+  nav-chart（352 点，回源）/ 档案 / dca-backtest（1 方案，352 点曲线）/ 搜索历史 /
+  股票 valuation-chart（447 点）**全部 PASS** |
+| DOM 桩冒烟（临时脚本，不入库） | 依次执行 `initFundView` → 输入搜索 → Enter 选中 →
+  切「模拟定投」→ 切回「净值走势」，**0 异常**；档案网格、元信息条、历史、回测表格与
+  结论均已产出，图表 `setOption` 调用 4 次（走势图 2 次 + 定投曲线/柱状各 1 次）、
+  实例 3 个 |
+
 ---
 
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。

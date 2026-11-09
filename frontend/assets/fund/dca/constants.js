@@ -65,7 +65,11 @@ export const TEXT = Object.freeze({
   lumpSumTiming: "期初一次性"
 });
 
-/** 周期每年大致扣款次数，用于把年度预算折算成每期金额。 */
+/** 周期每年大致扣款次数，用于把年度预算折算成每期金额。
+ *
+ * @param {string} freq 频率值
+ * @returns {number} 每年扣款次数（未知频率按每月 12 次兜底）
+ */
 export function perYearOf(freq) {
   const hit = FREQUENCIES.find((f) => f.value === freq);
   return hit ? hit.perYear : 12;

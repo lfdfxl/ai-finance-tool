@@ -5,7 +5,11 @@
 
 import { BAND_LABEL, COLORS, NAV_FIELD, NAV_TYPE_LABEL, TEXT } from "./constants.js";
 
-/** HTML 转义：tooltip 是 innerHTML，数据虽来自自家后端也不做信任假设。 */
+/** HTML 转义：tooltip 是 innerHTML，数据虽来自自家后端也不做信任假设。
+ *
+ * @param {unknown} v 原始值
+ * @returns {string} 转义后的文本
+ */
 function esc(v) {
   return String(v)
     .replace(/&/g, "&amp;")
@@ -16,18 +20,34 @@ function esc(v) {
 }
 
 /** Decimal 字符串 -> ECharts 坐标数值。
- *  仅用于绘图坐标，不参与任何金额计算；展示值一律保留原始字符串。 */
+ *  仅用于绘图坐标，不参与任何金额计算；展示值一律保留原始字符串。
+ *
+ * @param {unknown} s 原始值
+ * @returns {number|null} 坐标数值；缺失或非数值返回 null
+ */
 function toNumber(s) {
   if (s === null || s === undefined || s === "") return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * @param {unknown} s 原始值
+ * @returns {string} 展示文本（缺失为「—」）
+ */
 function fmt(s) {
   return s === null || s === undefined || s === "" ? "—" : esc(s);
 }
 
-/** 水平分位线：整段复用同一个值，文件没变时 304，值一变立刻生效。 */
+/** 水平分位线：整段复用同一个值，文件没变时 304，值一变立刻生效。
+ *
+ * @param {string} name 系列名
+ * @param {string|null} value 分位值
+ * @param {string[]} dates 日期轴
+ * @param {string} color 线色
+ * @param {string} type 线型（solid / dashed）
+ * @returns {object} ECharts series
+ */
 function flatSeries(name, value, dates, color, type) {
   return {
     name,
@@ -43,6 +63,14 @@ function flatSeries(name, value, dates, color, type) {
   };
 }
 
+/**
+ * @param {string} name 系列名
+ * @param {Array<number|null>} values 坐标值
+ * @param {string} color 线色
+ * @param {number} width 线宽（同时决定层级：主线更靠上）
+ * @param {number} opacity 透明度
+ * @returns {object} ECharts series
+ */
 function lineSeries(name, values, color, width, opacity) {
   return {
     name,
@@ -61,9 +89,9 @@ function lineSeries(name, values, color, width, opacity) {
 /**
  * 构造完整的 ECharts option。
  *
- * @param {object} payload validateFundPayload 之后的 payload
- * @param {string} navType 当前净值口径
- * @returns {object} ECharts option
+ * @param {import("./types.js").FundPayload} payload validateFundPayload 之后的 payload
+ * @param {import("./types.js").NavType} navType 当前净值口径
+ * @returns {Record<string, unknown>} ECharts option
  */
 export function buildFundOption(payload, navType) {
   const points = payload.points;
@@ -94,7 +122,7 @@ export function buildFundOption(payload, navType) {
       itemWidth: 18,
       itemHeight: 9,
       textStyle: { fontSize: 11.5, color: COLORS.axis },
-      data: series.map((s) => s.name)
+      data: /** @type {Array<{name: string}>} */ (series).map((s) => s.name)
     },
     tooltip: {
       trigger: "axis",
@@ -102,11 +130,12 @@ export function buildFundOption(payload, navType) {
       backgroundColor: "rgba(255,255,255,.97)",
       borderColor: "#d9e0e8",
       textStyle: { fontSize: 12, color: "#2b3440" },
-      formatter: function (params) {
-        const list = Array.isArray(params) ? params : [params];
+      formatter: function (/** @type {unknown} */ params) {
+        const list = /** @type {Array<{dataIndex: number}>} */ (Array.isArray(params) ? params : [params]);
         if (!list.length) return "";
-        const idx = list[0].dataIndex;
-        const p = points[idx];
+        const first = list[0];
+        if (!first) return "";
+        const p = points[first.dataIndex];
         if (!p) return "";
         const rows = [
           [label, fmt(p[field])],
@@ -134,7 +163,7 @@ export function buildFundOption(payload, navType) {
       axisLabel: {
         fontSize: 11,
         color: COLORS.axis,
-        formatter: function (v) { return String(v).slice(0, 7); },
+        formatter: function (/** @type {unknown} */ v) { return String(v).slice(0, 7); },
         hideOverlap: true
       }
     },
@@ -165,7 +194,11 @@ export function buildFundOption(payload, navType) {
   };
 }
 
-/** 图上方元信息条的纯文本片段。 */
+/** 图上方元信息条的纯文本片段。
+ *
+ * @param {import("./types.js").FundPayload} payload 已收窄的 payload
+ * @returns {{pointCount: number, hasBands: boolean, fromCache: boolean, dataDate: string|null, warnings: string[]}} 摘要
+ */
 export function describeFundState(payload) {
   const m = payload.meta;
   return {

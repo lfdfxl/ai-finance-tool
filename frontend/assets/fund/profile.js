@@ -6,11 +6,19 @@
 
 const DASH = "—";
 
+/**
+ * @param {unknown} v 原始值
+ * @returns {string|null} 带 % 的文案；缺失返回 null（不补 0）
+ */
 function pct(v) {
   return v === null || v === undefined || v === "" ? null : v + "%";
 }
 
-/** 数值方向 -> CSS tone。非数值或 0 返回空串。 */
+/** 数值方向 -> CSS tone。非数值或 0 返回空串。
+ *
+ * @param {unknown} v 原始值
+ * @returns {string} "up" / "down" / ""
+ */
 export function toneOf(v) {
   if (v === null || v === undefined || v === "") return "";
   const n = Number(v);
@@ -18,9 +26,19 @@ export function toneOf(v) {
   return n > 0 ? "up" : "down";
 }
 
-/** 拼装档案卡模型。 */
+/** 拼装档案卡模型。
+ *
+ * @param {import("./types.js").FundProfile} p 已收窄的档案
+ * @returns {import("./types.js").FundProfileModel} 展示模型
+ */
 export function buildProfileModel(p) {
-  const item = (k, v, tone) => ({ k, v: v === null || v === undefined || v === "" ? DASH : v, tone: tone || "" });
+  /** @param {string} k 键 @param {unknown} v 值 @param {string} [tone] 配色 */
+  const item = (k, v, tone) => ({
+    k,
+    v: v === null || v === undefined || v === "" ? DASH : String(v),
+    tone: tone || ""
+  });
+  /** @param {string} k 键 @param {unknown} v 值 */
   const signed = (k, v) => item(k, pct(v), toneOf(v));
 
   const managerExtra = [

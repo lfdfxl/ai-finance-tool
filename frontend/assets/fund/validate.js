@@ -8,18 +8,28 @@ import { NAV_TYPE_ORDER, ZONE_CLASS } from "./constants.js";
 
 /** 响应结构不合法时抛出。 */
 export class FundPayloadError extends Error {
+  /** @param {string} message 错误文案 */
   constructor(message) {
     super(message);
     this.name = "FundPayloadError";
   }
 }
 
+/**
+ * @param {unknown} v 待判值
+ * @returns {v is Record<string, unknown>} 是否为普通对象（非数组、非 null）
+ */
 function isObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** 允许 string / null / undefined，其余（尤其 number）一律视为口径错误。
- *  后端承诺所有净值以 Decimal 字符串下发，出现 number 说明契约被破坏。 */
+ *  后端承诺所有净值以 Decimal 字符串下发，出现 number 说明契约被破坏。
+ *
+ * @param {unknown} v 待收窄的值
+ * @param {string} path 字段路径（报错用）
+ * @returns {string|null} 字符串或 null
+ */
 function nullableString(v, path) {
   if (v === null || v === undefined || v === "") return null;
   if (typeof v !== "string") {
@@ -28,15 +38,28 @@ function nullableString(v, path) {
   return v;
 }
 
+/**
+ * @param {unknown} v 待收窄的值
+ * @param {string} path 字段路径（报错用）
+ * @returns {string} 非空字符串
+ */
 function requireString(v, path) {
   if (typeof v !== "string" || !v) throw new FundPayloadError(path + " 缺失或不是字符串");
   return v;
 }
 
+/**
+ * @param {unknown} v 待收窄的值
+ * @returns {number} 整数值，非数值一律 0
+ */
 function intOrZero(v) {
   return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : 0;
 }
 
+/**
+ * @param {unknown} v 待收窄的值
+ * @returns {string[]} 只保留字符串项
+ */
 function stringArray(v) {
   if (!Array.isArray(v)) return [];
   return v.filter((x) => typeof x === "string");
@@ -46,19 +69,19 @@ function stringArray(v) {
  * 校验并规范化 nav-chart 的 data 段。
  *
  * @param {unknown} raw apiGet 返回的 data 段
- * @returns {object} 已收窄的 payload
+ * @returns {import("./types.js").FundPayload} 已收窄的 payload
  * @throws {FundPayloadError} 结构不合法
  */
 export function validateFundPayload(raw) {
   if (!isObject(raw)) throw new FundPayloadError("响应 data 不是对象");
-  const d = /** @type {Record<string, unknown>} */ (raw);
+  const d = raw;
 
   const f = d.fund;
   if (!isObject(f)) throw new FundPayloadError("缺少 fund 对象");
   const fund = {
-    code: requireString(/** @type {any} */ (f).code, "fund.code"),
-    name: requireString(/** @type {any} */ (f).name, "fund.name"),
-    category: typeof /** @type {any} */ (f).category === "string" ? /** @type {any} */ (f).category : ""
+    code: requireString(f.code, "fund.code"),
+    name: requireString(f.name, "fund.name"),
+    category: typeof f.category === "string" ? f.category : ""
   };
 
   if (!Array.isArray(d.points)) throw new FundPayloadError("points 不是数组");
@@ -75,7 +98,7 @@ export function validateFundPayload(raw) {
     };
   });
 
-  const b = isObject(d.bands) ? /** @type {Record<string, unknown>} */ (d.bands) : {};
+  const b = isObject(d.bands) ? d.bands : {};
   const bands = {
     high: nullableString(b.high, "bands.high"),
     avg: nullableString(b.avg, "bands.avg"),
@@ -84,8 +107,11 @@ export function validateFundPayload(raw) {
     filteredOut: intOrZero(b.filteredOut)
   };
 
-  const p = isObject(d.position) ? /** @type {Record<string, unknown>} */ (d.position) : {};
-  const zone = typeof p.zone === "string" && ZONE_CLASS[p.zone] ? p.zone : "UNKNOWN";
+  const p = isObject(d.position) ? d.position : {};
+  // 用 `in` 判定而不是取下标：ZONE_CLASS 是字面量对象，没有 string 索引签名。
+  const zone = typeof p.zone === "string" && p.zone in ZONE_CLASS
+    ? /** @type {import("./types.js").ZoneKey} */ (p.zone)
+    : "UNKNOWN";
   const position = {
     currentPercentile: nullableString(p.currentPercentile, "position.currentPercentile"),
     zone,
@@ -94,9 +120,9 @@ export function validateFundPayload(raw) {
     note: typeof p.note === "string" ? p.note : ""
   };
 
-  const m = isObject(d.meta) ? /** @type {Record<string, unknown>} */ (d.meta) : {};
+  const m = isObject(d.meta) ? d.meta : {};
   const navType = typeof m.navType === "string" && NAV_TYPE_ORDER.indexOf(m.navType) >= 0
-    ? m.navType
+    ? /** @type {import("./types.js").NavType} */ (m.navType)
     : "CUMULATIVE";
   const meta = {
     navType,
@@ -131,12 +157,12 @@ export function validateFundPayload(raw) {
  * 字段多且上游常缺失，一律按「字符串或 null」收窄，缺失显示「—」，绝不补零。
  *
  * @param {unknown} raw data 段
- * @returns {object} 已收窄的档案
+ * @returns {import("./types.js").FundProfile} 已收窄的档案
  * @throws {FundPayloadError} 结构不合法
  */
 export function validateFundProfile(raw) {
   if (!isObject(raw)) throw new FundPayloadError("档案响应 data 不是对象");
-  const d = /** @type {Record<string, unknown>} */ (raw);
+  const d = raw;
   const keys = [
     "category", "inceptionDate", "latestNavDate", "unitNav", "cumulativeNav",
     "dailyGrowth", "return1m", "return3m", "return6m", "return1y",
@@ -145,28 +171,28 @@ export function validateFundProfile(raw) {
     "stockRatio", "bondRatio", "cashRatio", "institutionRatio", "personalRatio",
     "performanceScore", "source", "disclaimer"
   ];
+  /** @type {Record<string, string|null|boolean|string[]>} */
   const out = {
     code: requireString(d.code, "profile.code"),
     name: requireString(d.name, "profile.name"),
     fromCache: d.fromCache === true,
-    topHoldings: Array.isArray(d.topHoldings)
-      ? d.topHoldings.filter((x) => typeof x === "string") : [],
+    topHoldings: stringArray(d.topHoldings),
     warnings: stringArray(d.warnings)
   };
   for (const k of keys) out[k] = nullableString(d[k], "profile." + k);
-  return out;
+  return /** @type {import("./types.js").FundProfile} */ (out);
 }
 
 /**
  * 校验基金搜索候选列表。
  * @param {unknown} raw data 段
- * @returns {{items: Array<{code:string,name:string,category:string,pinyin:string,matchType:string}>, total:number, warnings: string[]}}
+ * @returns {import("./types.js").FundHits} 命中列表
  */
 export function validateFundHits(raw) {
   if (!isObject(raw) || !Array.isArray(raw.items)) return { items: [], total: 0, warnings: [] };
-  const d = /** @type {Record<string, unknown>} */ (raw);
-  const items = d.items.filter(isObject).map((o) => {
-    const r = /** @type {Record<string, unknown>} */ (o);
+  const d = raw;
+  const items = raw.items.filter(isObject).map((o) => {
+    const r = o;
     return {
       code: typeof r.code === "string" ? r.code : "",
       name: typeof r.name === "string" ? r.name : "",

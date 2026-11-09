@@ -13,6 +13,21 @@ import {
 import { buildBarOption, buildCurveOption } from "./option.js";
 import { validateDcaPayload } from "./validate.js";
 
+/** @typedef {import("../types.js").DcaPayload} DcaPayload */
+/** @typedef {import("../types.js").DcaPlanDraft} DcaPlanDraft */
+/** @typedef {import("../types.js").DcaPlanRequest} DcaPlanRequest */
+
+/**
+ * 定投视图状态。
+ *
+ * @typedef {object} DcaState
+ * @property {DcaPlanDraft[]} plans 方案编辑态
+ * @property {number} seq 请求序号（丢弃过期响应）
+ * @property {EChartsInstance|null} curveChart 持仓市值曲线
+ * @property {EChartsInstance|null} barChart 收益对比柱状图
+ */
+
+/** @type {DcaState} */
 var state = {
   plans: [],
   seq: 0,
@@ -20,23 +35,65 @@ var state = {
   barChart: null
 };
 
+/**
+ * 按 id 取元素，取不到直接抛（fail fast）。
+ *
+ * @param {string} id 元素 id
+ * @returns {HTMLElement} 对应元素
+ * @throws {Error} 页面缺少该 id 的元素
+ */
 function el(id) {
   var node = document.getElementById(id);
   if (!node) throw new Error("页面缺少必需的 DOM 元素：#" + id);
   return node;
 }
+
+/**
+ * 按 id 取表单控件（input / select 通用，两者都有 .value）。
+ *
+ * @param {string} id 元素 id
+ * @returns {HTMLInputElement|HTMLSelectElement} 控件
+ */
+function field(id) {
+  return /** @type {HTMLInputElement|HTMLSelectElement} */ (el(id));
+}
+
+/**
+ * @param {string} id 元素 id
+ * @returns {HTMLButtonElement} 按钮
+ */
+function button(id) {
+  return /** @type {HTMLButtonElement} */ (el(id));
+}
+
+/**
+ * @param {unknown} v 原始值
+ * @returns {string} 转义后的文本
+ */
 function esc(v) {
   return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+
+/**
+ * @param {Date} d 日期
+ * @returns {string} YYYY-MM-DD
+ */
 function iso(d) {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")
     + "-" + String(d.getDate()).padStart(2, "0");
 }
+
+/** @returns {string} 当前选中基金代码（未选为空串） */
 function selectedFundCode() {
   var span = el("fundSelected").querySelector(".fund-code");
-  return span ? span.textContent.trim() : "";
+  return span ? (span.textContent || "").trim() : "";
 }
+
+/**
+ * @param {string} level alert-- 后面的级别
+ * @param {string} msg 文案
+ */
 function showAlert(level, msg) {
   var bar = el("dcaAlert");
   bar.className = "alert alert--" + level;
@@ -48,6 +105,11 @@ function hideAlert() {
   el("dcaAlert").textContent = "";
 }
 
+/**
+ * @param {ReadonlyArray<{value: string|number, label: string}>} list 选项
+ * @param {string|number|undefined} selected 当前值
+ * @returns {string} option 片段
+ */
 function options(list, selected) {
   return list.map(function (o) {
     return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(selected) ? " selected" : "")
@@ -55,6 +117,7 @@ function options(list, selected) {
   }).join("");
 }
 
+/** @param {DcaPlanDraft} plan 方案 */
 function timingOptions(plan) {
   if (plan.frequency === "WEEKLY" || plan.frequency === "BIWEEKLY") {
     return options(WEEKDAYS, plan.weekday);
@@ -68,6 +131,7 @@ function timingOptions(plan) {
   return '<option value="0">每个交易日</option>';
 }
 
+/** @param {DcaPlanDraft} plan 方案 */
 function timingLabel(plan) {
   if (plan.frequency === "WEEKLY" || plan.frequency === "BIWEEKLY") return TEXT.weekdayLabel;
   if (plan.frequency === "MONTHLY") return TEXT.domLabel;
@@ -78,9 +142,14 @@ function timingLabel(plan) {
 let planCounter = 0;
 function nextId() { planCounter += 1; return "plan-" + planCounter; }
 
+/**
+ * @param {Partial<DcaPlanDraft>} [overrides] 覆盖字段
+ * @returns {DcaPlanDraft} 新方案
+ */
 function defaultPlan(overrides) {
-  var budget = Number(el("dcaBudget").value) || 24000;
+  var budget = Number(field("dcaBudget").value) || 24000;
   var monthly = Math.max(10, Math.round(budget / 12 / 10) * 10);
+  /** @type {DcaPlanDraft} */
   var base = {
     id: nextId(), frequency: "MONTHLY", strategy: "FIXED",
     baseAmount: monthly, weekday: 2, dayOfMonth: 5,
@@ -91,11 +160,11 @@ function defaultPlan(overrides) {
 }
 
 function applyPreset() {
-  var budget = Number(el("dcaBudget").value) || 24000;
+  var budget = Number(field("dcaBudget").value) || 24000;
   var monthly = Math.max(10, Math.round(budget / 12 / 10) * 10);
-  var start = new Date(el("dcaStart").value);
-  var end = new Date(el("dcaEnd").value);
-  var years = Math.max(1, (end - start) / (365.25 * 86400000));
+  var start = new Date(field("dcaStart").value);
+  var end = new Date(field("dcaEnd").value);
+  var years = Math.max(1, (end.getTime() - start.getTime()) / (365.25 * 86400000));
   var lump = Math.max(100, Math.round(budget * years / 100) * 100);
 
   state.plans = FREQUENCIES.map(function (f) {
@@ -139,16 +208,18 @@ function renderPlans() {
 
   Array.from(el("dcaPlans").querySelectorAll(".dca-plan")).forEach(function (row) {
     var id = row.getAttribute("data-id");
-    var plan = state.plans.find(function (p) { return p.id === id; });
+    // 用 const：闭包里引用 var 会让 tsc 认为它可能被改写而丢失收窄
+    const plan = state.plans.find(function (p) { return p.id === id; });
     if (!plan) return;
-    Array.from(row.querySelectorAll("[data-field]")).forEach(function (control) {
-      var field = control.getAttribute("data-field");
+    Array.from(row.querySelectorAll("[data-field]")).forEach(function (node) {
+      var control = /** @type {HTMLInputElement|HTMLSelectElement} */ (node);
+      var key = control.getAttribute("data-field");
       control.addEventListener("change", function () {
-        applyField(plan, field, control.value);
-        if (field === "frequency" || field === "strategy") renderPlans();
+        applyField(plan, key, control.value);
+        if (key === "frequency" || key === "strategy") renderPlans();
       });
       if (control.tagName === "INPUT") {
-        control.addEventListener("input", function () { applyField(plan, field, control.value); });
+        control.addEventListener("input", function () { applyField(plan, key, control.value); });
       }
     });
     var del = row.querySelector("[data-del]");
@@ -159,6 +230,14 @@ function renderPlans() {
   });
 }
 
+/**
+ * 把表单改动写回方案。field 是 HTML 上的 data-field，不是 DcaPlanDraft 的键名，
+ * 因此这里显式分支处理，其余走索引赋值。
+ *
+ * @param {DcaPlanDraft} plan 方案
+ * @param {string|null} field 字段名
+ * @param {string} value 控件值
+ */
 function applyField(plan, field, value) {
   if (field === "timing") {
     if (plan.frequency === "MONTHLY") plan.dayOfMonth = Number(value);
@@ -167,9 +246,14 @@ function applyField(plan, field, value) {
   }
   if (field === "baseAmount") plan.baseAmount = Math.max(10, Number(value) || 10);
   else if (field === "maWindow") plan.maWindow = Number(value);
-  else plan[field] = value;
+  else if (field) {
+    /** @type {Record<string, unknown>} */
+    var bag = plan;
+    bag[field] = value;
+  }
 }
 
+/** @returns {DcaPlanRequest[]} 提交给回测接口的方案 */
 function collectPlans() {
   return state.plans.map(function (p) {
     return {
@@ -182,6 +266,11 @@ function collectPlans() {
   });
 }
 
+/**
+ * @param {string} path 接口路径
+ * @param {unknown} payload 请求体
+ * @returns {Promise<any>} data 段
+ */
 function apiPost(path, payload) {
   return fetch(path, {
     method: "POST",
@@ -195,12 +284,17 @@ function apiPost(path, payload) {
     });
 }
 
+/**
+ * @param {unknown} v 数值字符串
+ * @returns {string} CSS 类名（涨红跌绿）
+ */
 function tone(v) {
   var n = Number(v);
   if (!Number.isFinite(n) || n === 0) return "is-muted";
   return n > 0 ? "is-up" : "is-down";
 }
 
+/** @param {DcaPayload} payload 回测结果 */
 function renderTable(payload) {
   var head = ["方案", "累计投入", "期末市值", "总收益", "收益率", "年化 XIRR", "最大回撤", "期数", "单期金额", "分红现金", "多起点均值", "跑赢定额"];
   var rows = payload.plans.map(function (p) {
@@ -225,10 +319,19 @@ function renderTable(payload) {
     + "</tr></thead><tbody>" + rows + "</tbody></table>";
 }
 
+/**
+ * 初始化两张图（已建则复用），返回实例。
+ *
+ * @returns {{curve: EChartsInstance, bar: EChartsInstance}} 图表实例
+ */
 function ensureCharts() {
-  if (!state.curveChart) state.curveChart = window.echarts.init(el("dcaCurveChart"), null, { renderer: "canvas" });
-  if (!state.barChart) state.barChart = window.echarts.init(el("dcaBarChart"), null, { renderer: "canvas" });
+  if (!state.curveChart) state.curveChart = echarts.init(el("dcaCurveChart"), null, { renderer: "canvas" });
+  if (!state.barChart) state.barChart = echarts.init(el("dcaBarChart"), null, { renderer: "canvas" });
   window.addEventListener("resize", resizeDcaCharts);
+  return {
+    curve: /** @type {EChartsInstance} */ (state.curveChart),
+    bar: /** @type {EChartsInstance} */ (state.barChart)
+  };
 }
 
 /** 基金 Tab 切回可见时调用：容器从 display:none 恢复后必须重算尺寸。 */
@@ -238,16 +341,23 @@ export function resizeDcaCharts() {
   if (state.barChart) state.barChart.resize();
 }
 
+/**
+ * @param {unknown} v 原始值
+ * @param {string} [suffix] 单位后缀
+ * @returns {string} 展示文本（缺失为「—」，不补 0）
+ */
 function dash(v, suffix) {
   return v === null || v === undefined || v === "" ? "—" : esc(v) + (suffix || "");
 }
 
+/** @param {DcaPayload} payload 回测结果 */
 function renderState(payload) {
   var s = payload.assetState;
   var box = el("dcaState");
   if (!s) { box.hidden = true; return; }
   box.hidden = false;
   box.className = "dca-state" + (s.trendLike ? " is-trend" : "");
+  /** @type {Array<[string, string|null, string]>} */
   var items = [
     ["最新复权净值", s.latestNav, ""],
     ["距历史高点回撤", s.currentDrawdown, "%"],
@@ -263,6 +373,7 @@ function renderState(payload) {
     + "<p style='margin:7px 0 0'>" + esc(s.hint) + "</p>";
 }
 
+/** @param {DcaPayload} payload 回测结果 */
 function renderBenchmark(payload) {
   var b = payload.benchmark;
   var box = el("dcaBenchmark");
@@ -274,15 +385,16 @@ function renderBenchmark(payload) {
     + "%）。" + esc(b.note);
 }
 
+/** @param {DcaPayload} payload 回测结果 */
 function renderResult(payload) {
   el("dcaResult").hidden = false;
   renderState(payload);
   renderBenchmark(payload);
   el("dcaConclusion").innerHTML = "<b>" + esc(TEXT.conclusionTitle) + "：</b>" + esc(payload.comparison.note);
   renderTable(payload);
-  ensureCharts();
-  state.curveChart.setOption(buildCurveOption(payload), { notMerge: true });
-  state.barChart.setOption(buildBarOption(payload), { notMerge: true });
+  var charts = ensureCharts();
+  charts.curve.setOption(buildCurveOption(payload), { notMerge: true });
+  charts.bar.setOption(buildBarOption(payload), { notMerge: true });
   resizeDcaCharts();
 
   var m = payload.meta;
@@ -302,14 +414,14 @@ function run() {
   if (!/^\d{6}$/.test(code)) { showAlert("info", TEXT.needFund); return; }
   var plans = collectPlans();
   if (!plans.length) { showAlert("warn", TEXT.needPlans); return; }
-  var start = el("dcaStart").value;
-  var end = el("dcaEnd").value;
+  var start = field("dcaStart").value;
+  var end = field("dcaEnd").value;
   if (!start || !end || start >= end) { showAlert("warn", "请选择合法的回测起止日期"); return; }
 
   var seq = ++state.seq;
   hideAlert();
-  el("dcaRunBtn").disabled = true;
-  el("dcaRunBtn").textContent = "回测中…";
+  button("dcaRunBtn").disabled = true;
+  button("dcaRunBtn").textContent = "回测中…";
   apiPost("/api/v1/funds/" + encodeURIComponent(code) + "/dca-backtest", {
     start: start, end: end, plans: plans, robust: true
   }).then(function (data) {
@@ -320,8 +432,8 @@ function run() {
     showAlert("error", "回测失败：" + (err && err.message ? err.message : String(err)));
   }).finally(function () {
     if (seq !== state.seq) return;
-    el("dcaRunBtn").disabled = false;
-    el("dcaRunBtn").textContent = "开始回测";
+    button("dcaRunBtn").disabled = false;
+    button("dcaRunBtn").textContent = "开始回测";
   });
 }
 
@@ -333,8 +445,8 @@ export function runDca() {
 export function initDcaView() {
   var end = new Date();
   var start = new Date(end.getFullYear() - 5, end.getMonth(), end.getDate());
-  el("dcaStart").value = iso(start);
-  el("dcaEnd").value = iso(end);
+  field("dcaStart").value = iso(start);
+  field("dcaEnd").value = iso(end);
 
   applyPreset();
 
@@ -342,16 +454,18 @@ export function initDcaView() {
   el("dcaAddBtn").addEventListener("click", function () {
     if (state.plans.length >= MAX_PLANS) { showAlert("warn", "最多同时对比 " + MAX_PLANS + " 个方案"); return; }
     var rotating = ["MA_INDEX", "DRAWDOWN", "FIXED", "MA_NAV"];
-    state.plans.push(defaultPlan({ strategy: rotating[state.plans.length % rotating.length] }));
+    var pick = rotating[state.plans.length % rotating.length] || "FIXED";
+    state.plans.push(defaultPlan({ strategy: pick }));
     renderPlans();
   });
-  el("dcaBudget").addEventListener("change", function () {
-    var budget = Number(el("dcaBudget").value) || 24000;
+  field("dcaBudget").addEventListener("change", function () {
+    var budget = Number(field("dcaBudget").value) || 24000;
     FREQUENCIES.forEach(function (f) {
       var p = state.plans.find(function (x) { return x.frequency === f.value && x.strategy === "FIXED" && x.dividendMode === "REINVEST"; });
       if (p) p.baseAmount = Math.max(10, Math.round(budget / perYearOf(f.value) / 10) * 10);
     });
-    var years = Math.max(1, (new Date(el("dcaEnd").value) - new Date(el("dcaStart").value)) / (365.25 * 86400000));
+    var years = Math.max(1, (new Date(field("dcaEnd").value).getTime()
+      - new Date(field("dcaStart").value).getTime()) / (365.25 * 86400000));
     state.plans.forEach(function (p) {
       if (p.frequency === "LUMP_SUM") p.baseAmount = Math.max(100, Math.round(budget * years / 100) * 100);
       if (p.frequency === "MONTHLY" && p.dividendMode === "CASH") {

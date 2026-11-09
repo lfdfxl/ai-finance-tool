@@ -1013,7 +1013,7 @@ import { log, logError } from "./logger.js";
   /**
    * 当前视图。
    *
-   * @type {"valuation-chart"|"peer-compare"|"fund-nav"}
+   * @type {"valuation-chart"|"peer-compare"|"fund-nav"|"fund-dca"}
    */
   var activeView = "valuation-chart";
 
@@ -1058,7 +1058,9 @@ import { log, logError } from "./logger.js";
     if (name === "peer-compare") {
       showPeerView();
     } else if (isFund) {
-      showFundView(name);
+      // isFund 是布尔变量，tsc 不会据此收窄 name；这里显式窄化，顺带把
+      // "fund-dca" 之外的情况都归到净值走势，避免传进未定义的子视图名。
+      showFundView(name === "fund-dca" ? "fund-dca" : "fund-nav");
     } else if (state.chart) {
       state.chart.resize();
     }

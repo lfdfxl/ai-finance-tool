@@ -22,8 +22,32 @@ import { buildProfileModel } from "./profile.js";
 import { initDcaView, resizeDcaCharts, runDca } from "./dca/view.js";
 import { validateFundHits, validateFundPayload, validateFundProfile } from "./validate.js";
 
+/** @typedef {import("./types.js").FundPayload} FundPayload */
+/** @typedef {import("./types.js").FundHit} FundHit */
+/** @typedef {import("./types.js").FundProfile} FundProfile */
+/** @typedef {import("./types.js").FundSelection} FundSelection */
+/** @typedef {import("./types.js").NavType} NavType */
+
+/**
+ * 视图状态。
+ *
+ * @typedef {object} FundState
+ * @property {FundSelection|null} fund 已选基金
+ * @property {string|null} start 区间起
+ * @property {string|null} end 区间止
+ * @property {number|null} years 快捷年数（手动改日期后置 null）
+ * @property {NavType} navType 当前口径
+ * @property {EChartsInstance|null} chart 图表实例
+ * @property {number|null} searchTimer 输入防抖定时器
+ * @property {FundHit[]} searchItems 当前候选（下标即下拉项的 data-index）
+ * @property {number} requestSeq 走势图请求序号（丢弃过期响应）
+ * @property {number} profileSeq 档案请求序号
+ * @property {"fund-nav"|"fund-dca"} pane 当前子视图
+ */
+
 var API = "/api/v1";
 
+/** @type {FundState} */
 var state = {
   fund: null,
   start: null,
@@ -38,29 +62,62 @@ var state = {
   pane: "fund-nav"
 };
 
+/**
+ * 按 id 取元素，取不到直接抛（fail fast）。
+ *
+ * @param {string} id 元素 id
+ * @returns {HTMLElement} 对应元素
+ * @throws {Error} 页面缺少该 id 的元素
+ */
 function el(id) {
   var node = document.getElementById(id);
   if (node === null) throw new Error("页面缺少必需的 DOM 元素：#" + id);
   return node;
 }
 
+/**
+ * 按 id 取表单控件（input / select 通用，两者都有 .value）。
+ *
+ * @param {string} id 元素 id
+ * @returns {HTMLInputElement|HTMLSelectElement} 控件
+ */
+function field(id) {
+  return /** @type {HTMLInputElement|HTMLSelectElement} */ (el(id));
+}
+
+/**
+ * @param {unknown} v 原始值
+ * @returns {string} 转义后的文本
+ */
 function esc(v) {
   return String(v)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+/**
+ * @param {unknown} err 捕获到的错误
+ * @returns {string} 可直接展示的文案
+ */
 function humanize(err) {
-  if (err && typeof err.message === "string" && err.message) return err.message;
+  if (err && typeof err === "object" && "message" in err
+      && typeof err.message === "string" && err.message) return err.message;
   return "请求失败，请稍后重试";
 }
 
-/** 统一请求封装（与 app.js 的信封约定一致）。 */
+/** 统一请求封装（与 app.js 的信封约定一致）。
+ *
+ * @param {string} path 接口路径
+ * @param {Record<string, unknown>} [params] 查询参数
+ * @returns {Promise<any>} data 段
+ */
 function apiGet(path, params) {
   var url = API + path;
+  /** @type {string[]} */
   var pairs = [];
-  Object.keys(params || {}).forEach(function (k) {
-    var v = params[k];
+  var query = params || {};
+  Object.keys(query).forEach(function (k) {
+    var v = query[k];
     if (v === undefined || v === null || v === "") return;
     pairs.push(encodeURIComponent(k) + "=" + encodeURIComponent(String(v)));
   });
@@ -70,6 +127,7 @@ function apiGet(path, params) {
     .then(function (body) {
       if (!body) throw new Error("服务无响应或响应格式异常");
       if (body.code !== "OK") {
+        /** @type {Error & {code?: string, requestId?: string}} */
         var e = new Error(body.message || "请求失败");
         e.code = body.code;
         e.requestId = body.requestId || "";
@@ -79,7 +137,12 @@ function apiGet(path, params) {
     });
 }
 
-/** POST 请求封装（搜索历史回写）。 */
+/** POST 请求封装（搜索历史回写）。
+ *
+ * @param {string} path 接口路径
+ * @param {unknown} payload 请求体
+ * @returns {Promise<any>} data 段
+ */
 function apiPost(path, payload) {
   return fetch(API + path, {
     method: "POST",
@@ -107,21 +170,34 @@ function getClientId() {
   }
 }
 
-/** 从搜索历史响应里取 items 数组（结构未知，逐层收窄）。 */
+/** 从搜索历史响应里取 items 数组（结构未知，逐层收窄）。
+ *
+ * @param {unknown} data 响应 data 段
+ * @returns {FundSelection[]} 历史项（缺 code/name 的丢弃）
+ */
 function readItems(data) {
   if (typeof data !== "object" || data === null) return [];
   var raw = /** @type {Record<string, unknown>} */ (data)["items"];
   if (!Array.isArray(raw)) return [];
+  /** @type {FundSelection[]} */
   var out = [];
   for (var i = 0; i < raw.length; i++) {
-    var item = raw[i];
-    if (typeof item === "object" && item !== null) {
-      out.push(/** @type {Record<string, unknown>} */ (item));
+    var item = /** @type {Record<string, unknown>} */ (raw[i]);
+    if (typeof item.code === "string" && typeof item.name === "string") {
+      out.push({
+        code: item.code,
+        name: item.name,
+        category: typeof item.category === "string" ? item.category : ""
+      });
     }
   }
   return out;
 }
 
+/**
+ * @param {string} level alert-- 后面的级别
+ * @param {string} msg 文案
+ */
 function showAlert(level, msg) {
   var bar = el("fundAlert");
   bar.className = "alert alert--" + level;
@@ -135,13 +211,20 @@ function hideAlert() {
   bar.textContent = "";
 }
 
+/**
+ * @param {Date} d 日期
+ * @returns {string} YYYY-MM-DD
+ */
 function iso(d) {
   var m = String(d.getMonth() + 1).padStart(2, "0");
   var day = String(d.getDate()).padStart(2, "0");
   return d.getFullYear() + "-" + m + "-" + day;
 }
 
-/** 按年数设置起止日期（end 为今天，与股票模块的 applyQuickRange 同口径）。 */
+/** 按年数设置起止日期（end 为今天，与股票模块的 applyQuickRange 同口径）。
+ *
+ * @param {number} years 年数
+ */
 function applyQuickRange(years) {
   var end = new Date();
   var start = new Date(end.getFullYear(), end.getMonth(), end.getDate());
@@ -149,8 +232,8 @@ function applyQuickRange(years) {
   state.start = iso(start);
   state.end = iso(end);
   state.years = years;
-  el("fundStartDate").value = state.start;
-  el("fundEndDate").value = state.end;
+  field("fundStartDate").value = state.start;
+  field("fundEndDate").value = state.end;
   Array.from(el("fundQuickRanges").querySelectorAll(".chip")).forEach(function (chip) {
     chip.classList.toggle("is-active", Number(chip.getAttribute("data-years")) === years);
   });
@@ -166,6 +249,12 @@ function closeList() {
   el("fundSearchInput").setAttribute("aria-expanded", "false");
 }
 
+/**
+ * @param {string} q 搜索词
+ * @param {unknown} err 搜索失败时的错误
+ * @param {string[]} warnings 告警
+ * @param {number} total 命中总数（可能大于已展示条数）
+ */
 function renderHits(q, err, warnings, total) {
   var list = el("fundSearchList");
   if (err) {
@@ -174,6 +263,7 @@ function renderHits(q, err, warnings, total) {
     list.innerHTML = '<li class="opt-empty">未找到「' + esc(q)
       + '」，试试更短的词或多个关键词，如「白酒 指数」</li>';
   } else {
+    /** @type {Record<string, string>} */
     var badgeMap = { fuzzy: "模糊命中", category: "分类命中", pinyin: "拼音命中", "pinyin-full": "拼音命中" };
     var html = state.searchItems.map(function (it, i) {
       var tag = badgeMap[it.matchType]
@@ -205,11 +295,12 @@ function renderHits(q, err, warnings, total) {
   if (warnings && warnings.length) showAlert("info", warnings.join("；"));
 }
 
+/** @param {string} q 搜索词 */
 function doSearch(q) {
   apiGet("/funds/search", {
     q: q,
     limit: 10,
-    category: el("fundCategorySelect").value || "ALL"
+    category: field("fundCategorySelect").value || "ALL"
   })
     .then(function (data) {
       var parsed = validateFundHits(data);
@@ -222,6 +313,7 @@ function doSearch(q) {
     });
 }
 
+/** @param {FundSelection} item 选中的基金 */
 function selectFund(item) {
   state.fund = { code: item.code, name: item.name, category: item.category };
   var box = el("fundSelected");
@@ -229,7 +321,7 @@ function selectFund(item) {
   box.innerHTML = esc(item.name) + '<span class="fund-code">' + esc(item.code) + "</span>";
   el("fundName").textContent = item.name + "（" + item.code + "）";
   el("fundSub").textContent = (item.category || "公募基金") + " · 净值走势与历史位置";
-  el("fundSearchInput").value = item.name;
+  field("fundSearchInput").value = item.name;
   closeList();
   recordFundHistory(item);
   loadProfile();
@@ -270,6 +362,7 @@ function loadFundHistory() {
     .catch(function () { renderFundHistory([]); });
 }
 
+/** @param {FundSelection[]} items 历史项 */
 function renderFundHistory(items) {
   var wrap = el("fundHistoryItems");
   if (!items.length) {
@@ -288,6 +381,7 @@ function renderFundHistory(items) {
   });
 }
 
+/** @param {FundSelection} item 选中的基金 */
 function recordFundHistory(item) {
   apiPost("/funds/search-history", {
     clientId: getClientId(),
@@ -299,7 +393,10 @@ function recordFundHistory(item) {
 
 /* -------------------------------------------------------------- 档案卡 */
 
-/** 展开 / 收起档案明细（默认收起，只留一行摘要）。 */
+/** 展开 / 收起档案明细（默认收起，只留一行摘要）。
+ *
+ * @param {boolean} expanded 是否展开
+ */
 function setProfileExpanded(expanded) {
   var detail = el("fundProfileDetail");
   var btn = el("fundProfileToggle");
@@ -308,6 +405,7 @@ function setProfileExpanded(expanded) {
   btn.textContent = expanded ? "收起档案" : "展开完整档案";
 }
 
+/** @param {FundProfile} profile 已收窄的档案 */
 function renderProfile(profile) {
   var model = buildProfileModel(profile);
   var card = el("fundProfileCard");
@@ -365,11 +463,13 @@ function loadProfile() {
 
 /* -------------------------------------------------------------- 图表渲染 */
 
+/** @param {boolean} on 是否进入加载态 */
 function setLoading(on) {
   el("fundChartLoading").hidden = !on;
   if (on) hideAlert();
 }
 
+/** @param {FundPayload} payload 已收窄的 payload */
 function renderPosition(payload) {
   var card = el("fundPositionCard");
   var p = payload.position;
@@ -390,9 +490,11 @@ function renderPosition(payload) {
     + "本工具暂未接入该类授权数据源，故不提供，也不猜测。";
 }
 
+/** @param {FundPayload} payload 已收窄的 payload */
 function renderMeta(payload) {
   var s = describeFundState(payload);
   var m = payload.meta;
+  /** @type {Array<[string, string]>} */
   var pairs = [
     ["口径", m.navTypeLabel],
     ["区间", m.start + " ~ " + m.end],
@@ -438,9 +540,9 @@ function loadChart() {
         if (state.chart) state.chart.clear();
         return;
       }
-      ensureChart();
-      state.chart.setOption(buildFundOption(payload, state.navType), { notMerge: true });
-      state.chart.resize();
+      var chart = ensureChart();
+      chart.setOption(buildFundOption(payload, state.navType), { notMerge: true });
+      chart.resize();
     })
     .catch(function (err) {
       if (seq !== state.requestSeq) return;
@@ -453,12 +555,21 @@ function loadChart() {
     });
 }
 
+/**
+ * 初始化图表（已建则复用），返回实例。
+ *
+ * 容器从 display:none 恢复后 ECharts 拿到的是 0×0，所以调用方必须 resize。
+ *
+ * @returns {EChartsInstance} 图表实例
+ */
 function ensureChart() {
-  if (state.chart) return;
-  state.chart = window.echarts.init(el("fundChart"), null, { renderer: "canvas" });
-  window.addEventListener("resize", function () {
-    if (state.chart && !el("viewFund").hidden) state.chart.resize();
-  });
+  if (!state.chart) {
+    state.chart = echarts.init(el("fundChart"), null, { renderer: "canvas" });
+    window.addEventListener("resize", function () {
+      if (state.chart && !el("viewFund").hidden) state.chart.resize();
+    });
+  }
+  return state.chart;
 }
 
 /* ---------------------------------------------------------------- 初始化 */
@@ -469,11 +580,11 @@ function ensureChart() {
  *  @param {"fund-nav"|"fund-dca"} pane 目标子视图
  */
 export function showFundView(pane) {
-  var target = pane === "fund-dca" ? "fund-dca" : "fund-nav";
+  var target = /** @type {"fund-nav"|"fund-dca"} */ (pane === "fund-dca" ? "fund-dca" : "fund-nav");
   var changed = state.pane !== target;
   state.pane = target;
   Array.from(document.querySelectorAll("[data-fund-pane]")).forEach(function (node) {
-    node.hidden = node.getAttribute("data-fund-pane") !== target;
+    /** @type {HTMLElement} */ (node).hidden = node.getAttribute("data-fund-pane") !== target;
   });
   if (state.chart) state.chart.resize();
   resizeDcaCharts();
@@ -499,7 +610,7 @@ export function showFundView(pane) {
 
 /** 应用启动时调用一次，绑定基金视图的全部事件。 */
 export function initFundView() {
-  var searchInput = el("fundSearchInput");
+  var searchInput = /** @type {HTMLInputElement} */ (el("fundSearchInput"));
   loadCategories();
   loadFundHistory();
   el("fundCategorySelect").addEventListener("change", function () {
@@ -517,7 +628,8 @@ export function initFundView() {
   });
   searchInput.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closeList();
-    if (e.key === "Enter" && state.searchItems.length) selectFund(state.searchItems[0]);
+    var first = state.searchItems[0];
+    if (e.key === "Enter" && first) selectFund(first);
   });
   document.addEventListener("click", function (e) {
     if (e.target instanceof Node && !el("fundSearchBox").contains(e.target)) closeList();
@@ -528,12 +640,12 @@ export function initFundView() {
       applyQuickRange(Number(chip.getAttribute("data-years")));
     });
   });
-  el("fundStartDate").addEventListener("change", function () {
-    state.start = el("fundStartDate").value;
+  field("fundStartDate").addEventListener("change", function () {
+    state.start = field("fundStartDate").value;
     state.years = null;
   });
-  el("fundEndDate").addEventListener("change", function () {
-    state.end = el("fundEndDate").value;
+  field("fundEndDate").addEventListener("change", function () {
+    state.end = field("fundEndDate").value;
     state.years = null;
   });
   el("fundQueryBtn").addEventListener("click", function () { loadChart(); });
@@ -542,7 +654,7 @@ export function initFundView() {
     btn.addEventListener("click", function () {
       var navType = String(btn.getAttribute("data-navtype"));
       if (NAV_TYPE_ORDER.indexOf(navType) < 0 || navType === state.navType) return;
-      state.navType = navType;
+      state.navType = /** @type {NavType} */ (navType);
       Array.from(el("fundNavButtons").querySelectorAll(".metric-btn")).forEach(function (b) {
         b.classList.toggle("is-active", b === btn);
       });

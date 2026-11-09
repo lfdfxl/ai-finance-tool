@@ -1,19 +1,36 @@
 /* 定投回测响应校验（纯函数）。 */
 
 export class DcaPayloadError extends Error {
+  /** @param {string} message 错误文案 */
   constructor(message) {
     super(message);
     this.name = "DcaPayloadError";
   }
 }
 
+/**
+ * @param {unknown} v 待判值
+ * @returns {v is Record<string, unknown>} 是否为普通对象（非数组、非 null）
+ */
 function isObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
+
+/**
+ * @param {unknown} v 待收窄的值
+ * @param {string} [fallback] 缺失时的回退值
+ * @returns {string} 字符串
+ */
 function str(v, fallback = "") {
   return typeof v === "string" ? v : fallback;
 }
-/** 后端承诺金额/比率一律以 Decimal 字符串下发；出现 number 说明契约被破坏。 */
+
+/** 后端承诺金额/比率一律以 Decimal 字符串下发；出现 number 说明契约被破坏。
+ *
+ * @param {unknown} v 待收窄的值
+ * @param {string} [fallback] 缺失时的回退值
+ * @returns {string} Decimal 字符串
+ */
 function numStr(v, fallback = "0") {
   if (typeof v === "string") return v;
   if (typeof v === "number" || typeof v === "boolean") {
@@ -21,25 +38,31 @@ function numStr(v, fallback = "0") {
   }
   return fallback;
 }
+
+/**
+ * @param {unknown} v 待收窄的值
+ * @returns {string[]} 只保留字符串项
+ */
 function strArray(v) {
   return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 }
 
-/** @param {unknown} raw apiPost 返回的 data 段 */
+/** @param {unknown} raw apiPost 返回的 data 段
+ *  @returns {import("../types.js").DcaPayload} 已收窄的 payload */
 export function validateDcaPayload(raw) {
   if (!isObject(raw)) throw new DcaPayloadError("响应 data 不是对象");
-  const d = /** @type {Record<string, unknown>} */ (raw);
+  const d = raw;
   if (!Array.isArray(d.plans)) throw new DcaPayloadError("缺少 plans 数组");
 
-  const f = isObject(d.fund) ? /** @type {Record<string, unknown>} */ (d.fund) : {};
-  const m = isObject(d.meta) ? /** @type {Record<string, unknown>} */ (d.meta) : {};
-  const c = isObject(d.comparison) ? /** @type {Record<string, unknown>} */ (d.comparison) : {};
+  const f = isObject(d.fund) ? d.fund : {};
+  const m = isObject(d.meta) ? d.meta : {};
+  const c = isObject(d.comparison) ? d.comparison : {};
 
   const plans = d.plans.map((p, i) => {
     if (!isObject(p)) throw new DcaPayloadError("plans[" + i + "] 不是对象");
-    const r = /** @type {Record<string, unknown>} */ (p);
+    const r = p;
     const curve = Array.isArray(r.curve) ? r.curve.filter(isObject).map((o) => {
-      const q = /** @type {Record<string, unknown>} */ (o);
+      const q = o;
       return { date: str(q.date), invested: numStr(q.invested), value: numStr(q.value) };
     }).filter((x) => x.date) : [];
     return {
@@ -63,11 +86,12 @@ export function validateDcaPayload(raw) {
     };
   });
 
+  /** @type {Record<string, import("../types.js").DcaRobust>} */
   const robust = {};
   if (isObject(d.robust)) {
-    for (const [key, val] of Object.entries(/** @type {Record<string, unknown>} */ (d.robust))) {
+    for (const [key, val] of Object.entries(d.robust)) {
       if (!isObject(val)) continue;
-      const r = /** @type {Record<string, unknown>} */ (val);
+      const r = val;
       robust[key] = {
         windows: typeof r.windows === "number" ? r.windows : 0,
         avgReturnRate: numStr(r.avgReturnRate),
@@ -78,8 +102,9 @@ export function validateDcaPayload(raw) {
     }
   }
 
-  const b = isObject(d.benchmark) ? /** @type {Record<string, unknown>} */ (d.benchmark) : null;
-  const a = isObject(d.assetState) ? /** @type {Record<string, unknown>} */ (d.assetState) : null;
+  const b = isObject(d.benchmark) ? d.benchmark : null;
+  const a = isObject(d.assetState) ? d.assetState : null;
+  /** @param {unknown} v 待收窄的值 @returns {string|null} 字符串或 null */
   const maybe = (v) => (typeof v === "string" ? v : null);
 
   return {
