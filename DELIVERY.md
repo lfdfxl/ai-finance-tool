@@ -1480,13 +1480,8 @@ K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
 | `pytest`（junit 解析） | **381 tests, 0 failures, 0 errors**（57s） |
 | `node --test "tests/**/*.test.js"` | **158 passed** |
 | `tsc -p jsconfig.json` | **exit 0，0 error** |
-| 真实服务 11 项探测 | health / 搜索 / 分类 / 静态资源 `no-cache` / `types.js` 可取 /
-  nav-chart（352 点，回源）/ 档案 / dca-backtest（1 方案，352 点曲线）/ 搜索历史 /
-  股票 valuation-chart（447 点）**全部 PASS** |
-| DOM 桩冒烟（临时脚本，不入库） | 依次执行 `initFundView` → 输入搜索 → Enter 选中 →
-  切「模拟定投」→ 切回「净值走势」，**0 异常**；档案网格、元信息条、历史、回测表格与
-  结论均已产出，图表 `setOption` 调用 4 次（走势图 2 次 + 定投曲线/柱状各 1 次）、
-  实例 3 个 |
+| 真实服务 11 项探测 | health / 搜索 / 分类 / 静态资源 `no-cache` / `types.js` / nav-chart（352 点，回源）/ 档案 / dca-backtest（1 方案，352 点曲线）/ 搜索历史 / 股票 valuation-chart（447 点）**全部 PASS** |
+| DOM 桩冒烟（临时脚本，不入库） | `initFundView` → 输入搜索 → Enter 选中 → 切「模拟定投」→ 切回「净值走势」，**0 异常**；档案网格、元信息条、历史、回测表格与结论均已产出，`setOption` 调用 4 次（走势图 2 次 + 定投曲线/柱状各 1 次）、实例 3 个 |
 
 ---
 
