@@ -53,6 +53,7 @@ class DividendMeta(BaseModel):
     exDividendCount: int = 0
     latestExDate: Optional[str] = None
     ttmDividendPerShare: Optional[str] = None
+    priceSource: str = Field(default="", description="本次股价实际使用的数据源（轮询）")
     sources: Dict[str, str] = Field(default_factory=dict)
     warnings: List[str] = Field(default_factory=list)
 

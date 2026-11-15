@@ -57,6 +57,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import time
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -230,6 +231,10 @@ class EastmoneyProvider:
         self._client = client or httpx.Client(
             timeout=timeout, headers=_DEFAULT_HEADERS, follow_redirects=True
         )
+        #: 取价轮询游标：下一次从哪个源开始（随机起点，避免多实例同时打同一家）
+        self._rr_cursor = random.randrange(3)
+        #: 最近一次成功取价用的源（供上层写入 meta，便于核对与排查）
+        self.last_price_source = ""
 
     # ------------------------------------------------------------------ 基础
 
@@ -251,6 +256,7 @@ class EastmoneyProvider:
         params: Dict[str, Any],
         referer: str,
         retries: Optional[int] = None,
+        timeout: Optional[float] = None,
     ) -> Any:
         """带重试的 GET + JSON 解析。
 
@@ -273,7 +279,9 @@ class EastmoneyProvider:
         last_err: Optional[Exception] = None
         for attempt in range(budget + 1):
             try:
-                resp = self._client.get(url, params=params, headers=headers)
+                resp = self._client.get(
+                    url, params=params, headers=headers, timeout=timeout
+                ) if timeout else self._client.get(url, params=params, headers=headers)
                 if resp.status_code == 429:
                     raise _RateLimited("上游限流(429)")
                 resp.raise_for_status()
@@ -541,15 +549,21 @@ class EastmoneyProvider:
 
         cursor_end = end
         for _page in range(_TENCENT_MAX_PAGES):
+            # 根数按「本页实际需要覆盖的自然日跨度」给，最多 640。
+            # 实测：区间只有 4 天却传 640 根，腾讯直接返回 501 Not Implemented。
+            span = max(10, (cursor_end - start).days + 10)
+            bars = min(_TENCENT_MAX_BARS, span)
             payload = self._get_json(
                 _TENCENT_KLINE_URL,
                 {
                     "param": (
                         f"{symbol},day,{start.isoformat()},"
-                        f"{cursor_end.isoformat()},{_TENCENT_MAX_BARS},{fq}"
+                        f"{cursor_end.isoformat()},{bars},{fq}"
                     )
                 },
                 referer="https://gu.qq.com/",
+                timeout=3.0,
+                retries=0,
             )
             node = ((payload or {}).get("data") or {}).get(symbol) or {}
             rows = node.get(expected_key)
@@ -647,31 +661,58 @@ class EastmoneyProvider:
         Returns:
             ``{交易日: 收盘价}``；无法识别市场时返回空字典。
         """
-        # 实测（2026-11-15）：东财 push2his 的 K 线接口在本机 8 个候选主机全部断开，
-        # 每个超时 5 秒，一次就要空等 40 秒 —— 因此**不再回退东财**。
-        # 链路固定为：腾讯（0.2~0.3s）→ 新浪（约 3s）。港股只走东财。
+        # 取价走**轮询**：腾讯 / 新浪 / 东财 三个源按游标轮流做首选。
+        #
+        # 为什么要轮询而不是固定主备：
+        #   三家收盘价实测一致，但如果长期只打腾讯，高频查询容易把单源打到限流；
+        #   轮流分摊能把每个源的请求量压到 1/3。
+        #
+        # 失败切换：首选源超时/报错就立刻试下一个（同一个请求内），全部失败才抛错。
+        # 东财保留为第三个源 —— 它今天被限流不代表明天不可用，
+        # 但调用时**限制候选主机数为 2**，避免 8 个坏节点各超时 5 秒拖出 40 秒空等。
         if market is Market.HK:
             secid = build_secid(market, code)
             return self._fetch_kline(secid, start, end, adjust) if secid else {}
-        # 注意：不要用 `loader is self._fetch_kline_tencent` 这种方式挑参数 ——
-        # 绑定方法每次访问都是新对象，is 判断会失效，结果是参数少传一个，
-        # 腾讯源永远走不通，白白回退到东财空等 40 秒（踩过）。
-        try:
-            data, _warnings = self._fetch_kline_tencent(market, code, start, end, adjust)
-            if data:
-                return data
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("腾讯 K 线失败 code=%s err=%s", code, exc)
-        try:
-            data = self._fetch_kline_sina(market, code, start, end)
-            if data:
-                return data
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("新浪 K 线失败 code=%s err=%s", code, exc)
-        raise ProviderUnavailableError(f"腾讯与新浪 K 线均不可用: {code}")
+
+        sources = ("tencent", "sina", "eastmoney")
+        total = len(sources)
+        begin = self._rr_cursor % total
+        errors: list[str] = []
+        for offset in range(total):
+            idx = (begin + offset) % total
+            name = sources[idx]
+            try:
+                if name == "tencent":
+                    data, _warnings = self._fetch_kline_tencent(
+                        market, code, start, end, adjust
+                    )
+                elif name == "sina":
+                    data = self._fetch_kline_sina(market, code, start, end)
+                else:
+                    secid = build_secid(market, code)
+                    if not secid:
+                        raise ProviderUnavailableError("无法识别市场")
+                    data = self._fetch_kline(secid, start, end, adjust, max_hosts=2)
+                if data:
+                    # 成功即把游标推到下一个源：下一次请求换一家，实现分摊
+                    self._rr_cursor = (idx + 1) % total
+                    self.last_price_source = name
+                    return data
+                errors.append(f"{name}: 空数据")
+            except Exception as exc:  # noqa: BLE001 - 单源失败即切下一个
+                errors.append(f"{name}: {exc}")
+                logger.info("取价源失败，切换下一个 source=%s code=%s", name, code)
+        # 全部失败：游标也前进一格，避免下次仍从坏源开始
+        self._rr_cursor = (begin + 1) % total
+        raise ProviderUnavailableError(f"取价三源均失败 code={code} :: {' | '.join(errors)}")
 
     def _fetch_kline(
-        self, secid: str, start: date, end: date, adjust: Adjust
+        self,
+        secid: str,
+        start: date,
+        end: date,
+        adjust: Adjust,
+        max_hosts: Optional[int] = None,
     ) -> Dict[date, Decimal]:
         """拉取 K 线收盘价序列。
 
@@ -702,13 +743,17 @@ class EastmoneyProvider:
         # 限流（429）是全局条件，直接抛出，不换主机。
         payload: Any = None
         errors: list[str] = []
-        for idx, host in enumerate(self.kline_hosts):
+        hosts = self.kline_hosts
+        if max_hosts is not None:
+            hosts = hosts[: max(1, max_hosts)]
+        for idx, host in enumerate(hosts):
             try:
                 payload = self._get_json(
                     f"https://{host}{_KLINE_PATH}",
                     params,
                     referer="https://quote.eastmoney.com/",
                     retries=1,
+                    timeout=4.0,
                 )
                 # 成功也要留痕：失败的候选各记一条 WARNING、成功的候选原本一条都不记，
                 # 结果运维时无法区分「主入口已恢复」与「回退顶着」。

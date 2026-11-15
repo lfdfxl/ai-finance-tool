@@ -55,6 +55,28 @@ MAX_POINTS = 900
 TENOR_LABELS = TREASURY_LABELS
 
 
+def _dump_series(series: List[RateSeries]) -> List[dict]:
+    """序列化成可缓存的 JSON 结构。"""
+    return [
+        {"key": x.key, "label": x.label,
+         "points": [[d.isoformat(), v] for d, v in x.points]}
+        for x in series
+    ]
+
+
+def _merge_series(base: List[RateSeries], fresh: List[RateSeries]) -> List[RateSeries]:
+    """把增量序列合并进历史序列：按 (期限, 日期) 去重，新值覆盖旧值。"""
+    fresh_map = {x.key: dict(x.points) for x in fresh}
+    out: List[RateSeries] = []
+    for series in base:
+        merged = dict(series.points)
+        merged.update(fresh_map.get(series.key, {}))
+        out.append(
+            RateSeries(key=series.key, label=series.label, points=sorted(merged.items()))
+        )
+    return out
+
+
 class _RateCache:
     """进程内利率缓存（TTL 1 小时）。"""
 
@@ -120,7 +142,8 @@ class DividendService:
             if data:
                 days = sorted(data)
                 stock = StockRepository(session).get_by_market_code(market, code)
-                return days, [data[d] for d in days], (stock.name if stock else code)
+                source = getattr(provider, "last_price_source", "") or "unknown"
+                return days, [data[d] for d in days], (stock.name if stock else code), source
 
         chart = self.chart_service.get_chart(
             session, Market(market), code,
@@ -139,7 +162,7 @@ class DividendService:
             days2.append(day)
             closes2.append(Decimal(point.price) if point.price not in (None, "") else None)
         name = getattr(getattr(chart, "stock", None), "name", None) or code
-        return days2, closes2, name
+        return days2, closes2, name, "chart-service"
 
     def _cached_events(self, session: Session, code: str):
         """取分红事件：24 小时落库缓存（回源一次 3 秒+，换股票时不该重复付这个代价）。"""
@@ -176,50 +199,66 @@ class DividendService:
         """
         repo = MarketCacheRepository(session)
 
-        # 需要覆盖到的最早日期（多留 30 天余量，避免边界差一天又要回源）。
+        # 利率变化很慢（国债日频、SHIBOR 日频），因此本地做**全量积累 + 增量更新**：
+        #   1. 缓存里已经有足够长的历史（覆盖 need_from）就直接用，不再看小时级 TTL；
+        #   2. 只有当「缓存里的最新日期」早于最近交易日时，才回源——而且**只取最近 500 条**
+        #      （约两个月）合并进缓存，不重新拉 10 年。
+        # 效果：每天最多付一次 0.5 秒的增量成本，其余请求零网络开销。
         # 注意：这里不能用 run() 里的 start（不同作用域），按 years 自己算。
         need_from = date.today() - timedelta(days=366 * years + 30)
+        fresh_enough = date.today() - timedelta(days=3)  # 容错周末与节假日
 
-        def load(key: str, loader, rows: int) -> List[RateSeries]:
-            """取一条利率序列：缓存**必须覆盖到 need_from** 才能直接用。
+        def _parse(cached) -> List[RateSeries]:
+            return [
+                RateSeries(
+                    key=s["key"], label=s["label"],
+                    points=[(date.fromisoformat(d), float(v)) for d, v in s["points"]],
+                )
+                for s in cached
+            ]
 
-            曾经踩过的坑：缓存只存了「首次请求那次的区间」（比如 3 年），
-            之后用户选 10 年也会命中这个短缓存，图表永远只能看到 3 年 ——
-            表现为「国债利率只有 2023 年之后的数据」。
+        def load(key: str, loader, rows: int, horizon: Optional[date] = None) -> List[RateSeries]:
+            """取一条利率序列：历史靠缓存，只增量补最近的部分。
+
+            Args:
+                horizon: 该序列需要覆盖到的最早日期；默认用国债那种「按 years 回溯」。
+                    SHIBOR 只用于快照与近期对照，传一个 400 天窗口即可 ——
+                    否则它会因为「永远覆盖不到 10 年」而每次请求都回源 3000 条（实测 1~4 秒）。
             """
-            cached = repo.get(key, 1.0)
+            need = horizon or need_from
+            cached = repo.get(key, 24.0 * 365)  # 长 TTL，是否过期由「最新日期」决定
             if cached is not None:
                 try:
-                    series = [
-                        RateSeries(
-                            key=s["key"], label=s["label"],
-                            points=[(date.fromisoformat(d), float(v)) for d, v in s["points"]],
+                    series = _parse(cached)
+                    earliest = min((x.points[0][0] for x in series if x.points), default=None)
+                    latest = max((x.points[-1][0] for x in series if x.points), default=None)
+                    if earliest is not None and latest is not None and earliest <= need:
+                        if latest >= fresh_enough:
+                            return series  # 历史够长、数据够新，直接用
+                        # 增量：只补最近 500 条
+                        fresh = loader(500)
+                        merged = _merge_series(series, fresh)
+                        repo.put(key, _dump_series(merged))
+                        session.commit()
+                        logger.info(
+                            "利率增量更新 key=%s 原最新=%s 新增至 %s",
+                            key, latest, max((x.points[-1][0] for x in merged if x.points), default=None),
                         )
-                        for s in cached
-                    ]
-                    earliest = min(
-                        (x.points[0][0] for x in series if x.points), default=None
-                    )
-                    if earliest is not None and earliest <= need_from:
-                        return series
-                    logger.info(
-                        "利率缓存只覆盖到 %s，不足以覆盖 %s，回源更长区间", earliest, need_from
-                    )
-                    rows = max(rows, 3000)  # 取满，把缓存一次补到位
+                        return merged
+                    rows = max(rows, 3000)  # 历史不够长，一次补满
                 except (KeyError, ValueError, TypeError):
                     pass
             series = loader(rows)
-            repo.put(key, [
-                {"key": x.key, "label": x.label,
-                 "points": [[d.isoformat(), v] for d, v in x.points]}
-                for x in series
-            ])
+            repo.put(key, _dump_series(series))
             session.commit()
             return series
 
         treasury_rows = min(3000, max(1000, (250 * years + 120)))
         treasury = load("rates:treasury", self.rate_provider.fetch_treasury, treasury_rows)
-        shibor = load("rates:shibor", self.rate_provider.fetch_shibor, 500)
+        shibor = load(
+            "rates:shibor", self.rate_provider.fetch_shibor, 500,
+            horizon=date.today() - timedelta(days=400),
+        )
         if not treasury:
             warnings.append("国债收益率暂不可用，利差无法计算")
         if not shibor:
@@ -234,7 +273,7 @@ class DividendService:
 
         end = date.today()
         start = date(end.year - query.years, end.month, min(end.day, 28))
-        days, closes, stock_name = self._load_price(session, market, code, start, end)
+        days, closes, stock_name, price_source = self._load_price(session, market, code, start, end)
         if len(days) < 30:
             raise NoDataError("区间内交易日不足，无法计算股息率", detail=f"days={len(days)}")
 
@@ -315,6 +354,7 @@ class DividendService:
             exDividendCount=sum(1 for e in events if e.ex_date >= start),
             latestExDate=latest_event.ex_date.isoformat() if latest_event else None,
             ttmDividendPerShare=self._s(annual[latest_idx]),
+            priceSource=price_source,
             sources={
                 "price": "eastmoney:不復权日线",
                 "dividend": "eastmoney:RPT_SHAREBONUS_DET",
