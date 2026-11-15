@@ -25,7 +25,6 @@ import { readFileSync } from "node:fs";
 
 import "./helpers/load-decimal.js";
 import {
-  DIM_COLOR,
   DIM_OPACITY,
   LINE_COLOR,
   METRIC_AXIS_INDEX,
@@ -168,11 +167,15 @@ test("真实响应: 激活折线用本色, 另外两条为灰色低透明度参�
       const others = lines.filter(/** @param {any} s */ (s) => s.id !== "line-" + metric);
       assert.equal(others.length, 2);
       for (const other of others) {
-        assert.equal(other.lineStyle.color, DIM_COLOR, other.id + " 应压成灰色");
+        const otherMetric = other.id.replace("line-", "");
+        assert.equal(
+          other.lineStyle.color, LINE_COLOR[otherMetric],
+          other.id + " 应保留本色(仅压透明度, 便于区分三条线)"
+        );
         assert.equal(other.lineStyle.opacity, DIM_OPACITY, other.id + " 应降低透明度");
         assert.ok(
-          DIM_OPACITY >= 0.25 && DIM_OPACITY <= 0.35,
-          "透明度应落在需求建议的 0.25 ~ 0.35"
+          DIM_OPACITY >= 0.35 && DIM_OPACITY <= 0.5,
+          "透明度应落在 0.35 ~ 0.5"
         );
       }
     }

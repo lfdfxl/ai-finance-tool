@@ -199,14 +199,14 @@ class TestFallbackIsNotPinned:
         prov = self._sample_provider()
         with client_factory([prov]) as c:
             sample_bands = unwrap(_chart(c))["bands"]["pe"]
-            assert sample_bands["high"] == "97.2000", "示例 PE 90..99 的 P80"
+            assert sample_bands["high"] == "96.7500", "示例 PE 90..99 的 P75"
 
             prov.set_rows(self._real_rows(pe_base=200))
             real_bands = unwrap(_chart(c))["bands"]["pe"]
-            # PE 200..209 -> P80 = 207 + (208-207)*0.2 = 207.2
-            assert real_bands["high"] == "207.2000", "估值带必须基于新数据重算"
+            # PE 200..209 -> P75 = 200 + (209-200)*0.75 = 206.75
+            assert real_bands["high"] == "206.7500", "估值带必须基于新数据重算"
             assert real_bands["avg"] == "204.5000"
-            assert real_bands["low"] == "201.8000"
+            assert real_bands["low"] == "202.2500"
             assert real_bands["high"] != sample_bands["high"]
 
     def test_stored_metrics_flag_is_downgraded(self, client_factory) -> None:

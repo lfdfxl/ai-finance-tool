@@ -290,7 +290,7 @@ export function bandSampleSize(bands, metric) {
 export function percentileLabel(meta, kind) {
   if (kind === "avg") return "50";
   const raw = kind === "high" ? meta.highPercentile : meta.lowPercentile;
-  const fallback = kind === "high" ? "0.8" : "0.2";
+  const fallback = kind === "high" ? "0.75" : "0.25";
   const value = toDecimalOrNull(raw === undefined || raw === null ? fallback : raw);
   if (value === null) return kind === "high" ? "80" : "20";
   return formatFixed(value.times(100), 0);

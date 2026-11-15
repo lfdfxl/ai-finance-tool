@@ -16,7 +16,6 @@ import assert from "node:assert/strict";
 import "./helpers/load-decimal.js";
 import {
   BAND_KINDS,
-  DIM_COLOR,
   DIM_OPACITY,
   LINE_COLOR,
   METRIC_AXIS_INDEX,
@@ -100,15 +99,15 @@ test("激活折线用固定本色且不透明, 另外两条用灰色低透明度
         assert.equal(color, LINE_COLOR[metric], name + " 激活时应使用本色");
         assert.equal(opacity, 1);
       } else {
-        assert.equal(color, DIM_COLOR, name + " 未激活时应使用灰色调");
+        assert.equal(color, LINE_COLOR[metric], name + " 未激活时仍用本色(便于区分)");
         assert.equal(opacity, DIM_OPACITY);
       }
     }
   }
 });
 
-test("未激活折线的不透明度落在需求建议的 0.25 ~ 0.35 区间", () => {
-  assert.ok(DIM_OPACITY >= 0.25 && DIM_OPACITY <= 0.35, "DIM_OPACITY=" + DIM_OPACITY);
+test("未激活折线保留本色, 透明度落在 0.35 ~ 0.5 区间", () => {
+  assert.ok(DIM_OPACITY >= 0.35 && DIM_OPACITY <= 0.5, "DIM_OPACITY=" + DIM_OPACITY);
 });
 
 test("未激活折线不会被隐藏: 数据完整保留", () => {

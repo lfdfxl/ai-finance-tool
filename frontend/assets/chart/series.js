@@ -23,7 +23,7 @@
      轴下标固定绑在指标上(不随激活变化), 也让合并更新更稳。
    =========================================================================== */
 
-import { BAND_COLOR, BAND_KINDS, DIM_COLOR, DIM_OPACITY, METRIC_AXIS_INDEX, METRIC_ORDER, TEXT } from "./constants.js";
+import { BAND_COLOR, BAND_KINDS, DIM_OPACITY, METRIC_AXIS_INDEX, METRIC_ORDER, TEXT } from "./constants.js";
 import {
   bandLegendName,
   bandValue,
@@ -55,10 +55,11 @@ const Z_ACTIVE = 3;
 /**
  * 构造三条折线 series。
  *
- * 未激活折线的 itemStyle/lineStyle 都使用灰色 + DIM_OPACITY, 不使用自身本色;
- * 这是需求「其他两条折线降低透明度作为参考」的落地方式。之所以连 itemStyle
- * 也一起改: ECharts 的 emphasis(悬停高亮)会回升 itemStyle, 若不改会出现
- * 「平时是灰的, 一悬停又变回橙色」的观感割裂。
+ * 三条折线**各自用固定本色**(蓝/橙/紫), 未激活的只是压低透明度 ——
+ * 旧版把未激活线统一压成灰色, 用户反馈三条线颜色几乎无法区分;
+ * 本色 + 半透明既保留主次, 又能一眼认出哪条是 PE 哪条是 PB。
+ * 连 itemStyle 一起改的原因: ECharts 的 emphasis(悬停高亮)会回升 itemStyle,
+ * 若不改会出现「平时是半透明本色, 一悬停又变回全透明度」的观感割裂。
  *
  * @param {ReadonlyArray<ChartPoint>} points 数据点序列
  * @param {MetricId} activeMetric 当前激活指标
@@ -67,8 +68,8 @@ const Z_ACTIVE = 3;
 export function buildLineSeries(points, activeMetric) {
   return METRIC_ORDER.map(function (metric) {
     const isActive = metric === activeMetric;
-    const color = isActive ? metricColor(metric) : DIM_COLOR;
-    const opacity = isActive ? 1 : DIM_OPACITY;
+    const color = metricColor(metric);          // 本色恒定, 不随激活变化
+    const opacity = isActive ? 1 : DIM_OPACITY; // 未激活压透明度, 但保留颜色可辨
     return {
       // 稳定 id: 合并更新时 ECharts 靠它认系列, 避免重放入场动画
       id: "line-" + metric,

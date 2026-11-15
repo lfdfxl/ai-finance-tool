@@ -111,10 +111,10 @@ test("估值线图例名用 meta 里的分位数值", () => {
   assert.equal(bandLegendName("low", meta), "低估线 P20");
 });
 
-test("分位数值用 Decimal 计算, 缺省时回退到 80/50/20", () => {
+test("分位数值用 Decimal 计算, 缺省时回退到 75/50/25", () => {
   assert.equal(percentileLabel({ highPercentile: "0.9", lowPercentile: "0.1" }, "high"), "90");
   assert.equal(percentileLabel({ highPercentile: "0.9", lowPercentile: "0.1" }, "low"), "10");
-  assert.equal(percentileLabel({}, "high"), "80");
-  assert.equal(percentileLabel({}, "low"), "20");
+  assert.equal(percentileLabel({}, "high"), "75");
+  assert.equal(percentileLabel({}, "low"), "25");
   assert.equal(percentileLabel({}, "avg"), "50");
 });

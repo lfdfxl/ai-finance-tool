@@ -65,11 +65,12 @@ export const LINE_COLOR = Object.freeze({
   PB: "#8b5cf6"     // 紫
 });
 
-/** 非激活折线统一使用的灰色调(不再保留各自本色)。 */
-export const DIM_COLOR = "#98a2b3";
-
-/** 非激活折线的不透明度。需求建议区间 0.25 ~ 0.35。 */
-export const DIM_OPACITY = 0.3;
+/**
+ * 非激活折线的不透明度。
+ * 未激活折线**保留各自本色**(蓝/橙/紫), 只压透明度 —— 用户反馈统一灰色
+ * 无法区分三条线。0.45 是「能认出颜色、又不抢当前指标」的平衡点。
+ */
+export const DIM_OPACITY = 0.45;
 
 /** 估值线配色。三条估值线只服务于当前激活指标, 因此不按指标变色。 */
 export const BAND_COLOR = Object.freeze({

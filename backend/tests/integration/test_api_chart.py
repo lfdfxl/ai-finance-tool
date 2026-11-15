@@ -112,20 +112,20 @@ class TestBands:
     """估值带数值与口径。"""
 
     def test_default_percentile_values(self, client_factory) -> None:
-        """默认 P80/P50/P20 的数值与手算一致。"""
+        """默认 P75/P50/P25 的数值与手算一致。"""
         with client_factory([_provider()]) as c:
             bands = unwrap(_chart(c))["bands"]
-            assert bands["price"]["high"] == "107.2000"
+            assert bands["price"]["high"] == "106.7500"
             assert bands["price"]["avg"] == "104.5000"
-            assert bands["price"]["low"] == "101.8000"
+            assert bands["price"]["low"] == "102.2500"
 
-            assert bands["pe"]["high"] == "97.2000"
+            assert bands["pe"]["high"] == "96.7500"
             assert bands["pe"]["avg"] == "94.5000"
-            assert bands["pe"]["low"] == "91.8000"
+            assert bands["pe"]["low"] == "92.2500"
 
-            assert bands["pb"]["high"] == "2.2200"
+            assert bands["pb"]["high"] == "2.1750"
             assert bands["pb"]["avg"] == "1.9500"
-            assert bands["pb"]["low"] == "1.6800"
+            assert bands["pb"]["low"] == "1.7250"
 
     def test_sample_size_reported(self, client_factory) -> None:
         """样本数正确上报。"""
@@ -215,8 +215,8 @@ class TestMeta:
             assert meta["peDefinition"] == "TTM"
             assert meta["pbDefinition"] == "MRQ"
             assert meta["bandMethod"] == "QUANTILE"
-            assert meta["highPercentile"] == "0.8"
-            assert meta["lowPercentile"] == "0.2"
+            assert meta["highPercentile"] == "0.75"
+            assert meta["lowPercentile"] == "0.25"
 
     def test_source_and_granularity(self, client_factory) -> None:
         """来源与粒度透传。"""
