@@ -372,6 +372,28 @@ class FundSearchHistory(Base):
     searched_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 
+class PriceDailyRow(Base):
+    """已查询证券的日线收盘价本地积累。
+
+    主键 (market, code, trade_date)，close 存十进制字符串。
+    服务层做「本地覆盖足够就零网络、否则只增量补最近 500 根」的策略。
+    详见 ``migrations/011_price_daily.sql``。
+
+    Attributes:
+        market: 市场（A_SHARE / HK）。
+        code: 证券代码。
+        trade_date: 交易日（ISO 字符串）。
+        close: 收盘价（十进制字符串）。
+    """
+
+    __tablename__ = "price_daily"
+
+    market: Mapped[str] = mapped_column(String(16), primary_key=True)
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    close: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class MarketCache(Base):
     """市场级/慢变数据的通用 JSON 缓存（利率、分红等）。
 
@@ -469,6 +491,7 @@ ALL_TABLES = (
     FundSearchHistory,
     FinanceIndicatorCache,
     MarketCache,
+    PriceDailyRow,
     IndexDaily,
 )
 
@@ -487,6 +510,7 @@ __all__ = [
     "FundSearchHistory",
     "FinanceIndicatorCache",
     "MarketCache",
+    "PriceDailyRow",
     "IndexDaily",
     "ALL_TABLES",
     "utcnow",

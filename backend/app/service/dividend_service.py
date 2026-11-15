@@ -45,6 +45,7 @@ from app.dto.dividend import (
 from app.domain.enums import Adjust, Market
 from app.errors import InvalidParamError, NoDataError
 from app.repository.market_cache_repo import MarketCacheRepository
+from app.repository.price_daily_repo import PriceDailyRepository
 from app.repository.stock_repo import StockRepository
 from app.service.chart_service import ChartService
 
@@ -119,31 +120,91 @@ class DividendService:
 
     def _load_price(
         self, session: Session, market: str, code: str, start: date, end: date
-    ) -> Tuple[List[date], List[Optional[Decimal]], str]:
-        """取收盘价序列。
+    ) -> Tuple[List[date], List[Optional[Decimal]], str, str]:
+        """取收盘价序列：**本地库优先，增量更新**。
 
-        优先走数据源的「只取收盘价」轻量接口（腾讯 K 线，实测 0.2~0.3 秒）；
-        估值图表那条链路要拉全历史 + PE/PB + 算分位，实测 20 秒以上，
-        对股息率完全是浪费。轻量接口不可用时才回退到图表链路。
+        1. 本地 price_daily 已覆盖 [start, 最近交易日] → 零网络直接用；
+        2. 本地有历史但缺最新 → 只回源最近一小段，合并写回；
+        3. 本地无数据或历史不够早 → 回源完整区间，写回。
+        回源走数据源的「只取收盘价」轻量接口（三源轮询），
+        估值图表那条链路要拉全历史 + PE/PB + 算分位，只在轻量接口整体失败时兜底。
         """
+        repo = PriceDailyRepository(session)
+        cache_repo = MarketCacheRepository(session)
+        fresh_enough = date.today() - timedelta(days=3)  # 容错周末与节假日
+        earliest, latest = repo.coverage(market, code)
+
+        # 「已确认的历史下限」：上次回源后源能给到的最早日期。
+        # 实测踩过的坑：新浪单次最多 2000 根（约 8 年），10 年区间的头部缺口
+        # 永远补不上，如果不记住这个事实，每次请求都会为它回源 6 秒。
+        floor_raw = cache_repo.get(f"price-floor:{market}:{code}", 24.0 * 365)
+        floor = date.fromisoformat(floor_raw) if isinstance(floor_raw, str) else None
+        head_covered = (
+            earliest is not None
+            and (
+                earliest <= start
+                or (floor is not None and earliest <= floor + timedelta(days=1))
+            )
+        )
+        tail_ok = latest is not None and latest >= fresh_enough
+
+        if head_covered and tail_ok:
+            data = repo.load_range(market, code, start, end)
+            if len(data) >= 30:
+                days = sorted(data)
+                stock = StockRepository(session).get_by_market_code(market, code)
+                return (
+                    days,
+                    [data[d] for d in days],
+                    (stock.name if stock else code),
+                    "local-db",
+                )
+
+        # 回源区间：头部已确认够长（或确认过源上限）就只补「最新之后」的一小段；
+        # 否则取完整区间
+        fetch_start = start
+        if head_covered and latest is not None:
+            fetch_start = max(start, latest + timedelta(days=1))
+
         providers = getattr(self.registry, "providers", None)
         if callable(providers):
             providers = providers()
         providers = providers or []
+        source = ""
         for provider in providers:
             fn = getattr(provider, "fetch_close_series", None)
             if fn is None:
                 continue
             try:
-                data = fn(Market(market), code, start, end)
+                data = fn(Market(market), code, fetch_start, end)
             except Exception as exc:  # noqa: BLE001 - 单个源失败就换下一个
                 logger.warning("轻量取价失败 provider=%s code=%s err=%s", provider, code, exc)
                 continue
             if data:
-                days = sorted(data)
-                stock = StockRepository(session).get_by_market_code(market, code)
+                repo.upsert(market, code, data)
+                session.commit()
+                # 记录「源能给到的最早日期」：下次头部缺口不再反复回源
+                new_earliest, _ = repo.coverage(market, code)
+                if new_earliest is not None:
+                    cache_repo.put(
+                        f"price-floor:{market}:{code}", new_earliest.isoformat()
+                    )
+                    session.commit()
                 source = getattr(provider, "last_price_source", "") or "unknown"
-                return days, [data[d] for d in days], (stock.name if stock else code), source
+                break
+        else:
+            source = ""
+
+        merged = repo.load_range(market, code, start, end)
+        if len(merged) >= 30:
+            days = sorted(merged)
+            stock = StockRepository(session).get_by_market_code(market, code)
+            return (
+                days,
+                [merged[d] for d in days],
+                (stock.name if stock else code),
+                (source or "local-db"),
+            )
 
         chart = self.chart_service.get_chart(
             session, Market(market), code,
