@@ -79,13 +79,13 @@ test("搜索历史固定 3 行: 用 grid-template-rows 结构性保证, 不依�
   assert.ok(/overflow-x:\s*auto/.test(body), "列超出宽度时必须可横向滚动");
 });
 
-test("搜索历史至少能放下 20 条: 展示条数 ≥ 20 且不超过接口上限", () => {
+test("搜索历史 24 条: 3 行 x 8 列铺满搜索层", () => {
   const match = APP_JS.match(/HISTORY_DISPLAY\s*=\s*(\d+)/);
   assert.ok(match, "app.js 里应有 HISTORY_DISPLAY 常量");
   const display = Number(match[1]);
-  assert.ok(display >= 20, "需求要求能记录不少于 20 个, 当前 HISTORY_DISPLAY=" + display);
-  // 接口 SearchHistoryQuery.limit 的上限是 20, 请求超过它会被 422 拒掉
-  assert.ok(display <= 20, "请求条数不能超过接口上限 20, 当前=" + display);
+  assert.ok(display >= 24, "3 行 x 8 列需要 24 条, 当前 HISTORY_DISPLAY=" + display);
+  // 接口 SearchHistoryQuery.limit 的上限是 50, 请求超过它会被 422 拒掉
+  assert.ok(display <= 50, "请求条数不能超过接口上限 50, 当前=" + display);
 });
 
 test("参考折线说明文案与图例后缀都在 constants 里, 不散落在 app.js", () => {

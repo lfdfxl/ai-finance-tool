@@ -71,15 +71,15 @@ class TestSearchHistory:
         assert len(got["items"]) == 5
         assert got["total"] == 6
 
-    def test_trim_to_twenty(self, client: TestClient) -> None:
-        """服务端只保留最近 20 条，超出部分被裁剪。"""
-        codes = ["6%05d" % i for i in range(1, 26)]   # 25 个不同的 A 股代码
+    def test_trim_to_limit(self, client: TestClient) -> None:
+        """服务端只保留最近 24 条，超出部分被裁剪（前端 3 行 x 8 列正好铺满）。"""
+        codes = ["6%05d" % i for i in range(1, 31)]   # 30 个不同的 A 股代码
         for c in codes:
             _post(client, c, "标的" + c)
-        got = unwrap(client.get("/api/v1/search-history", params={"clientId": TEST_CLIENT_ID, "limit": 20}))
-        assert got["limit"] == 20
-        assert got["total"] == 20, "应被裁剪到 20 条"
-        # 最新的应在最前，最旧的 5 个应已消失
+        got = unwrap(client.get("/api/v1/search-history", params={"clientId": TEST_CLIENT_ID, "limit": 24}))
+        assert got["limit"] == 24
+        assert got["total"] == 24, "应被裁剪到 24 条"
+        # 最新的应在最前，最旧的 6 个应已消失
         assert got["items"][0]["code"] == codes[-1]
         assert codes[0] not in {i["code"] for i in got["items"]}
 

@@ -37,7 +37,7 @@ router = APIRouter(prefix="/api/v1", tags=["search-history"])
 )
 def get_search_history(
     clientId: str = Query(..., min_length=8, max_length=64, description="前端生成的匿名 ID"),
-    limit: int = Query(5, ge=1, le=20, description="返回条数，默认 5"),
+    limit: int = Query(5, ge=1, le=50, description="返回条数，默认 5"),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),

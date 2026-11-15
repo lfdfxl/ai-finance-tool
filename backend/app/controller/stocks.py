@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from app.deps import Container, get_container, get_request_id, get_session
 from app.domain.enums import Adjust, BandMethod, Market, Metric
 from app.dto.chart import ValuationChartQuery
+from app.dto.dividend import DividendQuery
+from app.dto.finance import FinanceQuery
 from app.dto.peer import MAX_PEERS, MIN_PEERS, PeerCompareQuery
 from app.dto.stock import MarketFilter, SearchHistoryCreate, StockSearchQuery
 from app.errors import InvalidParamError
@@ -43,7 +45,7 @@ def search_stocks(
     request: Request,
     q: str = Query(..., min_length=1, max_length=20, description="搜索关键字：代码 / 名称 / 拼音首字母"),
     market: MarketFilter = Query("ALL", description="市场筛选：ALL / A_SHARE / HK"),
-    limit: int = Query(10, ge=1, le=20, description="候选数量上限"),
+    limit: int = Query(10, ge=1, le=50, description="候选数量上限"),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
@@ -236,6 +238,79 @@ def get_valuation_chart(
         ) from exc
 
     data = container.chart_service.get_chart(session, market, clean_code, query)
+    return _ok(data.model_dump(), request_id)
+
+
+@router.get(
+    "/stocks/{market}/{code}/finance",
+    summary="财报数据",
+    description=(
+        "返回指定股票最近若干期的**主要财务指标**，并按行业（通用 / 银行 / 保险 / 证券）"
+        "给出对应的图表分组与指标清单。\n\n"
+        "**数据来源**：东方财富 F10 `RPT_F10_FINANCE_MAINFINADATA`（单表 165 个字段）。\n\n"
+        "**口径**\n"
+        "- 报告期为累计口径（如三季报是 1-9 月累计），同比为与上年同期比较；\n"
+        "- 金额统一换算为**亿元**（保留 2 位小数），比率为百分数原值；\n"
+        "- 缺失字段下发 `null`，前端渲染成「—」，**绝不以 0 代替**；\n"
+        "- 每期都带 `reportDate` / `reportName` / `noticeDate`，便于核对。\n\n"
+        "**行业差异**：银行展示不良率、拨备覆盖率、资本充足率、存贷结构；"
+        "保险展示已赚保费、赔付支出、新业务价值、偿付能力；"
+        "证券展示净资本、经纪/自营/承销/两融风险资本；其余公司看成长、盈利、偿债与现金流。\n\n"
+        "**范围**：目前只覆盖 A 股（沪 / 深 / 北），港股暂不支持。\n\n"
+        "**缓存**：默认 24 小时，`force=true` 可强制回源。"
+    ),
+    response_description="财报视图数据，含 meta / periods / charts / metrics / disclaimer",
+)
+def get_finance(
+    request: Request,
+    market: Market = Path(..., description="市场：A_SHARE / HK（HK 暂不支持财报）"),
+    code: str = Path(..., description="证券代码：A 股 6 位"),
+    periods: int = Query(12, ge=4, le=40, description="取最近多少期（季报一年 4 期）"),
+    force: bool = Query(False, description="忽略缓存强制回源"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """获取财报数据。"""
+    query = FinanceQuery(market=market.value, periods=periods, force=force)
+    data = container.finance_service.get(session, code, query)
+    return _ok(data.model_dump(), request_id)
+
+
+@router.get(
+    "/stocks/{market}/{code}/dividend-yield",
+    summary="股息率与股债利差",
+    description=(
+        "返回指定股票的**滚动 12 个月股息率**、同日期的**国债收益率**（2/5/10/30 年）与\n"
+        "**SHIBOR**（隔夜/1周/1月/3月/6月/9月/1年），以及两者的**利差**序列。\n\n"
+        "**股息率口径**：滚动 12 个月每股**税前**现金分红 ÷ 当日**不复权**收盘价 × 100；\n"
+        "只统计已实施（已除息）的现金分红，送转股不计入。\n\n"
+        "**利差**：股息率 − 所选期限国债收益率（默认 10 年），单位百分点。\n\n"
+        "**期限说明**：数据源只提供中国 2/5/10/30 年期国债收益率，"
+        "1 年、3 年、7 年期**不提供也不插值**。SHIBOR 是银行间市场利率，"
+        "不是央行政策利率。\n\n"
+        "数值以字符串下发，缺失为 `null`；利率按「当日或之前最近一次」对齐到交易日。"
+    ),
+    response_description="股息率 / 各期限利率 / 利差 / 快照 / 区间统计",
+)
+def get_dividend_yield(
+    request: Request,
+    market: Market = Path(..., description="市场：A_SHARE（HK 暂不支持）"),
+    code: str = Path(..., description="证券代码：A 股 6 位"),
+    years: int = Query(3, ge=1, le=10, description="回看年数 1~10"),
+    tenor: str = Query("10Y", description="利差用的国债期限：2Y / 5Y / 10Y / 30Y"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """股息率与股债利差。"""
+    try:
+        query = DividendQuery(market=market.value, years=years, tenor=tenor)  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001
+        raise InvalidParamError(
+            f"参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
+        ) from exc
+    data = container.dividend_service.run(session, market.value, code, query)
     return _ok(data.model_dump(), request_id)
 
 

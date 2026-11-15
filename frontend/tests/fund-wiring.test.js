@@ -121,6 +121,46 @@ test("基金页面三层结构：搜索层（含分类与历史）、公共档�
   assert.match(mainView, /runDca\(\)/);
 });
 
+test("股票模块也是三层：搜索层全宽居中、位于左侧菜单之上", () => {
+  const layerIdx = html.indexOf('id="stockSearchLayer"');
+  const bodyIdx = html.indexOf('<div class="body">');
+  const menuIdx = html.indexOf('id="stockMenu"');
+  assert.ok(layerIdx > 0 && bodyIdx > 0 && menuIdx > 0);
+  assert.ok(layerIdx < bodyIdx, "股票搜索层应位于 .body 之上");
+  assert.ok(bodyIdx < menuIdx, "股票左侧菜单应在搜索层下方");
+
+  // 搜索层与「看图表」解耦：viewChart 里不再有搜索框
+  const chartSection = html.slice(html.indexOf('id="viewChart"'), html.indexOf('id="viewFinance"'));
+  assert.ok(!chartSection.includes('id="searchBox"'), "搜索框不应留在图表视图内");
+  assert.ok(!chartSection.includes('id="historyWrap"'), "搜索历史不应留在图表视图内");
+
+  // 两个搜索层都居中
+  assert.ok(html.includes('class="layer-inner"'));
+  assert.equal((html.match(/class="layer-inner"/g) || []).length, 2, "股票与基金搜索层都要有居中容器");
+
+  const appJs = readFileSync(join(root, "assets", "app.js"), "utf8");
+  assert.match(appJs, /el\("stockSearchLayer"\)\.hidden = isFund/);
+  assert.ok(html.includes('id="stockSelected"'), "缺少已选证券指示器");
+
+  const css = readFileSync(join(root, "assets", "app.css"), "utf8");
+  assert.match(css, /\.layer-inner \{[^}]*max-width/);
+});
+
+test("股票模块：财报数据菜单与视图已接线", () => {
+  assert.match(html, /data-view="finance"/);
+  assert.match(html, /财报数据/);
+  assert.doesNotMatch(html, /本期未开放/, "原来的「财务概览」占位应已被真实功能替换");
+  assert.ok(html.includes('id="viewFinance"'), "缺少财报视图容器");
+  assert.ok(html.includes('id="financeCharts"'));
+  assert.ok(html.includes('id="financeTableWrap"'));
+
+  const appJs = readFileSync(join(root, "assets", "app.js"), "utf8");
+  assert.match(appJs, /name !== "finance"/, "switchView 白名单缺少 finance");
+  assert.match(appJs, /el\("viewFinance"\)\.hidden = name !== "finance"/);
+  assert.match(appJs, /showFinanceView\(state\.stock\)/);
+  assert.match(appJs, /initFinanceView\(\)/);
+});
+
 test("子视图标识在 菜单 / switchView / data-fund-pane / showFundView 四处一致", () => {
   // 踩过的坑：HTML 写 nav/dca、JS 比对 fund-nav/fund-dca，两个面板一起被隐藏；
   // 另一次是 app.js 把「非 dca」硬编码成 fund-nav，新增第三个菜单会被错误路由。

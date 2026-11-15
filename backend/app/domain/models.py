@@ -27,6 +27,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
 )
@@ -371,6 +372,44 @@ class FundSearchHistory(Base):
     searched_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 
+class MarketCache(Base):
+    """市场级/慢变数据的通用 JSON 缓存（利率、分红等）。
+
+    一张表 + key 前缀（``rates:treasury`` / ``dividend:600519``），
+    TTL 由服务层控制。详见 ``migrations/010_market_cache.sql``。
+
+    Attributes:
+        cache_key: 缓存键。
+        payload: JSON 字符串。
+        updated_at: 最近一次回源时间。
+    """
+
+    __tablename__ = "market_cache"
+
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class FinanceIndicatorCache(Base):
+    """财报指标缓存（东财 F10 主要财务指标的原始记录）。
+
+    存原始行而不是渲染结果：行业模板可能调整，换模板时无需重新回源；
+    同时保留上游全部字段，便于以后补充新指标。详见 ``migrations/009_*.sql``。
+
+    Attributes:
+        code: 证券代码（A 股 6 位）。
+        payload: ``FinanceCachePayload`` 的 JSON。
+        updated_at: 最近一次回源时间。
+    """
+
+    __tablename__ = "finance_indicator_cache"
+
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 class IndexDaily(Base):
     """参考指数日线收盘价（智能定投用）。
 
@@ -428,6 +467,8 @@ ALL_TABLES = (
     FundNavCoverage,
     FundProfileRow,
     FundSearchHistory,
+    FinanceIndicatorCache,
+    MarketCache,
     IndexDaily,
 )
 
@@ -444,6 +485,8 @@ __all__ = [
     "FundNavCoverage",
     "FundProfileRow",
     "FundSearchHistory",
+    "FinanceIndicatorCache",
+    "MarketCache",
     "IndexDaily",
     "ALL_TABLES",
     "utcnow",

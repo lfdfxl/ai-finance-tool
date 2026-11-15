@@ -103,10 +103,11 @@ class TestSearchHistoryCreate:
             SearchHistoryCreate(clientId="abc12345", market=Market.HK, code="600519", name="X")
 
     def test_history_query_limit(self) -> None:
-        """历史查询 limit 默认 5，上限 20。"""
+        """历史查询 limit 默认 5，上限 50（前端取 24 条铺满 3 行）。"""
         assert SearchHistoryQuery(clientId="abc12345").limit == 5
+        assert SearchHistoryQuery(clientId="abc12345", limit=24).limit == 24
         with pytest.raises(ValidationError):
-            SearchHistoryQuery(clientId="abc12345", limit=21)
+            SearchHistoryQuery(clientId="abc12345", limit=51)
 
 
 class TestValuationChartQuery:

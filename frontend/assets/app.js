@@ -34,6 +34,8 @@ import { describeChartState, buildChartOption } from "./chart/option.js";
 import { validateChartPayload } from "./chart/validate.js";
 import { initPeerView, showPeerView } from "./peer.js";
 import { initFundView, showFundView } from "./fund/view.js";
+import { initFinanceView, showFinanceView } from "./finance.js";
+import { initDividendView, showDividendView } from "./dividend.js";
 import { log, logError } from "./logger.js";
 
 (function () {
@@ -50,7 +52,8 @@ import { log, logError } from "./logger.js";
    * limit 上限同样是 20, 因此这里取 20 —— 把服务端记得的全显示出来。
    * 面板按 3 行排布(见 app.css 的 .history-items), 20 条刚好铺满 3 行。
    */
-  var HISTORY_DISPLAY = 20;
+  // 3 行 x 8 个，占满搜索层右侧空白（与后端 search_history_limit 保持一致）
+  var HISTORY_DISPLAY = 24;
 
   /* --------------------------------------------------------------- 状态 */
 
@@ -520,6 +523,11 @@ import { log, logError } from "./logger.js";
       currency: currency
     };
     input("searchInput").value = code + " " + name;
+    // 第二层搜索层的「已选证券」指示器（与基金模块同款）
+    var picked = el("stockSelected");
+    picked.className = "stock-selected is-picked";
+    picked.innerHTML = name + '<span class="stock-code">' + code + " · "
+      + (market === "HK" ? "港股" : "A股") + "</span>";
     closeList();
 
     apiPost("/search-history", {
@@ -535,6 +543,9 @@ import { log, logError } from "./logger.js";
       });
 
     loadChart();
+    // 用户当前若停在「财报数据」，选完股票就直接刷新该页，不用再切一次菜单
+    if (activeView === "finance") showFinanceView(state.stock);
+    if (activeView === "dividend") showDividendView(state.stock);
   }
 
   /* ---------------------------------------------------------- 搜索历史 */
@@ -1029,7 +1040,8 @@ import { log, logError } from "./logger.js";
    * @returns {void}
    */
   function switchView(name) {
-    if (name !== "valuation-chart" && name !== "peer-compare"
+    if (name !== "valuation-chart" && name !== "peer-compare" && name !== "finance"
+        && name !== "dividend"
         && name !== "fund-nav" && name !== "fund-dca" && name !== "fund-compare") return;
     activeView = name;
 
@@ -1052,12 +1064,19 @@ import { log, logError } from "./logger.js";
 
     el("viewChart").hidden = name !== "valuation-chart";
     el("viewPeer").hidden = name !== "peer-compare";
+    el("viewFinance").hidden = name !== "finance";
+    el("viewDividend").hidden = name !== "dividend";
     el("viewFund").hidden = !isFund;
-    // 第二层搜索层横跨全宽，不属于任何一个视图：进基金显示、回股票隐藏
+    // 第二层搜索层横跨全宽，不属于任何一个视图：进基金显示股票隐藏，反之亦然
     el("fundSearchLayer").hidden = !isFund;
+    el("stockSearchLayer").hidden = isFund;
 
     if (name === "peer-compare") {
       showPeerView();
+    } else if (name === "finance") {
+      showFinanceView(state.stock);
+    } else if (name === "dividend") {
+      showDividendView(state.stock);
     } else if (isFund) {
       // 直接把当前子视图名传下去；不要在这里把「非 dca」硬编码成 fund-nav，
       // 否则新增的「基金对比」菜单会被错误地路由到净值走势视图。
@@ -1127,6 +1146,8 @@ import { log, logError } from "./logger.js";
     bindViewSwitch();
     initPeerView();
     initFundView();
+  initFinanceView();
+  initDividendView();
 
     applyQuickRange(3);   // 默认 3 年
     loadHistory();

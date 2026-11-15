@@ -153,7 +153,7 @@ class SearchHistoryQuery(BaseModel):
     """
 
     clientId: str = Field(min_length=8, max_length=64)
-    limit: int = Field(default=5, ge=1, le=20)
+    limit: int = Field(default=5, ge=1, le=50)
 
     @field_validator("clientId")
     @classmethod

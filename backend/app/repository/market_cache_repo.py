@@ -1,0 +1,46 @@
+"""市场级 / 慢变数据的通用 JSON 缓存仓储。"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.domain.models import MarketCache
+
+
+class MarketCacheRepository:
+    """``market_cache`` 读写（key -> JSON，TTL 由调用方给）。"""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def get(self, key: str, ttl_hours: float) -> Optional[Any]:
+        """取未过期的缓存值；过期或不存在返回 None。"""
+        row = self.session.execute(
+            select(MarketCache).where(MarketCache.cache_key == key)
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        age = datetime.now(timezone.utc).replace(tzinfo=None) - row.updated_at
+        if age > timedelta(hours=ttl_hours):
+            return None
+        try:
+            return json.loads(row.payload)
+        except ValueError:
+            return None
+
+    def put(self, key: str, payload: Any) -> None:
+        """写入/覆盖缓存（upsert）。"""
+        row = self.session.get(MarketCache, key)
+        text = json.dumps(payload, ensure_ascii=False)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if row is None:
+            self.session.add(MarketCache(cache_key=key, payload=text, updated_at=now))
+        else:
+            row.payload = text
+            row.updated_at = now
+        self.session.flush()

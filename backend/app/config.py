@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     database_url: str = Field(default="sqlite:///./data/affin.db")
     data_provider_chain: str = Field(default="eastmoney,sample")
     gf_skills_apikey: SecretStr = Field(default=SecretStr(""))
-    search_history_limit: int = Field(default=20, ge=1, le=200)
+    search_history_limit: int = Field(default=24, ge=1, le=200)
     http_timeout_seconds: float = Field(default=12.0, gt=0, le=60)
     http_max_retries: int = Field(default=2, ge=0, le=5)
     log_level: str = Field(default="INFO")

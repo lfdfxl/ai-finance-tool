@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI金融数据工具 · 股票估值 / 基金净值</title>
-  <link rel="stylesheet" href="/assets/app.css" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261115d" />
 </head>
 <body>
   <!-- ===================================================================
@@ -38,34 +38,74 @@
          这一层不属于任何一个视图：切到「基金」Tab 时整条显示（搜索 + 分类 + 历史），
          切回「股票」Tab 时整条隐藏。左侧菜单因此只负责第三层的内容切换。 -->
     <section class="fund-layer" id="fundSearchLayer" hidden>
-      <section class="toolbar card fund-searchbar">
-        <div class="toolbar-row">
-          <div class="search" id="fundSearchBox">
-            <label class="field-label" for="fundSearchInput">基金搜索</label>
-            <div class="search-input-wrap">
-              <input id="fundSearchInput" class="search-input" type="text" autocomplete="off"
-                     placeholder="模糊词搜索：白酒 指数、易方达 消费、110022、YFDXF"
-                     aria-autocomplete="list" aria-controls="fundSearchList" aria-expanded="false" />
-              <select id="fundCategorySelect" class="market-select" aria-label="基金分类"></select>
+      <div class="layer-inner">
+        <section class="toolbar card fund-searchbar">
+          <div class="toolbar-row">
+            <div class="search" id="fundSearchBox">
+              <label class="field-label" for="fundSearchInput">基金搜索</label>
+              <div class="search-input-wrap">
+                <input id="fundSearchInput" class="search-input" type="text" autocomplete="off"
+                       placeholder="模糊词搜索：白酒 指数、易方达 消费、110022、YFDXF"
+                       aria-autocomplete="list" aria-controls="fundSearchList" aria-expanded="false" />
+                <select id="fundCategorySelect" class="market-select" aria-label="基金分类"></select>
+              </div>
+              <ul id="fundSearchList" class="search-list" role="listbox" hidden></ul>
+              <p class="fund-search-hint">支持多个词、主题词与拼音首字母，词之间用空格隔开，如「白酒 指数」「新能源 ETF」；
+                右侧下拉可先限定分类再搜（分类口径与支付宝一致：一级资产类型 + 二级细分类）</p>
             </div>
-            <ul id="fundSearchList" class="search-list" role="listbox" hidden></ul>
-            <p class="fund-search-hint">支持多个词、主题词与拼音首字母，词之间用空格隔开，如「白酒 指数」「新能源 ETF」；
-              右侧下拉可先限定分类再搜（分类口径与支付宝一致：一级资产类型 + 二级细分类）</p>
+            <div class="control-group control-group--grow">
+              <span class="field-label">已选基金</span>
+              <div class="fund-selected" id="fundSelected">尚未选择，先从上方搜索并点选一只基金</div>
+            </div>
           </div>
-          <div class="control-group control-group--grow">
-            <span class="field-label">已选基金</span>
-            <div class="fund-selected" id="fundSelected">尚未选择，先从上方搜索并点选一只基金</div>
-          </div>
-        </div>
 
-        <!-- 搜索历史：与股票模块一致，匿名 clientId 关联、服务端去重，保留最近 10 条 -->
-        <div class="history" id="fundHistoryWrap">
-          <span class="history-label">最近搜索</span>
-          <div class="history-items" id="fundHistoryItems">
-            <span class="history-empty">暂无记录</span>
+          <!-- 搜索历史：与股票模块一致，匿名 clientId 关联、服务端去重，保留最近 10 条 -->
+          <div class="history" id="fundHistoryWrap">
+            <span class="history-label">最近搜索</span>
+            <div class="history-items" id="fundHistoryItems">
+              <span class="history-empty">暂无记录</span>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============ 第二层：股票搜索层（横跨全宽，凌驾于左侧菜单之上） ============
+         与基金搜索层同构：这一层不属于任何视图，切到「股票」Tab 时显示。
+         搜索与「看图表 / 看财报 / 做同业对比」解耦——三个子视图共用同一个已选标的。 -->
+    <section class="stock-layer" id="stockSearchLayer">
+      <div class="layer-inner">
+        <section class="toolbar card">
+          <div class="toolbar-row">
+            <div class="search" id="searchBox">
+              <label class="field-label" for="searchInput">证券搜索</label>
+              <div class="search-input-wrap">
+                <input id="searchInput" class="search-input" type="text" autocomplete="off"
+                       placeholder="输入代码 / 名称 / 拼音首字母，如 600519、招商银行、ZSYH"
+                       aria-autocomplete="list" aria-controls="searchList" aria-expanded="false" />
+                <select id="marketSelect" class="market-select" aria-label="市场筛选">
+                  <option value="ALL">全部市场</option>
+                  <option value="A_SHARE">A股</option>
+                  <option value="HK">港股</option>
+                </select>
+              </div>
+              <ul id="searchList" class="search-list" role="listbox" hidden></ul>
+            </div>
+            <div class="control-group control-group--grow">
+              <span class="field-label">已选证券</span>
+              <div class="stock-selected" id="stockSelected">尚未选择，先在上方搜索并点选一只股票</div>
+            </div>
+          </div>
+
+          <!-- 搜索历史：去重后保留 20 条，全部展示（3 行排布，见 app.css） -->
+          <div class="history" id="historyWrap">
+            <span class="history-label">最近搜索</span>
+            <div class="history-items" id="historyItems">
+              <span class="history-empty">暂无记录</span>
+            </div>
+          </div>
+        </section>
+      </div>
     </section>
 
     <div class="body">
@@ -76,7 +116,12 @@
           <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">
             <span class="menu-dot"></span>股价 / PE / PB 绘图
           </button>
-          <button class="menu-item is-disabled" disabled title="本期未开放">财务概览</button>
+          <button class="menu-item" data-view="finance" title="财务报表关键指标与趋势">
+            <span class="menu-dot"></span>财报数据
+          </button>
+          <button class="menu-item" data-view="dividend" title="股息率与股债利差">
+            <span class="menu-dot"></span>股息率 / 利差
+          </button>
           <button class="menu-item" data-view="peer-compare" title="多股同业对比（A股）">
             <span class="menu-dot"></span>同业对比
           </button>
@@ -106,26 +151,9 @@
       <main class="content">
         <!-- ============ 视图一：股价 / PE / PB 绘图 ============ -->
         <section class="view" id="viewChart">
-        <!-- 工具条：搜索 + 口径 + 时间 -->
+        <!-- 工具条：只放「口径 + 时间」，搜索已上移到第二层 -->
         <section class="toolbar card">
-          <div class="toolbar-row">
-            <!-- 搜索框（A股/港股，代码/名称/拼音首字母） -->
-            <div class="search" id="searchBox">
-              <label class="field-label" for="searchInput">证券搜索</label>
-              <div class="search-input-wrap">
-                <input id="searchInput" class="search-input" type="text" autocomplete="off"
-                       placeholder="输入代码 / 名称 / 拼音首字母，如 600519、招商银行、ZSYH"
-                       aria-autocomplete="list" aria-controls="searchList" aria-expanded="false" />
-                <select id="marketSelect" class="market-select" aria-label="市场筛选">
-                  <option value="ALL">全部市场</option>
-                  <option value="A_SHARE">A股</option>
-                  <option value="HK">港股</option>
-                </select>
-              </div>
-              <ul id="searchList" class="search-list" role="listbox" hidden></ul>
-            </div>
-
-            <!-- 复权口径 -->
+          <div class="toolbar-row toolbar-row--time">
             <div class="control-group">
               <label class="field-label" for="adjustSelect">复权方式</label>
               <select id="adjustSelect" class="select">
@@ -134,9 +162,6 @@
                 <option value="HFQ">后复权</option>
               </select>
             </div>
-          </div>
-
-          <div class="toolbar-row toolbar-row--time">
             <div class="control-group">
               <span class="field-label">时间范围</span>
               <div class="date-range">
@@ -158,14 +183,6 @@
               </div>
             </div>
             <button id="queryBtn" class="btn-primary" type="button">查询</button>
-          </div>
-
-          <!-- 搜索历史：去重后保留 20 条，全部展示（3 行排布，见 app.css） -->
-          <div class="history" id="historyWrap">
-            <span class="history-label">最近搜索</span>
-            <div class="history-items" id="historyItems">
-              <span class="history-empty">暂无记录</span>
-            </div>
           </div>
         </section>
 
@@ -219,6 +236,69 @@
         </section>
 
         <!-- ============ 视图二：同业对比 ============ -->
+        <!-- ==================== 股息率 / 股债利差 ==================== -->
+        <section class="view" id="viewDividend" hidden>
+          <section class="toolbar card">
+            <div class="toolbar-row">
+              <div class="control-group control-group--grow">
+                <span class="field-label">当前标的</span>
+                <div class="fin-stock" id="dividendStock">尚未选择，先在上方搜索并点选一只股票</div>
+              </div>
+              <div class="control-group">
+                <span class="field-label">回看区间（年）</span>
+                <div class="quick-ranges" id="dividendYears" role="group" aria-label="回看区间">
+                  <button class="chip" data-years="1" type="button">1年</button>
+                  <button class="chip" data-years="2" type="button">2年</button>
+                  <button class="chip is-active" data-years="3" type="button">3年</button>
+                  <button class="chip" data-years="4" type="button">4年</button>
+                  <button class="chip" data-years="5" type="button">5年</button>
+                  <button class="chip" data-years="7" type="button">7年</button>
+                  <button class="chip" data-years="10" type="button">10年</button>
+                </div>
+              </div>
+              <div class="control-group">
+                <label class="field-label" for="dividendTenor">利差对照期限</label>
+                <select id="dividendTenor" class="market-select">
+                  <option value="2Y">2年期国债</option>
+                  <option value="5Y">5年期国债</option>
+                  <option value="10Y" selected>10年期国债</option>
+                  <option value="30Y">30年期国债</option>
+                </select>
+              </div>
+              <div class="control-group">
+                <label class="field-label">&nbsp;</label>
+                <button id="dividendRunBtn" class="btn-primary" type="button">查询</button>
+              </div>
+            </div>
+          </section>
+
+          <div id="dividendAlert" class="alert" hidden></div>
+          <div id="dividendEmpty" class="fin-empty">
+            <p>在上方搜索框里选一只 A 股，这里会展示它的股息率与国债收益率、SHIBOR 的对比。</p>
+            <p class="fin-empty-sub">股息率＝滚动 12 个月税前现金分红 ÷ 不复权收盘价；
+              国债收益率提供 2/5/10/30 年期，1 年、3 年、7 年期数据源未提供，不作插值。</p>
+            <p class="fin-empty-sub"><b>首次查看某只股票需要 10~25 秒</b>（要回源它的历史日线与分红记录）；
+              之后再查、切换区间都走缓存，通常 0.1 秒内返回。</p>
+          </div>
+
+          <div id="dividendResult" hidden>
+            <div id="dividendSnapshot" class="div-snapshot"></div>
+            <div id="dividendMeta" class="fin-meta"></div>
+            <div class="fin-chart-card" style="margin-bottom:12px">
+              <h3 class="fin-chart-title">股息率 vs 国债收益率 vs 股价</h3>
+              <p class="fin-chart-note">左轴为百分数（股息率与利率），右轴为股价（元）。股息率跳升通常发生在年报/中报除息后。</p>
+              <div id="dividendChart" class="fin-chart" style="height:320px"></div>
+            </div>
+            <div class="fin-chart-card">
+              <h3 class="fin-chart-title">股债利差（股息率 − 国债收益率，百分点）</h3>
+              <p class="fin-chart-note">利差为正说明股息回报高于无风险利率；越高通常意味着股票相对债券更便宜，但不代表一定上涨。</p>
+              <div id="dividendSpreadChart" class="fin-chart" style="height:240px"></div>
+            </div>
+            <div id="dividendTableWrap" class="fin-table-wrap"></div>
+            <p id="dividendDisclaimer" class="fin-foot"></p>
+          </div>
+        </section>
+
         <section class="view" id="viewPeer" hidden>
           <!-- 添加标的 -->
           <section class="toolbar card">
@@ -290,6 +370,45 @@
         </section>
 
         <!-- ============ 视图三：基金净值走势 / 历史位置 ============ -->
+        <!-- ==================== 财报数据 ==================== -->
+        <section class="view" id="viewFinance" hidden>
+          <section class="toolbar card">
+            <div class="toolbar-row">
+              <div class="control-group control-group--grow">
+                <span class="field-label">当前标的</span>
+                <div class="fin-stock" id="financeStock">
+                  尚未选择，先在上方搜索并点选一只股票
+                </div>
+              </div>
+              <div class="control-group">
+                <span class="field-label">报告期数</span>
+                <div class="quick-ranges" id="financePeriods" role="group" aria-label="报告期数">
+                  <button class="chip" data-periods="8" type="button">8 期</button>
+                  <button class="chip is-active" data-periods="12" type="button">12 期</button>
+                  <button class="chip" data-periods="20" type="button">20 期</button>
+                </div>
+              </div>
+              <div class="control-group">
+                <span class="field-label">&nbsp;</span>
+                <button id="financeReloadBtn" class="btn-primary" type="button">重新取数</button>
+              </div>
+            </div>
+          </section>
+
+          <div id="financeAlert" class="alert" hidden></div>
+          <div id="financeMeta" class="fin-meta" hidden></div>
+
+          <div id="financeEmpty" class="fin-empty">
+            <p>在上方搜索框里选一只 A 股，这里会展示它的财报趋势（与其他两个子视图共用同一个标的）。</p>
+            <p class="fin-empty-sub">数据来自东方财富 F10「主要财务指标」，按报告期原样展示；
+              银行、保险、证券会切换到对应的专属指标体系。</p>
+          </div>
+
+          <div id="financeCharts" class="fin-charts" hidden></div>
+          <div id="financeTableWrap" class="fin-table-wrap" hidden></div>
+          <p id="financeDisclaimer" class="fin-foot"></p>
+        </section>
+
         <section class="view" id="viewFund" hidden>
           <div id="fundAlert" class="alert" hidden></div>
 

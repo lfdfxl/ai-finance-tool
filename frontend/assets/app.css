@@ -74,6 +74,7 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  min-width: 0;
 }
 
 .topbar {
@@ -139,11 +140,17 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
   font-weight: 400;
 }
 
-.body { display: flex; flex: 1; align-items: stretch; }
+/* min-width: 0 必须给到每一级 flex 容器：默认的 min-width: auto 会让
+   子内容的 min-content 宽度一路向上传播，最终把整页撑出横向滚动条
+   （财报页 13 列 nowrap 表格就踩过这个）。 */
+.body { display: flex; flex: 1; align-items: stretch; min-width: 0; }
 
 /* 第二层：基金搜索层，横跨全宽，位于左侧菜单之上。
    用 padding + 边框与下方内容区分隔，滚动时保持在内容流里（不做 sticky，
    避免与页面滚动条打架）。 */
+/* 股票 / 基金的「第二层」搜索层：横跨全宽，位于左侧菜单之上。
+   两者同构，样式共用。 */
+.stock-layer,
 .fund-layer {
   display: flex;
   flex-direction: column;
@@ -152,7 +159,14 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
+.stock-layer[hidden],
 .fund-layer[hidden] { display: none; }
+
+/* 层内内容居中：限宽 + margin auto，两侧留白相等。
+   控件用 flex-grow: 1 撑满这个宽度，否则右侧会空出一块，看着仍然偏左。 */
+.layer-inner { width: 100%; max-width: 1080px; margin: 0 auto; }
+.layer-inner .search { flex: 1 1 460px; }
+.layer-inner .control-group--grow { flex: 1 1 380px; }
 
 /* 左侧菜单 */
 .sidebar {
@@ -761,7 +775,8 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
    这里只补基金视图特有的「已选标的」「历史位置卡」「口径说明」三块。
    =========================================================================== */
 
-.fund-selected {
+.fund-selected,
+.stock-selected {
   min-height: 38px;
   display: flex;
   align-items: center;
@@ -772,8 +787,10 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
   color: var(--text-3);
   font-size: 12.5px;
 }
-.fund-selected.is-picked { color: var(--text); font-weight: 600; }
-.fund-selected .fund-code {
+.fund-selected.is-picked,
+.stock-selected.is-picked { color: var(--text); font-weight: 600; }
+.fund-selected .fund-code,
+.stock-selected .stock-code {
   margin-left: 8px;
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -969,6 +986,54 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
   .dca-plan { grid-template-columns: repeat(4, 1fr) 32px; }
 }
 
+/* ---- 财报数据 ---- */
+/* 13 列的指标表是 nowrap 的，min-content 宽度很大，会把 flex 列容器整体撑宽，
+   连带工具栏都不再换行。这里只对财报视图裁剪横向溢出，表格自身仍可左右滚动。 */
+#viewFinance { overflow-x: clip; }
+.fin-stock { font-size: 12.5px; color: var(--text); line-height: 1.7; }
+.fin-stock .fin-code { font-family: var(--font-mono); color: var(--text-3); margin-left: 6px; }
+.fin-stock .fin-tag {
+  display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 9px;
+  background: var(--primary-weak); color: var(--primary); font-size: 11px;
+}
+.fin-meta {
+  padding: 10px 13px; margin-bottom: 12px; border-radius: var(--radius-s);
+  background: var(--surface-2); font-size: 11.5px; line-height: 1.85; color: var(--text-2);
+}
+.fin-meta b { color: var(--text); }
+.fin-empty {
+  padding: 56px 24px; text-align: center; border: 1px dashed var(--border-strong);
+  border-radius: var(--radius); color: var(--text-2); font-size: 13px; line-height: 1.9;
+}
+.fin-empty-sub { margin-top: 8px; color: var(--text-3); font-size: 11.5px; }
+.fin-charts {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  min-width: 0;
+}
+.fin-chart-card {
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface); padding: 12px 12px 4px; min-width: 0;
+}
+.fin-chart-title { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.fin-chart-note { margin: 0 0 6px; font-size: 11px; line-height: 1.7; color: var(--text-3); }
+.fin-chart { height: 236px; }
+/* 表格里的 nowrap 会把 flex 子项按内容宽度撑开（min-width 默认 auto），
+   必须显式给 min-width: 0 + max-width: 100%，否则整页出现横向滚动。 */
+.fin-table-wrap { overflow-x: auto; margin-top: 14px; min-width: 0; max-width: 100%; width: 100%; }
+.fin-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.fin-table th, .fin-table td {
+  padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; text-align: right;
+}
+.fin-table th { background: var(--surface-2); color: var(--text-3); font-weight: 600; }
+.fin-table th:first-child, .fin-table td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); }
+.fin-table thead th:first-child { background: var(--surface-2); }
+.fin-table td { font-family: var(--font-mono); color: var(--text); }
+.fin-table .is-up { color: #c0392b; }
+.fin-table .is-down { color: #12813f; }
+.fin-table .is-muted { color: var(--text-3); }
+.fin-foot { margin: 14px 0 0; font-size: 11px; line-height: 1.8; color: var(--text-3); }
+@media (max-width: 980px) { .fin-charts { grid-template-columns: 1fr; } }
+
 /* ---- 基金对比 ---- */
 .fund-compare { padding: 16px 18px; }
 .compare-toolbar { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
@@ -1020,3 +1085,17 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
   .dca-plan { grid-template-columns: repeat(2, 1fr) 32px; }
   .dca-chart { height: 280px; }
 }
+
+/* ---- 股息率 / 股债利差 ---- */
+.div-snapshot {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px; margin-bottom: 12px;
+}
+.div-snap-item {
+  padding: 10px 13px; border: 1px solid var(--border);
+  border-radius: var(--radius-s); background: var(--surface);
+}
+.div-snap-label { display: block; font-size: 11px; color: var(--text-3); margin-bottom: 4px; }
+.div-snap-value { font-family: var(--font-mono); font-size: 16px; color: var(--text); }
+.div-snap-value.is-up { color: #c0392b; }
+.div-snap-value.is-down { color: #12813f; }

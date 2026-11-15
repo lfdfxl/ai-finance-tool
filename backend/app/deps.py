@@ -17,6 +17,9 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.datasource.fund import FundDataProvider
+from app.datasource.dividend import DividendDataProvider
+from app.datasource.finance import FinanceDataProvider
+from app.datasource.rate import RateDataProvider
 from app.datasource.index import IndexDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
@@ -24,6 +27,8 @@ from app.db.session import Database
 from app.service.chart_service import ChartService
 from app.service.compare_service import FundCompareService
 from app.service.dca_service import DcaService
+from app.service.dividend_service import DividendService
+from app.service.finance_service import FinanceService
 from app.service.fund_service import FundService
 from app.service.history_service import SearchHistoryService
 from app.service.peer_service import PeerService
@@ -78,6 +83,22 @@ class Container:
         )
         self.dca_service = DcaService(self.fund_service, self.index_provider)
         self.compare_service = FundCompareService(self.fund_service, self.index_provider)
+        self.finance_provider = FinanceDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.finance_service = FinanceService(self.finance_provider)
+        self.dividend_provider = DividendDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.rate_provider = RateDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.dividend_service = DividendService(
+            self.chart_service, self.dividend_provider, self.rate_provider, self.registry
+        )
 
     def close(self) -> None:
         """释放资源。"""
@@ -85,6 +106,9 @@ class Container:
         self.peer_provider.close()
         self.fund_provider.close()
         self.index_provider.close()
+        self.finance_provider.close()
+        self.dividend_provider.close()
+        self.rate_provider.close()
         self.db.dispose()
 
 

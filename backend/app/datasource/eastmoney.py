@@ -591,6 +591,85 @@ class EastmoneyProvider:
 
         return out, warnings
 
+    def _fetch_kline_sina(
+        self, market: Market, code: str, start: date, end: date
+    ) -> Dict[date, Decimal]:
+        """从新浪财经拉日线收盘价（第二备源）。
+
+        实测（2026-11-15）：单次约 3 秒可返回 800 根日线，公开可用、无需 cookie。
+        比东财 push2his 可靠得多——后者在本机 8 个候选主机全部断开，
+        每个超时 5 秒，会拖出 40 秒的空等。
+        """
+        if market is not Market.A_SHARE:
+            return {}
+        prefix = _TENCENT_EXCHANGE_PREFIX.get(code[:1])
+        if prefix is None:
+            return {}
+        span = min(2000, max(200, (end - start).days + 60))
+        try:
+            resp = self._client.get(
+                "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+                "CN_MarketData.getKLineData",
+                params={"symbol": f"{prefix}{code}", "scale": "240", "ma": "no",
+                        "datalen": str(span)},
+                headers={"Referer": "https://finance.sina.com.cn"},
+            )
+            resp.raise_for_status()
+            rows = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderUnavailableError(f"新浪 K 线不可用: {exc}") from exc
+        out: Dict[date, Decimal] = {}
+        for row in rows if isinstance(rows, list) else []:
+            try:
+                day = date.fromisoformat(str(row["day"])[:10])
+                close = Decimal(str(row["close"]))
+            except (KeyError, ValueError, ArithmeticError):
+                continue
+            if start <= day <= end:
+                out[day] = close
+        return out
+
+    def fetch_close_series(
+        self, market: Market, code: str, start: date, end: date, adjust: Adjust = Adjust.NONE
+    ) -> Dict[date, Decimal]:
+        """只取收盘价序列（不含 PE/PB，也不写估值缓存）。
+
+        给「只要价格」的场景用（股息率、简单收益对比等）：走一次 K 线请求即可，
+        比 ``fetch_daily``（价格 + 估值两次请求 + 分位计算）快一个数量级。
+
+        Args:
+            market: 市场。
+            code: 证券代码。
+            start: 起始日期。
+            end: 结束日期。
+            adjust: 复权方式，默认不复权。
+
+        Returns:
+            ``{交易日: 收盘价}``；无法识别市场时返回空字典。
+        """
+        # 实测（2026-11-15）：东财 push2his 的 K 线接口在本机 8 个候选主机全部断开，
+        # 每个超时 5 秒，一次就要空等 40 秒 —— 因此**不再回退东财**。
+        # 链路固定为：腾讯（0.2~0.3s）→ 新浪（约 3s）。港股只走东财。
+        if market is Market.HK:
+            secid = build_secid(market, code)
+            return self._fetch_kline(secid, start, end, adjust) if secid else {}
+        # 注意：不要用 `loader is self._fetch_kline_tencent` 这种方式挑参数 ——
+        # 绑定方法每次访问都是新对象，is 判断会失效，结果是参数少传一个，
+        # 腾讯源永远走不通，白白回退到东财空等 40 秒（踩过）。
+        try:
+            data, _warnings = self._fetch_kline_tencent(market, code, start, end, adjust)
+            if data:
+                return data
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("腾讯 K 线失败 code=%s err=%s", code, exc)
+        try:
+            data = self._fetch_kline_sina(market, code, start, end)
+            if data:
+                return data
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("新浪 K 线失败 code=%s err=%s", code, exc)
+        raise ProviderUnavailableError(f"腾讯与新浪 K 线均不可用: {code}")
+
     def _fetch_kline(
         self, secid: str, start: date, end: date, adjust: Adjust
     ) -> Dict[date, Decimal]:
