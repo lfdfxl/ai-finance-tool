@@ -6,6 +6,11 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
+#: 页面开放的报告期数档位。回源时一次取满 32 期，其余档位全部从本地库切片，
+#: 切换档位不再访问上游，降低被限频 / 封 IP 的概率。
+FINANCE_PERIOD_OPTIONS = (4, 8, 12, 16, 20, 24, 28, 32)
+MAX_FINANCE_PERIODS = FINANCE_PERIOD_OPTIONS[-1]
+
 FINANCE_DISCLAIMER = (
     "财务数据来自东方财富 F10「主要财务指标」，按报告期原样展示，未做任何换算以外的加工；"
     "金额统一换算为亿元（保留 2 位小数），比率为百分数原值。"
@@ -19,7 +24,10 @@ class FinanceQuery(BaseModel):
     """财报查询参数。"""
 
     market: str = Field(default="SH", description="SH / SZ / BJ；港股暂不支持")
-    periods: int = Field(default=12, ge=4, le=40, description="取最近多少期（季报一年 4 期）")
+    periods: int = Field(
+        default=12, ge=FINANCE_PERIOD_OPTIONS[0], le=MAX_FINANCE_PERIODS,
+        description="取最近多少期；页面档位 4/8/12/16/20/24/28/32",
+    )
     force: bool = Field(default=False, description="忽略缓存强制回源")
 
 

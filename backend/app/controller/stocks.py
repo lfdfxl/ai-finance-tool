@@ -19,7 +19,11 @@ from app.deps import Container, get_container, get_request_id, get_session
 from app.domain.enums import Adjust, BandMethod, Market, Metric
 from app.dto.chart import ValuationChartQuery
 from app.dto.dividend import DividendQuery
-from app.dto.finance import FinanceQuery
+from app.dto.finance import (
+    FINANCE_PERIOD_OPTIONS,
+    MAX_FINANCE_PERIODS,
+    FinanceQuery,
+)
 from app.dto.peer import MAX_PEERS, MIN_PEERS, PeerCompareQuery
 from app.dto.stock import MarketFilter, SearchHistoryCreate, StockSearchQuery
 from app.errors import InvalidParamError
@@ -257,7 +261,9 @@ def get_valuation_chart(
         "保险展示已赚保费、赔付支出、新业务价值、偿付能力；"
         "证券展示净资本、经纪/自营/承销/两融风险资本；其余公司看成长、盈利、偿债与现金流。\n\n"
         "**范围**：目前只覆盖 A 股（沪 / 深 / 北），港股暂不支持。\n\n"
-        "**缓存**：默认 24 小时，`force=true` 可强制回源。"
+        "**缓存**：结果落在本地 SQLite，默认 24 小时有效；回源时一次取满 32 期，\n"
+        "切换 4/8/12/16/20/24/28/32 期只从本地库切片，不再访问上游；\n"
+        "上游不可用时自动回退到本地缓存。`force=true` 可强制回源。"
     ),
     response_description="财报视图数据，含 meta / periods / charts / metrics / disclaimer",
 )
@@ -265,7 +271,10 @@ def get_finance(
     request: Request,
     market: Market = Path(..., description="市场：A_SHARE / HK（HK 暂不支持财报）"),
     code: str = Path(..., description="证券代码：A 股 6 位"),
-    periods: int = Query(12, ge=4, le=40, description="取最近多少期（季报一年 4 期）"),
+    periods: int = Query(
+        12, ge=FINANCE_PERIOD_OPTIONS[0], le=MAX_FINANCE_PERIODS,
+        description="取最近多少期；页面档位 4/8/12/16/20/24/28/32",
+    ),
     force: bool = Query(False, description="忽略缓存强制回源"),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),

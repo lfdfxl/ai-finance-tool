@@ -18,6 +18,7 @@ from app.datasource.finance import (
 )
 from app.domain.finance import TEMPLATES, build_finance_view, resolve_template
 from app.dto.finance import (
+    MAX_FINANCE_PERIODS,
     FinanceChart,
     FinanceMeta,
     FinanceMetricRow,
@@ -66,41 +67,73 @@ class FinanceService:
 
     def _load_rows(
         self, session: Session, code: str, secucode: str, periods: int, force: bool
-    ) -> tuple[List[FinanceRawRow], bool, List[str]]:
-        """取原始记录，命中缓存则不回源。
+    ) -> tuple[List[FinanceRawRow], bool, List[str], datetime]:
+        """取原始记录，本地 SQLite 命中则不回源。
+
+        回源时**一次取满 32 期**（页面最大档位），之后切换任意档位只读本地库切片。
+        这样一只股票 24 小时内最多访问上游一次，而不是每换一个期数就请求一次。
+        上游失败时若本地已有数据（哪怕已过期），回退到本地缓存并在页面提示，
+        既不中断查询，也避免反复重试把 IP 打进黑名单。
 
         Returns:
-            ``(原始记录, 是否来自缓存, 告警)``。
+            ``(原始记录, 是否来自本地缓存, 告警, 数据取数时间)``。
         """
         warnings: List[str] = []
         repo = FinanceCacheRepository(session)
-        if not force:
-            cached = repo.get(code)
-            if cached is not None:
-                age = datetime.now(timezone.utc).replace(tzinfo=None) - cached.updated_at
-                if age < timedelta(hours=CACHE_TTL_HOURS):
-                    try:
-                        payload = json.loads(cached.payload)
-                        rows = [_row_from_cache(r) for r in payload.get("rows", [])]
-                        if len(rows) >= periods:
-                            return rows[:periods], True, warnings
-                        warnings.append(
-                            f"缓存仅 {len(rows)} 期，不足以覆盖请求的 {periods} 期，已回源补齐"
-                        )
-                    except (ValueError, KeyError, TypeError) as exc:
-                        warnings.append(f"缓存解析失败，已回源：{exc}")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
 
+        cached_rows: List[FinanceRawRow] = []
+        cached_at: Optional[datetime] = None
+        # force 只跳过「新鲜缓存命中」，仍读出缓存用于上游失败时兜底
+        cached = repo.get(code)
+        if cached is not None:
+            cached_at = cached.updated_at
+            try:
+                payload = json.loads(cached.payload)
+                cached_rows = [_row_from_cache(r) for r in payload.get("rows", [])]
+            except (ValueError, KeyError, TypeError) as exc:
+                warnings.append(f"本地缓存解析失败，已回源：{exc}")
+                cached_rows = []
+
+        if cached_rows and not force:
+            age = now - (cached_at or now)
+            if age < timedelta(hours=CACHE_TTL_HOURS) and len(cached_rows) >= periods:
+                logger.info("FINANCE cache-hit code=%s periods=%s cached=%s", code, periods, cached_at)
+                return cached_rows[:periods], True, warnings, cached_at
+            if age >= timedelta(hours=CACHE_TTL_HOURS):
+                warnings.append("本地缓存已超过 24 小时，本次回源更新")
+            else:
+                warnings.append(
+                    f"本地缓存仅 {len(cached_rows)} 期，不足以覆盖请求的 {periods} 期，已回源补齐"
+                )
+
+        logger.info(
+            "FINANCE upstream-fetch code=%s secucode=%s periods=%s force=%s",
+            code, secucode, MAX_FINANCE_PERIODS, force,
+        )
         try:
-            rows = self.provider.fetch_main_indicators(secucode, periods)
+            rows = self.provider.fetch_main_indicators(secucode, MAX_FINANCE_PERIODS)
         except ProviderUnavailableError as exc:
+            if cached_rows:
+                warnings.append(
+                    "上游暂不可用，已回退到本地缓存（取数时间 "
+                    + (cached_at.isoformat(timespec="seconds") if cached_at else "未知")
+                    + "）；" + str(exc)
+                )
+                return cached_rows[:periods], True, warnings, cached_at or now
             raise DataSourceUnavailableError(
                 "财务数据源暂不可用，请稍后重试", detail=str(exc)
             ) from exc
         if not rows:
+            if cached_rows:
+                warnings.append("上游本次无数据，已回退到本地缓存")
+                return cached_rows[:periods], True, warnings, cached_at or now
             raise NoDataError(
                 "该股票暂无可用的财务指标（可能上市时间过短或数据源未收录）",
                 detail=f"secucode={secucode}",
             )
+
+        fetched_at = now
         try:
             repo.save(
                 code,
@@ -132,7 +165,7 @@ class FinanceService:
             session.commit()
         except (ValueError, TypeError) as exc:  # 缓存写失败不影响主流程
             logger.warning("财报缓存写入失败 code=%s err=%s", code, exc)
-        return rows, False, warnings
+        return rows[:periods], False, warnings, fetched_at
 
     def get(self, session: Session, code: str, query: FinanceQuery) -> FinanceViewData:
         """取一只股票的财报视图。
@@ -166,7 +199,7 @@ class FinanceService:
                 detail=f"market={market} code={code}",
             )
 
-        rows, from_cache, warnings = self._load_rows(
+        rows, from_cache, warnings, fetched_at = self._load_rows(
             session, code, secucode, query.periods, query.force
         )
         org_type = rows[0].org_type
@@ -195,7 +228,9 @@ class FinanceService:
             latestNoticeDate=(
                 latest.notice_date.date().isoformat() if latest.notice_date else None
             ),
-            updatedAt=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            # 显示的是「数据取数时间」，缓存命中时不能显示成当前请求时间，
+            # 否则用户会误以为刚回源过。
+            updatedAt=fetched_at.replace(tzinfo=timezone.utc).isoformat(timespec="seconds"),
             fromCache=from_cache,
             warnings=warnings,
         )

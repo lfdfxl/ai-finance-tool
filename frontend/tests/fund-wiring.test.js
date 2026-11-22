@@ -26,12 +26,23 @@ test("基金视图与配套 DOM 齐备", () => {
     "fundProfileCard", "fundProfileName", "fundProfileSub", "fundProfileNav",
     "fundProfileGrid", "fundProfileHoldings", "fundProfileNote",
     "fundCategorySelect", "fundHistoryItems", "fundHistoryWrap",
-    "dcaStart", "dcaEnd", "dcaBudget", "dcaPresetBtn", "dcaAddBtn",
+    "dcaStart", "dcaEnd", "dcaQuickYears", "dcaBudget", "dcaPresetBtn", "dcaAddBtn",
     "dcaRunBtn", "dcaPlans", "dcaAlert", "dcaResult", "dcaConclusion",
     "dcaTableWrap", "dcaCurveChart", "dcaBarChart", "dcaFoot"
   ]) {
     assert.ok(html.includes('id="' + id + '"'), "缺少 #" + id);
   }
+});
+
+test("定投快捷年限提供 1~6 年，默认高亮近 5 年", () => {
+  const block = html.match(/<div class="quick-ranges" id="dcaQuickYears"[\s\S]*?<\/div>/);
+  assert.ok(block, "缺少 #dcaQuickYears");
+  const years = [...block[0].matchAll(/data-dca-years="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(years, [1, 2, 3, 4, 5, 6]);
+  assert.match(block[0], /class="chip is-active" data-dca-years="5"/, "默认应为近 5 年");
+  const viewJs = readFileSync(join(root, "assets", "fund", "dca", "view.js"), "utf8");
+  assert.match(viewJs, /quickRange\(years\)/, "快捷按钮要按当天日期倒推，不能写死日期");
+  assert.match(viewJs, /selectedFundCode\(\)\)\)\s*run\(\)/, "已选基金时点一下就应直接回测");
 });
 
 test("净值口径三个按钮与后端 DTO 一致", () => {

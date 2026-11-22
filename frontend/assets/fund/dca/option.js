@@ -11,6 +11,30 @@ function esc(v) {
 }
 
 /**
+ * ECharts rich 文本里 `|`、`{`、`}` 是语法字符，方案名含它们时要换成全角，
+ * 否则 `{plan0|名字}` 会被截断，轴标签渲染错乱。
+ * @param {unknown} v 方案名
+ * @returns {string}
+ */
+function richLabel(v) {
+  return String(v).replace(/[|{}]/g, function (c) {
+    return c === "|" ? "｜" : (c === "{" ? "｛" : "｝");
+  });
+}
+
+/**
+ * 轴标签自己截断，不依赖 ECharts 的 `overflow: truncate`：
+ * 后者可能在 rich 标记上动刀，把 `{plan0|...}` 截成字面量显示出来。
+ * 完整方案名仍在 tooltip 里展示。
+ * @param {unknown} v 方案名
+ * @returns {string}
+ */
+function shortRichLabel(v) {
+  const s = richLabel(v);
+  return s.length > 12 ? s.slice(0, 11) + "…" : s;
+}
+
+/**
  * @param {unknown} v 原始值
  * @returns {number|null} 坐标数值；缺失或非数值返回 null（不能当 0）
  */
@@ -76,12 +100,19 @@ export function buildCurveOption(payload) {
  *    总收益率 —— 正红 / 负绿（A 股涨跌配色）
  *    年化 XIRR —— 橙 / 暗橙
  *  series 级 itemStyle.color 同时决定图例色，必须与柱子主色一致。
+ *  X 轴方案名用 rich 文本按方案序号上色，颜色与左侧市值折线一一对应，
+ *  否则两张图只能靠先后顺序猜哪个方案是哪条线。
  *
  *  @param {import("../types.js").DcaPayload} payload 回测结果
  *  @returns {Record<string, unknown>} ECharts option
  */
 export function buildBarOption(payload) {
   const labels = payload.plans.map((p) => p.label);
+  /** rich 样式名 -> 与左侧折线完全相同的方案色。 */
+  const labelStyles = {};
+  payload.plans.forEach((_, i) => {
+    labelStyles["plan" + i] = { color: PALETTE[i % PALETTE.length], fontWeight: 600 };
+  });
   /**
    * @param {string} name 系列名
    * @param {string} key 取哪个字段（returnRate / annualized）
@@ -128,7 +159,15 @@ export function buildBarOption(payload) {
     },
     xAxis: {
       type: "category", data: labels,
-      axisLabel: { fontSize: 10, rotate: 28, interval: 0, width: 110, overflow: "truncate" }
+      axisLabel: {
+        fontSize: 10, rotate: 28, interval: 0,
+        /** @param {string} value @param {number} index */
+        formatter: (value, index) => {
+          const i = payload.plans.length ? index % payload.plans.length : 0;
+          return "{plan" + i + "|" + shortRichLabel(value) + "}";
+        },
+        rich: labelStyles
+      }
     },
     yAxis: {
       type: "value", name: "%",

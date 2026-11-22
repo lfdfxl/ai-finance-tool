@@ -53,6 +53,31 @@ export const PALETTE = Object.freeze([
 
 export const MAX_PLANS = 8;
 
+/** 定投快捷回测年限：一键把起止日期倒推到今天的 N 年前。 */
+export const QUICK_YEARS = Object.freeze([1, 2, 3, 4, 5, 6]);
+
+/**
+ * 按「当天日期」倒推 N 年，得到 [start, end]。
+ *
+ * 用本地日历而非毫秒差：365.25 天 × N 会把起止日错开一两天。
+ * 闰日（2 月 29 日）倒推到非闰年时，JS 会溢出到 3 月 1 日，这里钳回 2 月 28 日。
+ *
+ * @param {number} years 倒推年数（1~6）
+ * @param {Date} [now] 注入当前时间，便于测试
+ * @returns {{start: string, end: string}} YYYY-MM-DD
+ */
+export function quickRange(years, now = new Date()) {
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let start = new Date(end.getFullYear() - years, end.getMonth(), end.getDate());
+  // 2 月 29 日落到非闰年会被 Date 自动进到 3 月，显式钳回 2 月末
+  if (start.getMonth() !== end.getMonth()) {
+    start = new Date(end.getFullYear() - years, end.getMonth(), 28);
+  }
+  const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")
+    + "-" + String(d.getDate()).padStart(2, "0");
+  return { start: iso(start), end: iso(end) };
+}
+
 export const TEXT = Object.freeze({
   needFund: "请先在上方搜索并点选一只基金，再开始定投回测",
   needPlans: "至少需要一个方案",

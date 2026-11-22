@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI金融数据工具 · 股票估值 / 基金净值</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261115d" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261122b" />
 </head>
 <body>
   <!-- ===================================================================
@@ -383,9 +383,14 @@
               <div class="control-group">
                 <span class="field-label">报告期数</span>
                 <div class="quick-ranges" id="financePeriods" role="group" aria-label="报告期数">
+                  <button class="chip" data-periods="4" type="button">4 期</button>
                   <button class="chip" data-periods="8" type="button">8 期</button>
                   <button class="chip is-active" data-periods="12" type="button">12 期</button>
+                  <button class="chip" data-periods="16" type="button">16 期</button>
                   <button class="chip" data-periods="20" type="button">20 期</button>
+                  <button class="chip" data-periods="24" type="button">24 期</button>
+                  <button class="chip" data-periods="28" type="button">28 期</button>
+                  <button class="chip" data-periods="32" type="button">32 期</button>
                 </div>
               </div>
               <div class="control-group">
@@ -522,6 +527,17 @@
               <div class="control-group">
                 <label class="field-label" for="dcaEnd">结束日期</label>
                 <input id="dcaEnd" class="date-input" type="date" />
+              </div>
+              <div class="control-group dca-quick-range">
+                <span class="field-label">快捷区间（倒推至今天）</span>
+                <div class="quick-ranges" id="dcaQuickYears" role="group" aria-label="快捷回测年限">
+                  <button class="chip" data-dca-years="1" type="button">近 1 年</button>
+                  <button class="chip" data-dca-years="2" type="button">近 2 年</button>
+                  <button class="chip" data-dca-years="3" type="button">近 3 年</button>
+                  <button class="chip" data-dca-years="4" type="button">近 4 年</button>
+                  <button class="chip is-active" data-dca-years="5" type="button">近 5 年</button>
+                  <button class="chip" data-dca-years="6" type="button">近 6 年</button>
+                </div>
               </div>
               <div class="control-group">
                 <label class="field-label" for="dcaBudget">年度对比预算（元）</label>

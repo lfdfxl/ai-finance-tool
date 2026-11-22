@@ -59,6 +59,21 @@ test("样式表已为新增浮层提供规则(含 pointer-events:none)", () => {
   assert.ok(noDataBlock.slice(0, 600).includes("pointer-events: none"), "居中提示必须让出鼠标事件");
 });
 
+/* ---------------------------------------------------- 财报期数档位 */
+
+test("财报期数提供 4/8/12/16/20/24/28/32 共 8 档，默认 12 期", () => {
+  const block = HTML.match(/<div class="quick-ranges" id="financePeriods"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(block, "缺少财报期数容器 #financePeriods");
+  const values = [...block[1].matchAll(/data-periods="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(values, [4, 8, 12, 16, 20, 24, 28, 32]);
+  assert.match(block[1], /data-periods="12"[^>]*class="[^"]*is-active|class="chip is-active" data-periods="12"/,
+    "默认应选中 12 期");
+  const css = readFileSync(new URL("../assets/app.css", import.meta.url), "utf8");
+  const rule = css.match(/#financePeriods\s*\{([\s\S]*?)\}/);
+  assert.ok(rule, "8 个档位应有固定栅格，避免工具条被撑乱");
+  assert.match(rule[1], /grid-template-columns:\s*repeat\(4,/);
+});
+
 /* ---------------------------------------------------- 搜索历史：3 行 / 20 条 */
 
 const APP_JS = readFileSync(new URL("../assets/app.js", import.meta.url), "utf8");

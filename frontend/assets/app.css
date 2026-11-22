@@ -364,6 +364,14 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 
 .quick-ranges { display: flex; gap: 6px; flex-wrap: wrap; }
 
+/* 财报期数固定 8 档：4 列 x 2 行，避免随容器宽度乱换行、把工具条撑高 */
+#financePeriods {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(56px, 1fr));
+  gap: 6px;
+}
+#financePeriods .chip { padding: 0 8px; text-align: center; }
+
 .chip {
   height: 30px;
   padding: 0 12px;
@@ -914,6 +922,9 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 .dca-sub { margin: 4px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
 .dca-head-actions { display: flex; gap: 8px; }
 .dca-global { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
+/* 快捷年限：6 个按钮一排，点一下直接把起止日期倒推到今天 */
+#dcaQuickYears { gap: 5px; }
+#dcaQuickYears .chip { height: 34px; padding: 0 9px; font-size: 12px; white-space: nowrap; }
 .dca-input, .dca-plan select, .dca-plan input {
   height: 34px; padding: 0 9px;
   border: 1px solid var(--border); border-radius: var(--radius-s);

@@ -8,7 +8,7 @@
 
 import {
   ALL_FREQUENCIES, DIVIDEND_MODES, FREQUENCIES, INDEXES, INTENSITIES,
-  MA_WINDOWS, MAX_PLANS, STRATEGIES, TEXT, WEEKDAYS, perYearOf
+  MA_WINDOWS, MAX_PLANS, QUICK_YEARS, STRATEGIES, TEXT, WEEKDAYS, perYearOf, quickRange
 } from "./constants.js";
 import { buildBarOption, buildCurveOption } from "./option.js";
 import { validateDcaPayload } from "./validate.js";
@@ -75,19 +75,52 @@ function esc(v) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-/**
- * @param {Date} d 日期
- * @returns {string} YYYY-MM-DD
- */
-function iso(d) {
-  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")
-    + "-" + String(d.getDate()).padStart(2, "0");
-}
-
 /** @returns {string} 当前选中基金代码（未选为空串） */
 function selectedFundCode() {
   var span = el("fundSelected").querySelector(".fund-code");
   return span ? (span.textContent || "").trim() : "";
+}
+
+/** 同步快捷年限按钮高亮；years=null 表示用户手动改了日期，全部取消高亮。 */
+function markQuickYears(years) {
+  Array.from(el("dcaQuickYears").querySelectorAll("[data-dca-years]")).forEach(function (b) {
+    b.classList.toggle("is-active", Number(b.getAttribute("data-dca-years")) === years);
+  });
+}
+
+/**
+ * 起止日期或预算变化后，按同一个年度预算重算各方案的每期金额。
+ * 区间变长时「期初一次性买入」的总额要同步放大，否则跨区间不可比。
+ */
+function refreshBudgetPlans() {
+  var budget = Number(field("dcaBudget").value) || 24000;
+  FREQUENCIES.forEach(function (f) {
+    var p = state.plans.find(function (x) {
+      return x.frequency === f.value && x.strategy === "FIXED" && x.dividendMode === "REINVEST";
+    });
+    if (p) p.baseAmount = Math.max(10, Math.round(budget / perYearOf(f.value) / 10) * 10);
+  });
+  var years = Math.max(1, (new Date(field("dcaEnd").value).getTime()
+    - new Date(field("dcaStart").value).getTime()) / (365.25 * 86400000));
+  state.plans.forEach(function (p) {
+    if (p.frequency === "LUMP_SUM") {
+      p.baseAmount = Math.max(100, Math.round(budget * years / 100) * 100);
+    }
+    if (p.frequency === "MONTHLY" && p.dividendMode === "CASH") {
+      p.baseAmount = Math.max(10, Math.round(budget / 12 / 10) * 10);
+    }
+  });
+}
+
+/** 点快捷年限：一键设好区间；已选基金时顺手跑一次回测，少点一次「开始回测」。 */
+function applyQuickRange(years) {
+  var r = quickRange(years);
+  field("dcaStart").value = r.start;
+  field("dcaEnd").value = r.end;
+  markQuickYears(years);
+  refreshBudgetPlans();
+  renderPlans();
+  if (/^\d{6}$/.test(selectedFundCode())) run();
 }
 
 /**
@@ -443,12 +476,27 @@ export function runDca() {
 }
 
 export function initDcaView() {
-  var end = new Date();
-  var start = new Date(end.getFullYear() - 5, end.getMonth(), end.getDate());
-  field("dcaStart").value = iso(start);
-  field("dcaEnd").value = iso(end);
+  // 默认「近 5 年」，与快捷按钮高亮保持一致
+  var initial = quickRange(5);
+  field("dcaStart").value = initial.start;
+  field("dcaEnd").value = initial.end;
+  markQuickYears(5);
 
   applyPreset();
+
+  QUICK_YEARS.forEach(function (years) {
+    var b = el("dcaQuickYears").querySelector('[data-dca-years="' + years + '"]');
+    if (!b) throw new Error("页面缺少快捷年限按钮：" + years + " 年");
+    b.addEventListener("click", function () { applyQuickRange(years); });
+  });
+  // 手动改日期后取消快捷高亮，但仍保持金额与区间可比
+  [field("dcaStart"), field("dcaEnd")].forEach(function (input) {
+    input.addEventListener("change", function () {
+      markQuickYears(null);
+      refreshBudgetPlans();
+      renderPlans();
+    });
+  });
 
   el("dcaPresetBtn").addEventListener("click", applyPreset);
   el("dcaAddBtn").addEventListener("click", function () {
@@ -459,19 +507,7 @@ export function initDcaView() {
     renderPlans();
   });
   field("dcaBudget").addEventListener("change", function () {
-    var budget = Number(field("dcaBudget").value) || 24000;
-    FREQUENCIES.forEach(function (f) {
-      var p = state.plans.find(function (x) { return x.frequency === f.value && x.strategy === "FIXED" && x.dividendMode === "REINVEST"; });
-      if (p) p.baseAmount = Math.max(10, Math.round(budget / perYearOf(f.value) / 10) * 10);
-    });
-    var years = Math.max(1, (new Date(field("dcaEnd").value).getTime()
-      - new Date(field("dcaStart").value).getTime()) / (365.25 * 86400000));
-    state.plans.forEach(function (p) {
-      if (p.frequency === "LUMP_SUM") p.baseAmount = Math.max(100, Math.round(budget * years / 100) * 100);
-      if (p.frequency === "MONTHLY" && p.dividendMode === "CASH") {
-        p.baseAmount = Math.max(10, Math.round(budget / 12 / 10) * 10);
-      }
-    });
+    refreshBudgetPlans();
     renderPlans();
   });
   el("dcaRunBtn").addEventListener("click", run);

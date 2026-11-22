@@ -55,7 +55,7 @@ test("缺失值必须是 null，不能被画成 0", () => {
   assert.equal(opt.series[0].data[2], 2010);
 });
 
-test("指标表按报告期升序排列，缺失显示 —", () => {
+test("指标表按报告期从新到旧排列，缺失显示 —", () => {
   const payload = {
     meta: { code: "600519", name: "贵州茅台", market: "A_SHARE", orgType: "通用", template: "COMMON",
       templateLabel: "通用工商企业", focus: "", periods: 3, latestReport: "2026三季报",
@@ -74,8 +74,11 @@ test("指标表按报告期升序排列，缺失显示 —", () => {
   assert.match(html, /1332\.84/);
   assert.match(html, /—/);
   assert.match(html, /\(亿元\)/);
-  // 三列报告期 + 一列指标名
+  // 三列报告期 + 一列指标名；最新一期排在最左（表格倒序，图表仍升序）
   assert.equal((html.match(/<th>/g) || []).length, 4);
+  const heads = [...html.matchAll(/<th>(.*?)<\/th>/g)].map((m) => m[1]);
+  assert.deepEqual(heads, ["指标", "2026一季报", "2025年报", "2025三季报"]);
+  assert.ok(html.indexOf("1332.84") < html.indexOf("922.78"), "最新一期数值应在旧数据之前");
   assert.match(html, /is-up/, "正数应标红（涨红跌绿）");
 });
 

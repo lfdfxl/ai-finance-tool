@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import List
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.datasource.base import ProviderUnavailableError
@@ -131,7 +132,40 @@ class TestFinanceApi:
     def test_periods_bounds(self, client: TestClient) -> None:
         _inject(client, FakeFinanceProvider())
         assert client.get("/api/v1/stocks/A_SHARE/600519/finance", params={"periods": 2}).status_code in (400, 422)
+        assert client.get("/api/v1/stocks/A_SHARE/600519/finance", params={"periods": 40}).status_code in (400, 422)
         assert client.get("/api/v1/stocks/A_SHARE/600519/finance", params={"periods": 99}).status_code in (400, 422)
+
+    def test_all_period_options_served_from_single_upstream_fetch(self, client: TestClient) -> None:
+        """首取一次拉满 32 期，之后 8 档期数全部本地切片，不再打上游。"""
+        provider = FakeFinanceProvider("通用")
+        _inject(client, provider)
+        for periods in (4, 8, 12, 16, 20, 24, 28, 32):
+            r = client.get("/api/v1/stocks/A_SHARE/600519/finance",
+                           params={"periods": periods})
+            assert r.status_code == 200, r.text[:300]
+            d = r.json()["data"]
+            assert len(d["periods"]) == periods
+            assert d["meta"]["periods"] == periods
+        assert provider.calls == 1, "切换期数不应再访问上游"
+
+    def test_stale_cache_used_when_upstream_fails(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """上游失败时回退本地缓存，既不断流也不反复重试。"""
+        from app.service import finance_service
+
+        # 把缓存判为已过期，强制走回源分支；否则会命中新鲜缓存，测不到兜底逻辑
+        monkeypatch.setattr(finance_service, "CACHE_TTL_HOURS", -1)
+        _inject(client, FakeFinanceProvider("通用"))
+        client.get("/api/v1/stocks/A_SHARE/600519/finance",
+                   params={"periods": 4, "force": "true"})
+        _inject(client, FakeFinanceProvider(fail=True))
+        r = client.get("/api/v1/stocks/A_SHARE/600519/finance", params={"periods": 8})
+        assert r.status_code == 200, r.text[:400]
+        d = r.json()["data"]
+        assert d["meta"]["fromCache"] is True
+        assert len(d["periods"]) == 8
+        assert any("上游暂不可用" in w for w in d["meta"]["warnings"])
 
     def test_cache_hit_avoids_second_fetch(self, client: TestClient) -> None:
         provider = FakeFinanceProvider("通用")

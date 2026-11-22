@@ -185,23 +185,28 @@ export function buildFinanceOption(chart, periods) {
 }
 
 /**
- * 渲染指标明细表（指标为行、报告期为列，时间从左到右）。
+ * 渲染指标明细表（指标为行、报告期为列，时间从新到旧）。
+ * 用户最关心的是最新数据：表格第一列必须是最近一期。
+ * 图表仍按旧 → 新画（时间序列习惯），只有表格倒序；这里用副本，
+ * 不能反过来修改 payload.periods / m.values，否则图表会跟着变。
  * @param {FinPayload} payload
  * @returns {string}
  */
 export function financeTable(payload) {
-  var head = payload.periods.map(function (p) {
+  var periods = payload.periods.slice().reverse();
+  var head = periods.map(function (p) {
     return "<th>" + esc(p.reportName || p.reportDate) + "</th>";
   }).join("");
   var rows = payload.metrics.map(function (m) {
-    var cells = m.values.map(function (v) {
+    var values = m.values.slice().reverse();
+    var cells = values.map(function (v) {
       var cls = m.unit === "pct" || m.unit === "yuan" ? tone(v) : "is-muted";
       return '<td class="' + cls + '">' + show(v) + "</td>";
     }).join("");
     var label = esc(m.label) + (m.unitLabel ? ' <span class="is-muted">(' + esc(m.unitLabel) + ")</span>" : "");
     return "<tr><td>" + label + "</td>" + cells + "</tr>";
   }).join("");
-  return '<table class="fin-table"><caption>财务指标明细（按报告期，旧 → 新）</caption>'
+  return '<table class="fin-table"><caption>财务指标明细（按报告期，新 → 旧）</caption>'
     + "<thead><tr><th>指标</th>" + head + "</tr></thead><tbody>" + rows + "</tbody></table>";
 }
 
@@ -218,8 +223,8 @@ function renderMeta(payload) {
     "最新报告期 <b>" + esc(m.latestReport) + "</b>"
       + (m.latestNoticeDate ? " · 公告日 " + esc(m.latestNoticeDate) : "")
       + " · 共 " + m.periods + " 期"
-      + (m.fromCache ? " · 缓存命中" : " · 本次回源"),
-    "数据源：" + esc(m.source) + " · 取数时间 " + esc((m.updatedAt || "").replace("T", " "))
+      + (m.fromCache ? " · 本地缓存（切换期数不再访问上游）" : " · 本次回源"),
+    "数据源：" + esc(m.source) + " · 数据取数时间 " + esc((m.updatedAt || "").replace("T", " "))
   ];
   if (m.warnings && m.warnings.length) {
     lines.push("提示：" + esc(m.warnings.join("；")));

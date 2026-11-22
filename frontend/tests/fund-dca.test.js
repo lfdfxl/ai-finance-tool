@@ -3,7 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { DIVIDEND_MODES, FREQUENCIES, LUMP_SUM, MAX_PLANS, STRATEGIES, perYearOf } from "../assets/fund/dca/constants.js";
+import {
+  DIVIDEND_MODES, FREQUENCIES, LUMP_SUM, MAX_PLANS, PALETTE, QUICK_YEARS,
+  STRATEGIES, perYearOf, quickRange
+} from "../assets/fund/dca/constants.js";
 import { buildBarOption, buildCurveOption } from "../assets/fund/dca/option.js";
 import { validateDcaPayload, DcaPayloadError } from "../assets/fund/dca/validate.js";
 
@@ -69,6 +72,17 @@ test("年度预算折算与新增对比维度", () => {
   assert.deepEqual(DIVIDEND_MODES.map((m) => m.value), ["REINVEST", "CASH"]);
 });
 
+test("快捷年限 1~6 年按当天日期倒推，不用固定天数估算", () => {
+  assert.deepEqual(QUICK_YEARS, [1, 2, 3, 4, 5, 6]);
+  const now = new Date(2026, 10, 22); // 2026-11-22（本地日历）
+  assert.deepEqual(quickRange(1, now), { start: "2025-11-22", end: "2026-11-22" });
+  assert.deepEqual(quickRange(5, now), { start: "2021-11-22", end: "2026-11-22" });
+  assert.deepEqual(quickRange(6, now), { start: "2020-11-22", end: "2026-11-22" });
+  // 闰日倒推到非闰年要钳到 2 月 28 日，不能溢到 3 月
+  assert.deepEqual(quickRange(1, new Date(2024, 1, 29)),
+    { start: "2023-02-28", end: "2024-02-29" });
+});
+
 test("validateDcaPayload 收窄方案与稳健性字段", () => {
   const p = validateDcaPayload(payload());
   assert.equal(p.plans.length, 2);
@@ -132,6 +146,22 @@ test("柱状图两系列用不同色系：总收益红/绿，年化橙，图例�
   const opt2 = buildBarOption(validateDcaPayload(positive));
   assert.equal(opt2.series[0].data[0].itemStyle.color, "#c0392b");
   assert.equal(opt2.series[1].data[0].itemStyle.color, "#e0962f");
+});
+
+test("柱状图 X 轴方案名与左侧折线同色，rich 语法字符被转义", () => {
+  const p = validateDcaPayload(payload());
+  const curve = buildCurveOption(p);
+  const bar = buildBarOption(p);
+  const rich = /** @type {Record<string, {color: string}>} */ (bar.xAxis.axisLabel.rich);
+  assert.deepEqual(Object.values(rich).map((s) => s.color), [PALETTE[0], PALETTE[1]]);
+  assert.equal(curve.series[0].lineStyle.color, PALETTE[0]);
+  assert.equal(curve.series[1].lineStyle.color, PALETTE[1]);
+  const fmt = /** @type {(v: string, i: number) => string} */ (bar.xAxis.axisLabel.formatter);
+  assert.equal(fmt("每日 · 定额", 0), "{plan0|每日 · 定额}");
+  assert.equal(fmt("每月5号 · 慧定投", 1), "{plan1|每月5号 · 慧定投}");
+  assert.equal(fmt("A|B{C}", 0), "{plan0|A｜B｛C｝}");
+  assert.equal(fmt("每月5号 · 回撤加仓（不假设均值回归）", 0), "{plan0|每月5号 · 回撤加仓…}");
+  assert.ok(!("overflow" in bar.xAxis.axisLabel), "不能让 ECharts 在 rich 标记上做 truncate");
 });
 
 test("年化缺失时柱子为灰色占位，不被当成零收益", () => {
