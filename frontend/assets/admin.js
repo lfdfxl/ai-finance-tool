@@ -330,3 +330,11 @@ export function initAdmin() {
     showLogin();
   }
 }
+
+// 自启动：app.js 有 init() 自调用，管理页同样必须自己调用，
+// 否则 bind() 从不执行 -> 登录表单走浏览器原生提交 -> 页面刷新、输入清空、停在本页。
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initAdmin);
+} else {
+  initAdmin();
+}

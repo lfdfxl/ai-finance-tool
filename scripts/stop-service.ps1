@@ -204,6 +204,22 @@ try {
     $after = Get-ServiceSnapshot -Paths $Paths -Config $Config -HealthTimeoutSeconds 2
 
     $remaining = @($after.ServiceProcesses)
+    if ($PortOnly) {
+        # 仅按本实例端口判定残留：其它端口的实例不在本次处理范围，
+        # 不能误报成"停止失败/需管理员权限"。
+        $outScope = @($remaining | Where-Object {
+            $declared = Get-DeclaredPort -CommandLine $_.CommandLine
+            ($null -ne $declared) -and ([int]$declared -ne [int]$Config.Port)
+        })
+        foreach ($p in $outScope) {
+            $declared = Get-DeclaredPort -CommandLine $p.CommandLine
+            Write-Info ("其它实例 PID " + $p.ProcessId + "（端口 " + $declared + "），不在本次处理范围")
+        }
+        $remaining = @($remaining | Where-Object {
+            $declared = Get-DeclaredPort -CommandLine $_.CommandLine
+            ($null -eq $declared) -or ([int]$declared -eq [int]$Config.Port)
+        })
+    }
     if ($remaining.Count -eq 0) {
         Write-Ok '已无本服务进程残留'
     } else {

@@ -49,8 +49,6 @@ set "START_ARGS=%START_ARGS% %~1"
 goto :argnext
 :nopause
 set "NOPAUSE=1"
-set "STOP_ARGS=%STOP_ARGS% -NoPause"
-set "START_ARGS=%START_ARGS% -NoPause"
 goto :argnext
 :nobrowser
 set "NOBROWSER=1"
@@ -69,6 +67,12 @@ if defined INSTANCE (
   set "START_ARGS=%START_ARGS% -Instance %INSTANCE%"
 )
 
+REM  Internal steps MUST never pause: this is the main fix. Previously -NoPause
+REM  was only forwarded when the user passed it explicitly, so a double-click
+REM  (no args) made stop.bat block at "press any key" and START never ran.
+set "STOP_ARGS=%STOP_ARGS% -NoPause"
+set "START_ARGS=%START_ARGS% -NoPause"
+
 echo.
 echo  Restarting AI Finance Tool backend, please wait...
 echo.
@@ -76,9 +80,11 @@ echo.
 echo  --- Step 1/2: STOP ---
 call "%STOP%" %STOP_ARGS%
 set "RC_STOP=%ERRORLEVEL%"
-if not "%RC_STOP%"=="0" (
-  echo  [!] Stop did not return 0 (code %RC_STOP%); continuing to start anyway.
-)
+REM  No if (...) block here: a parenthesis block plus nested bat exit codes
+REM  previously swallowed Step 2. Use a plain label jump instead.
+if "%RC_STOP%"=="0" goto :after_stop
+echo  [!] Stop returned %RC_STOP%; continuing to start anyway.
+:after_stop
 
 echo.
 echo  --- Step 2/2: START ---

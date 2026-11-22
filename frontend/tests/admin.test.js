@@ -59,3 +59,10 @@ test("管理页 admin.js 含登录、令牌与服务控制调用", () => {
     assert.ok(adminJs.includes('"' + action + '"'), "服务控制应支持 " + action);
   }
 });
+
+test("admin.js 必须自启动 initAdmin，否则登录表单走原生提交而刷新", () => {
+  // 回归锁定：admin.js 曾只 export initAdmin 却从不调用，
+  // 导致点登录触发表单原生提交 -> 页面刷新 -> 输入清空 -> 停在登录页。
+  assert.match(adminJs, /DOMContentLoaded["']?\s*,\s*initAdmin/, "DOM 就绪后绑定 initAdmin");
+  assert.match(adminJs, /else\s*\{?\s*initAdmin\(\)/, "DOM 已就绪时直接调用 initAdmin");
+});
