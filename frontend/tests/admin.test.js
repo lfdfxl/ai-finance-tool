@@ -1,44 +1,61 @@
-/* AI 分析分支：管理员登录与设置入口的页面接线测试（只读文件，不加载浏览器模块）。 */
+/* 双端口隔离：普通页(8848)无管理入口，管理页(8849)独立登录与管理面板。 */
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const adminHtml = readFileSync(new URL("../admin.html", import.meta.url), "utf8");
 const appJs = readFileSync(new URL("../assets/app.js", import.meta.url), "utf8");
 const adminJs = readFileSync(new URL("../assets/admin.js", import.meta.url), "utf8");
+const accessViewJs = readFileSync(new URL("../assets/access-view.js", import.meta.url), "utf8");
 
-test("普通用户看不到设置：设置按钮默认 hidden，登录入口独立存在", () => {
-  const settings = html.match(/<button id="settingsBtn"[^>]*>/);
-  assert.ok(settings, "缺少 #settingsBtn");
-  assert.match(settings[0], /hidden/, "设置按钮必须默认隐藏，管理员登录后才显示");
-  assert.ok(html.includes('id="adminLoginBtn"'), "缺少管理员登录入口");
-  assert.ok(!/id="settingsBtn"[^>]*>\s*<span[^>]*>⚙<\/span>\s*设置[\s\S]{0,40}?hidden/.test(html));
-  const oldPlaceholder = /settingsBtn[^\n]*暂未开放/;
-  assert.ok(!oldPlaceholder.test(appJs), "旧的「设置暂未开放」占位逻辑必须移除");
-});
-
-test("管理员登录弹窗与三个设置面板节点齐备", () => {
-  for (const id of [
-    "adminLoginModal", "adminLoginForm", "adminUser", "adminPassword", "adminLoginError",
-    "adminPanel", "adminPanelClose", "adminLogout", "adminTabUsers", "adminTabModules",
-    "adminTabFeatures", "adminUserAdd", "adminUserForm", "adminModuleRole",
-    "adminModuleSave", "adminFeatureTable", "adminPanelError"
+test("普通用户页彻底移除管理员入口与管理 DOM", () => {
+  for (const token of [
+    'id="adminLoginBtn"', 'id="settingsBtn"', 'id="adminLoginModal"', 'id="adminPanel"',
+    "/assets/admin.js"
   ]) {
-    assert.ok(html.includes('id="' + id + '"'), "缺少 #" + id);
+    assert.ok(!html.includes(token), "普通页不应出现 " + token);
   }
-  for (const tab of ["users", "modules", "features"]) {
-    assert.ok(html.includes('data-admin-tab="' + tab + '"'), "缺少设置页签 " + tab);
-  }
-  assert.match(html, /id="adminLoginModal"[^>]*hidden/);
-  assert.match(html, /id="adminPanel"[^>]*hidden/);
+  assert.match(html, /href="\/assets\/app\.css/);
 });
 
-test("app.js 已接入管理员模块，且普通用户权限由后端下发的配置决定", () => {
-  assert.match(appJs, /import \{ initAdmin \} from "\.\/admin\.js"/);
-  assert.match(appJs, /initAdmin\(\)/);
-  assert.match(adminJs, /\/access\/effective/, "应从后端读取当前生效的模块权限与功能开关");
-  assert.match(adminJs, /Bearer /, "管理员接口必须携带令牌");
-  assert.match(adminJs, /sessionStorage/, "令牌只放会话存储，关闭标签页即失效");
-  assert.match(adminJs, /data-fund-pane/, "模块权限应同时隐藏基金子视图面板");
+test("普通用户页加载 access-view.js 做菜单裁剪，不加载 admin.js", () => {
+  assert.match(appJs, /import \{ initAccessView \} from "\.\/access-view\.js"/);
+  assert.match(appJs, /initAccessView\(\)/);
+  assert.ok(!appJs.includes("initAdmin"), "普通页不应初始化管理员模块");
+  assert.match(accessViewJs, /\/access\/effective/, "应读取只读配置裁剪菜单");
+  assert.ok(!/Authorization|Bearer|sessionStorage/.test(accessViewJs), "普通页权限模块不得含令牌逻辑");
+});
+
+test("管理页 admin.html 提供登录视图与四个管理面板", () => {
+  assert.match(adminHtml, /id="loginView"/);
+  assert.match(adminHtml, /id="loginForm"/);
+  assert.match(adminHtml, /id="adminView"[^>]*hidden/, "管理面板默认隐藏，登录后显示");
+  for (const tab of ["users", "modules", "features", "service"]) {
+    assert.ok(adminHtml.includes('data-admin-tab="' + tab + '"'), "缺少设置页签 " + tab);
+  }
+  for (const id of [
+    "adminTabUsers", "adminTabModules", "adminTabFeatures", "adminTabService",
+    "adminUserTable", "adminModuleTable", "adminFeatureTable", "serviceStatus",
+    "svcRestart", "svcStart", "svcStop", "adminLogout"
+  ]) {
+    assert.ok(adminHtml.includes('id="' + id + '"'), "管理页缺少 #" + id);
+  }
+  assert.match(adminHtml, /\/assets\/admin\.js/);
+});
+
+test("管理页提供快捷访问普通用户页面(8848)链接", () => {
+  assert.match(adminHtml, /href="http:\/\/[^"]*:8848\/"/, "应有跳转到 8848 的链接");
+  assert.match(adminHtml, /target="_blank"/);
+});
+
+test("管理页 admin.js 含登录、令牌与服务控制调用", () => {
+  assert.match(adminJs, /\/auth\/login/);
+  assert.match(adminJs, /Bearer /, "管理接口必须携带令牌");
+  assert.match(adminJs, /sessionStorage/, "令牌只放会话存储");
+  assert.match(adminJs, /\/admin\/service\/control/, "应含服务控制接口调用");
+  for (const action of ["restart", "stop", "start"]) {
+    assert.ok(adminJs.includes('"' + action + '"'), "服务控制应支持 " + action);
+  }
 });

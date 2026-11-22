@@ -377,3 +377,47 @@ SHIBOR（隔夜 1.297%）、银行间拆借（2.50%）、另一组（1.34%）。
   收益率本身仍可比，但绝对收益不可比。若要更严谨，可让 LUMP_SUM 的金额
   自动取「同期第一个定额方案的实际总投入」。
 - 结果表列较多，窄屏需要横向滚动（`overflow-x: auto`），未做列冻结。
+
+---
+
+## 十、双端口隔离与 Windows 启停脚本（2026-11-22）
+
+### 1. bat 文件必须纯 ASCII —— 一个中文注释毁掉整个脚本
+**现象**：`start.bat` / `stop.bat` 里我加了中文注释和中文 echo，运行时报
+`'ORLEVEL' 不是内部或外部命令`，随后一堆乱码也被当命令执行，但退出码还是 0。
+**根因**：这两个 bat 文件是 UTF-8 编码，而中文 Windows 的 cmd 用代码页 936（GBK）解读，
+中文注释/提示字节被错解成命令。更隐蔽的是 REM 注释里写 `%ERRORLEVEL%`，
+`%变量%` 在 REM 里**仍会被展开**，进一步引发解析异常。
+**修法**：bat 文件一律纯 ASCII（原文件头部就写明 "deliberately ASCII-only"）；
+中文提示写进 UTF-8 BOM 的 `.ps1`。改完用 `grep -P '[^\x00-\x7F]' *.bat` 确认无残留。
+
+### 2. 括号块里的 `%ERRORLEVEL%` / `%VAR%` 是延迟展开陷阱
+**现象**：`start.bat` 默认启动两个实例，第二个（admin）总是不启动；
+输出里只看到 public 的日志被打印两遍（其实是同一个实例在两处打印模式行）。
+**根因**：`if defined X ( call... & set "RC=%ERRORLEVEL%" & if "%RC%"=="0" (...))`
+整块在进入时一次性展开，`%RC%` 还是进入块前的值（空），
+条件永假，第二个实例被静默跳过。
+**修法**：不用括号块包"多次调用 + 退出码判断"，改用 `goto :label` 顺序执行，
+每次调用后立刻能读到最新 `ERRORLEVEL`。stop.bat 同理。
+
+### 3. 计划任务的作业对象(Job Object)会让 HTTP 派生进程被连带清理
+**现象**：管理页服务控制用 `Popen` 派生 `restart.bat` 重启，接口返回成功，
+8848 短暂恢复后**又掉线**；或停掉全部后两个端口都没了。
+**根因**：服务由计划任务 `AI-Finance-Tool-Backend` 托管，进程在 Job Object 内；
+HTTP 工作线程（admin 进程，也在 Job 内）派生的任何新进程都继承该 Job，
+父请求结束或父实例被停时，新进程被系统连带清理。
+从工具会话直接 `start.bat` 起的进程同样会在会话结束时被清理（老问题）。
+**修法（最终）**：服务控制的执行链改为
+`HTTP → powershell → WMI(Win32_Process.Create) → restart-task.ps1 → Stop/Start-ScheduledTask`。
+关键点：WMI 创建的进程父进程是 `wmiprvse.exe`（系统服务），**不在 admin 的 Job 内**，
+所以它能安全地停掉 admin 后再由 Task Scheduler 服务重新拉起两个实例，
+进程生命周期与 HTTP 请求彻底解耦。
+中间踩过的坑：曾改成"只重启 public、不碰 admin"想保住 Job，但 public 仍由 HTTP 线程派生，
+照样被清理 —— 光避开 admin 不够，必须让执行重启的进程脱离整个 Job。
+实测最终方案：触发后等 20 秒双端口仍健康，`service-control.log` 记录 `task restarted OK`。
+
+### 4. 双端口隔离要做在后端路由层，不是前端藏按钮
+普通页移除管理员 DOM 只是体验层；真正的隔离是：
+① 管理路由只在 `ACCESS_MODE=admin` 时 `include_router`（public 上路径直接 404）；
+② `deps.bearer_token()` 在 public 模式恒返回 None，拿到管理员令牌也无法在 8848 越权。
+两者缺一不可，缺② 就能靠令牌绕过。测试 `test_port_isolation.py` 覆盖了这两条。

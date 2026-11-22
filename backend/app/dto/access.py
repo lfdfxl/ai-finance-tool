@@ -68,3 +68,22 @@ class FeatureFlagItem(BaseModel):
 
 class FeatureFlagUpdate(BaseModel):
     enabled: bool
+
+
+class ServiceControlRequest(BaseModel):
+    """服务控制请求。action 用字面量约束，杜绝任意命令注入。"""
+
+    action: Literal["restart", "stop", "start"]
+
+
+class ServiceInstanceItem(BaseModel):
+    name: str
+    port: int
+    running: bool
+    pid: Optional[int] = None
+
+
+class ServiceControlResponse(BaseModel):
+    action: str
+    accepted: bool
+    message: str

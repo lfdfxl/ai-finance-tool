@@ -157,8 +157,20 @@ def get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", "-")
 
 
+def is_admin_mode(request: Request) -> bool:
+    """当前进程是否运行在管理端口（ACCESS_MODE=admin）。"""
+    return getattr(request.app.state, "access_mode", "public") == "admin"
+
+
 def bearer_token(request: Request) -> Optional[str]:
-    """取出 Bearer 令牌；普通用户不传令牌时按 USER 角色处理。"""
+    """取出 Bearer 令牌。
+
+    双端口隔离的关键：普通端口（8848）**永远忽略**客户端送来的令牌，
+    无论请求头里带什么，都按匿名 USER 处理。这样即使有人拿到了管理员
+    令牌，也无法在普通端口越权；管理接口只存在于 8849 端口。
+    """
+    if not is_admin_mode(request):
+        return None
     header = request.headers.get("Authorization", "")
     if header.lower().startswith("bearer "):
         return header[7:].strip()
@@ -168,8 +180,8 @@ def bearer_token(request: Request) -> Optional[str]:
 def require_module(module_key: str, feature_key: Optional[str] = None):
     """生成模块/功能访问校验依赖，挂到数据接口上。
 
-    管理员凭令牌可绕过模块权限；功能开关对所有人一致（含管理员），
-    避免管理员在后台关掉某功能后自己还能继续调用，造成口径不一致。
+    管理员凭令牌可绕过模块权限（仅限管理端口）；功能开关对所有人一致
+    （含管理员），避免管理员在后台关掉某功能后自己还能继续调用。
     """
 
     def _check(request: Request, session: Session = Depends(get_session)) -> None:

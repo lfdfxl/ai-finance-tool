@@ -51,19 +51,6 @@ def login(
     )
 
 
-@router.get("/access/effective", summary="当前生效的模块权限与功能开关")
-def effective_config(
-    request: Request,
-    session: Session = Depends(get_session),
-    request_id: str = Depends(get_request_id),
-) -> Dict[str, Any]:
-    """普通用户无需登录；管理员带令牌时按 ADMIN 返回全部模块。"""
-    container: Container = request.app.state.container
-    return _ok(
-        container.access_service.effective_config(session, _token(request)), request_id
-    )
-
-
 @router.get("/auth/me", summary="当前登录身份")
 def me(
     request: Request,

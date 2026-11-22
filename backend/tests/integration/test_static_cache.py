@@ -44,10 +44,20 @@ class TestStaticCacheControl:
         assert resp.status_code == 200
         assert resp.headers.get("cache-control") is None
 
-    def test_index_html_served(self, client) -> None:
-        """首页仍可正常返回，且引用的静态资源路径未变。"""
-        resp = client.get("/")
-        assert resp.status_code == 200
-        body = resp.text
-        assert '/assets/app.js' in body
-        assert '/vendor/echarts.min.js' in body
+    def test_index_html_served(self, client_factory) -> None:
+        """普通端口(public)首页返回 index.html，引用的静态资源路径未变。"""
+        with client_factory([], ACCESS_MODE="public") as c:
+            resp = c.get("/")
+            assert resp.status_code == 200
+            body = resp.text
+            assert '/assets/app.js' in body
+            assert '/vendor/echarts.min.js' in body
+            assert 'adminLoginBtn' not in body
+
+    def test_admin_html_served_on_admin_mode(self, client_factory) -> None:
+        """管理端口(admin)首页返回独立管理页 admin.html。"""
+        with client_factory([], ACCESS_MODE="admin") as c:
+            resp = c.get("/")
+            assert resp.status_code == 200
+            assert '管理后台' in resp.text
+            assert '/assets/admin.js' in resp.text

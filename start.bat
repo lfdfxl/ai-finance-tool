@@ -9,8 +9,10 @@ REM    such a path in a .bat file risks encoding corruption. %~dp0 resolves the
 REM    real path at runtime, so nothing locale-dependent is stored in this file.
 REM
 REM  Usage:
-REM    start.bat                 start (auto-detect, safe)
-REM    start.bat restart         stop existing instance of THIS service, then start
+REM    start.bat                 start BOTH instances (public 8848 + admin 8849)
+REM    start.bat -Instance public   start only the public/read-only instance (8848)
+REM    start.bat -Instance admin    start only the admin instance (8849)
+REM    start.bat restart         stop existing instances, then start both
 REM    start.bat status          detect only, change nothing
 REM    start.bat -NoBrowser      do not open the browser
 REM    start.bat -NoKill         refuse to terminate a zombie instance
@@ -41,11 +43,22 @@ REM  "parameter cannot be found: NoPause=" error. Fixed 2026-09-15.
 REM ---------------------------------------------------------------------------
 set "NOPAUSE="
 set "ARGS="
+set "INSTANCE="
+set "NEXT_IS_INSTANCE="
 
 :argloop
 if "%~1"=="" goto :argend
+if defined NEXT_IS_INSTANCE (
+  set "INSTANCE=%~1"
+  set "NEXT_IS_INSTANCE="
+  goto :argnext
+)
 if /i "%~1"=="-NoPause" goto :argskip
+if /i "%~1"=="-Instance" goto :arginstance
 set "ARGS=%ARGS% %~1"
+goto :argnext
+:arginstance
+set "NEXT_IS_INSTANCE=1"
 goto :argnext
 :argskip
 set "NOPAUSE=1"
@@ -55,11 +68,29 @@ goto :argloop
 :argend
 
 echo.
-echo  Starting AI Finance Tool backend, please wait...
+if defined INSTANCE (
+  echo  Starting AI Finance Tool backend [%INSTANCE%], please wait...
+) else (
+  echo  Starting BOTH AI Finance Tool instances [public 8848 + admin 8849]...
+)
 echo.
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS%
+REM  NOTE: do NOT wrap both launches + ERRORLEVEL checks in an if (...) block:
+REM  variables inside parentheses expand once on entry (delayed-expansion trap),
+REM  which silently skips the second instance. Sequential labels read RC correctly.
+if not defined INSTANCE goto :launch_public
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS% -Instance %INSTANCE%
 set "RC=%ERRORLEVEL%"
+goto :launch_done
+
+:launch_public
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS% -Instance public
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" goto :launch_done
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS% -Instance admin
+set "RC=%ERRORLEVEL%"
+
+:launch_done
 
 echo.
 echo  ---------------------------------------------------------------

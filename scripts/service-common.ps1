@@ -1099,3 +1099,72 @@ function Show-LogTail {
     Write-Note ('--- ' + (Split-Path -Leaf $Path) + ' 末尾 ' + $content.Count + ' 行 ---')
     foreach ($line in $content) { Write-Host ('      ' + $line) -ForegroundColor DarkGray }
 }
+
+# ============================================================ 双实例（public / admin）
+# 同一份应用代码起两个进程：public=8848 普通用户只读页，admin=8849 管理后台。
+# 两个实例共用后端目录与数据库，但端口 / PID 文件 / 日志 / ACCESS_MODE 各自独立。
+
+function Get-InstanceName {
+    <# 归一化实例名：空值按 public，未知值一律按 public（保守，避免误配端口）。#>
+    param([string]$Instance = 'public')
+    if ([string]::IsNullOrWhiteSpace($Instance)) { return 'public' }
+    $name = $Instance.Trim().ToLowerInvariant()
+    if ($name -ne 'admin' -and $name -ne 'public') { return 'public' }
+    return $name
+}
+
+function New-InstancePaths {
+    <# 在通用路径基础上，按实例派生独立的 PID 文件与日志路径。#>
+    param(
+        [Parameter(Mandatory = $true)][string]$ScriptRoot,
+        [string]$Instance = 'public'
+    )
+    $paths = New-ProjectPaths -ScriptRoot $ScriptRoot
+    $name = Get-InstanceName -Instance $Instance
+    if ($name -eq 'admin') {
+        $paths.PidFile = Join-Path $paths.RunDir 'admin.pid'
+        $paths.OutLog  = Join-Path $paths.LogDir 'admin.out.log'
+        $paths.ErrLog  = Join-Path $paths.LogDir 'admin.err.log'
+    }
+    $paths.Instance = $name
+    return $paths
+}
+
+function Get-InstanceConfig {
+    <#
+    .SYNOPSIS
+        在通用配置基础上，按实例派生端口、健康探针与 ACCESS_MODE。
+    .DESCRIPTION
+        public 实例沿用 .env 的 PORT（默认 8848）；admin 实例用 ADMIN_PORT（默认 8849），
+        且强制与 public 端口不同，防止误配成同端口导致启动失败。
+    #>
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Paths,
+        [Parameter(Mandatory = $true)][hashtable]$Config,
+        [string]$Instance = 'public'
+    )
+    $name = Get-InstanceName -Instance $Instance
+    $port = [int]$Config.Port
+    if ($name -eq 'admin') {
+        $fileEnv = Read-DotEnvFile -Path $Paths.EnvFile
+        if ($fileEnv.ContainsKey('ADMIN_PORT') -and $fileEnv['ADMIN_PORT'] -ne '') {
+            $port = [int]$fileEnv['ADMIN_PORT']
+        }
+        if ($env:AFFIN_ADMIN_PORT) { $port = [int]$env:AFFIN_ADMIN_PORT }
+        if ($port -eq [int]$Config.Port) { $port = 8849 }
+    }
+
+    $probeHost = [string]$Config.ProbeHost
+    return @{
+        BindHost      = $Config.BindHost
+        Port          = $port
+        ProbeHost     = $probeHost
+        ProviderChain = $Config.ProviderChain
+        LogLevel      = $Config.LogLevel
+        EnvFileUsed   = $Config.EnvFileUsed
+        HealthUrl     = "http://$probeHost`:$port/api/v1/health"
+        BaseUrl       = "http://$probeHost`:$port/"
+        AccessMode    = $(if ($name -eq 'admin') { 'admin' } else { 'public' })
+        Instance      = $name
+    }
+}

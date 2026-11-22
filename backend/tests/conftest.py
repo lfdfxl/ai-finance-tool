@@ -163,6 +163,9 @@ def make_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "LOG_LEVEL": "WARNING",
             "ALLOW_SAMPLE_DATA": "true",
             "GF_SKILLS_APIKEY": "",
+            # 测试客户端默认按管理端口构造，保证管理路由被挂载；
+            # 需要验证普通端口隔离的用例可用 ACCESS_MODE=public 覆盖。
+            "ACCESS_MODE": "admin",
         }
         env.update({k.upper(): str(v) for k, v in overrides.items()})
         for key, value in env.items():

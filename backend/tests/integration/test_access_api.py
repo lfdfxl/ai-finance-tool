@@ -77,3 +77,33 @@ class TestAccessApi:
         admin_id = next(u["id"] for u in users if u["username"] == "admin")
         r = client.delete(f"/api/v1/admin/users/{admin_id}", headers=_auth(token))
         assert r.status_code == 400
+
+    def test_service_control_whitelist_and_detached_launch(self, client, monkeypatch) -> None:
+        """服务控制只接受白名单动作，且经 WMI 创建脱离作业对象的独立进程。"""
+        import app.controller.service_control as sc
+
+        captured = {}
+
+        def fake_popen(args, **kwargs):
+            captured["args"] = args
+            return object()
+
+        monkeypatch.setattr(sc.subprocess, "Popen", fake_popen)
+        token = _login(client, *ADMIN)
+
+        # 非法动作被 DTO 拒绝（杜绝任意命令注入）
+        bad = client.post("/api/v1/admin/service/control", headers=_auth(token),
+                          json={"action": "shutdown -s"})
+        assert bad.status_code == 400
+
+        ok = client.post("/api/v1/admin/service/control", headers=_auth(token),
+                         json={"action": "restart"})
+        assert ok.status_code == 200, ok.text[:400]
+        # 命令走 WMI(Win32_Process.Create) 与 restart-task.ps1，且带白名单 action
+        args = " ".join(str(a) for a in captured.get("args", []))
+        assert "Invoke-CimMethod" in args
+        assert "Win32_Process" in args
+        assert "restart-task.ps1" in args
+        assert "-Action restart" in args
+        # 响应明确提示会重启，需稍候刷新
+        assert "重启" in ok.json()["data"]["message"]

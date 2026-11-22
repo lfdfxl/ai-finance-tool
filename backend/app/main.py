@@ -26,8 +26,10 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import PROJECT_ROOT, get_settings
 from app.controller import access as access_controller
+from app.controller import access_public as access_public_controller
 from app.controller import funds as funds_controller
 from app.controller import history as history_controller
+from app.controller import service_control as service_control_controller
 from app.controller import stocks as stocks_controller
 from app.deps import Container
 from app.errors import ErrorCode, register_exception_handlers
@@ -84,6 +86,11 @@ def create_app() -> FastAPI:
     """
     settings = get_settings()
 
+    # 双端口隔离：access_mode 决定本进程提供哪一套页面/接口。
+    # public（8848）= 普通用户只读；admin（8849）= 管理登录页与管理接口。
+    # 存入 app.state，供 deps.is_admin_mode / 中间件读取。
+    access_mode = settings.access_mode
+
     app = FastAPI(
         title="AI金融数据工具 API",
         version="0.1.0",
@@ -103,20 +110,31 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=False,      # 不做登录，无需携带凭证
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_credentials=False,      # 令牌走 Authorization 头，非 Cookie
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Request-Id", "Authorization"],
         expose_headers=["X-Request-Id"],
     )
 
     register_exception_handlers(app)
 
-    app.include_router(access_controller.router)
+    # 供依赖注入读取：本进程运行在哪个端口角色
+    app.state.access_mode = access_mode
+
+    # 只读的当前配置两种模式都挂载（普通页据此隐藏被关掉的菜单）。
+    app.include_router(access_public_controller.router)
+
+    # 管理接口整组只挂载到管理端口；普通端口 8848 上这些路径根本不存在（404），
+    # 从路由层面杜绝越权，而不是仅靠前端隐藏或令牌判断。
+    if access_mode == "admin":
+        app.include_router(access_controller.router)
+        app.include_router(service_control_controller.router)
+
     app.include_router(stocks_controller.router)
     app.include_router(history_controller.router)
     app.include_router(funds_controller.router)
 
-    _mount_frontend(app)
+    _mount_frontend(app, access_mode)
 
     return app
 
@@ -143,20 +161,30 @@ class NoCacheStaticFiles(StaticFiles):
         return response
 
 
-def _mount_frontend(app: FastAPI) -> None:
+def _mount_frontend(app: FastAPI, access_mode: str = "public") -> None:
     """挂载前端静态资源与首页。
+
+    首页按运行模式区分：public 端口返回普通用户展示页 index.html；
+    admin 端口返回独立的管理登录页 admin.html。两端口共用 assets/vendor。
 
     Args:
         app: FastAPI 实例。
+        access_mode: 运行模式 public / admin。
     """
     if not FRONTEND_DIR.exists():
         logger.warning("未找到前端目录，跳过静态资源挂载 path=%s", FRONTEND_DIR)
         return
 
+    entry = "admin.html" if access_mode == "admin" else "index.html"
+    entry_path = FRONTEND_DIR / entry
+    if not entry_path.exists():
+        logger.warning("首页文件不存在 path=%s，回退 index.html", entry_path)
+        entry_path = FRONTEND_DIR / "index.html"
+
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        """返回单页应用入口。"""
-        return FileResponse(FRONTEND_DIR / "index.html")
+        """返回当前模式对应的单页入口。"""
+        return FileResponse(entry_path)
 
     assets = FRONTEND_DIR / "assets"
     if assets.exists():

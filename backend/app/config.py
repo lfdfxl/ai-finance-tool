@@ -62,6 +62,18 @@ class Settings(BaseSettings):
     auth_secret_key: str = Field(default="dev-only-change-me")
     admin_username: str = Field(default="admin")
     admin_initial_password: str = Field(default="Admin@123456")
+    # 双端口隔离：public=8848 普通用户只读页，admin=8849 管理页。
+    # 由启动脚本按实例注入 ACCESS_MODE；应用据此拦截管理接口、选择首页。
+    access_mode: str = Field(default="public")
+
+    @field_validator("access_mode")
+    @classmethod
+    def _check_mode(cls, v: str) -> str:
+        """只允许 public / admin 两种运行模式。"""
+        mode = v.strip().lower()
+        if mode not in ("public", "admin"):
+            raise ValueError(f"ACCESS_MODE 只能是 public 或 admin，收到 {v!r}")
+        return mode
 
     @field_validator("log_level")
     @classmethod

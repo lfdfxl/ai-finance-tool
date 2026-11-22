@@ -27,6 +27,10 @@
 .PARAMETER KeepPidFile
     停止后保留 PID 文件（默认会删除，避免留下误导性的状态文件）。
 
+.PARAMETER Instance
+    public （默认）普通用户实例，端口 8848
+    admin  管理实例，端口 8849
+
 .PARAMETER WaitSeconds
     单个进程结束的等待上限（秒），超时后升级为强制结束整棵进程树。
 
@@ -53,6 +57,8 @@ param(
     [switch]$PortOnly,
     [switch]$KeepPidFile,
     [switch]$NoPause,
+    [ValidateSet('public', 'admin')]
+    [string]$Instance = 'public',
     [int]$WaitSeconds = 4
 )
 
@@ -62,8 +68,9 @@ $ErrorActionPreference = 'Stop'
 
 # ============================================================ 主流程
 
-$Paths = New-ProjectPaths -ScriptRoot $PSScriptRoot
-$Config = Get-ServiceConfig -Paths $Paths
+$Paths = New-InstancePaths -ScriptRoot $PSScriptRoot -Instance $Instance
+$BaseConfig = Get-ServiceConfig -Paths $Paths
+$Config = Get-InstanceConfig -Paths $Paths -Config $BaseConfig -Instance $Instance
 
 try {
     Write-Host ''
@@ -73,6 +80,7 @@ try {
     Write-Host '  ============================================================' -ForegroundColor DarkGray
     Write-Info ("项目根目录 ：" + $Paths.Root)
     Write-Info ("监听地址   ：" + $Config.BindHost + ":" + $Config.Port)
+    Write-Info ("实例       ：" + $Config.Instance)
     Write-Info ("处理范围   ：" + $(if ($PortOnly) { '仅配置端口' } else { '所有本服务进程（含其它端口）' }))
 
     # ---------------------------------------------------- 检测

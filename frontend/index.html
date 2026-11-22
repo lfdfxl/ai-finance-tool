@@ -139,13 +139,7 @@
           </button>
         </nav>
 
-        <!-- 左下角：普通用户只有登录入口；设置按钮仅在管理员登录后出现 -->
-        <div class="sidebar-foot">
-          <button id="adminLoginBtn" class="settings-btn" type="button">管理员登录</button>
-          <button id="settingsBtn" class="settings-btn" type="button" aria-haspopup="dialog" hidden>
-            <span aria-hidden="true">⚙</span> 设置
-          </button>
-        </div>
+        <!-- 普通用户展示页：无任何管理员入口。管理功能已迁移至独立端口 8849 的 admin.html。 -->
       </aside>
 
       <!-- 主内容区 -->
@@ -669,63 +663,7 @@
     </div>
   </div>
 
-  <!-- ===== AI 分析分支：管理员登录与设置面板（普通用户不可见） ===== -->
-  <div id="adminLoginModal" class="modal-backdrop" hidden>
-    <form id="adminLoginForm" class="modal-card">
-      <h2>管理员登录</h2>
-      <p class="modal-sub">只有管理员可以进入设置；一般用户无需登录，直接查看数据展示页面。</p>
-      <label>账号<input id="adminUser" type="text" autocomplete="username" required /></label>
-      <label>密码<input id="adminPassword" type="password" autocomplete="current-password" required /></label>
-      <p id="adminLoginError" class="modal-error" hidden></p>
-      <div class="modal-actions">
-        <button id="adminLoginCancel" class="chip" type="button">取消</button>
-        <button class="btn-primary" type="submit">登录</button>
-      </div>
-    </form>
-  </div>
-
-  <div id="adminPanel" class="modal-backdrop" hidden>
-    <section class="modal-card admin-card" role="dialog" aria-label="管理员设置">
-      <div class="admin-head">
-        <h2>管理员设置</h2>
-        <button id="adminPanelClose" class="chip" type="button">关闭</button>
-      </div>
-      <div class="admin-tabs" role="tablist">
-        <button class="chip is-active" data-admin-tab="users" type="button">用户管理</button>
-        <button class="chip" data-admin-tab="modules" type="button">模块访问权限</button>
-        <button class="chip" data-admin-tab="features" type="button">功能启停</button>
-        <button id="adminLogout" class="chip admin-logout" type="button">退出登录</button>
-      </div>
-      <div id="adminTabUsers" class="admin-tab">
-        <div class="admin-toolbar">
-          <span>账号可登录管理后台；普通用户无需账号即可查看已授权的展示模块。</span>
-          <button id="adminUserAdd" class="btn-primary" type="button">+ 新建用户</button>
-        </div>
-        <div id="adminUserForm" class="admin-user-form" hidden>
-          <input id="newUsername" type="text" placeholder="账号（至少 2 字）" />
-          <input id="newPassword" type="password" placeholder="密码（至少 8 位）" />
-          <input id="newDisplayName" type="text" placeholder="显示名称" />
-          <select id="newRole"><option value="USER">普通用户</option><option value="ADMIN">管理员</option></select>
-          <button id="newUserSave" class="btn-primary" type="button">保存</button>
-          <button id="newUserCancel" class="chip" type="button">取消</button>
-        </div>
-        <div id="adminUserTable" class="admin-table-wrap"></div>
-      </div>
-      <div id="adminTabModules" class="admin-tab" hidden>
-        <div class="admin-toolbar">
-          <span>控制普通用户可见的页面；管理员始终拥有全部模块。</span>
-          <select id="adminModuleRole"><option value="USER">普通用户</option></select>
-          <button id="adminModuleSave" class="btn-primary" type="button">保存</button>
-        </div>
-        <div id="adminModuleTable" class="admin-table-wrap"></div>
-      </div>
-      <div id="adminTabFeatures" class="admin-tab" hidden>
-        <div class="admin-toolbar"><span>关闭后前端入口隐藏，对应后端接口同时拒绝访问。</span></div>
-        <div id="adminFeatureTable" class="admin-table-wrap"></div>
-      </div>
-      <p id="adminPanelError" class="modal-error" hidden></p>
-    </section>
-  </div>
+  <!-- 管理功能已彻底迁移到独立端口 8849 的 admin.html；本页不再含任何管理员 DOM。 -->
 
   <!-- vendor 先以传统脚本加载并挂全局（echarts / Decimal）；
        app.js 是 ES module，模块脚本天然 defer，因此一定在两个全局就绪之后才执行。 -->

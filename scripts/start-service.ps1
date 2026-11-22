@@ -29,6 +29,10 @@
     遇到僵死实例时拒绝结束进程，只报告并退出（退出码 3）。
     用于「不希望脚本碰任何进程」的保守场景。
 
+.PARAMETER Instance
+    public （默认）普通用户实例，端口 8848，只读页面
+    admin  管理实例，端口 8849，管理登录页与管理接口
+
 .PARAMETER WaitSeconds
     启动后等待健康检查通过的最长秒数，默认 60。
 
@@ -57,6 +61,8 @@ param(
     [switch]$NoInstall,
     [switch]$NoKill,
     [switch]$NoPause,
+    [ValidateSet('public', 'admin')]
+    [string]$Instance = 'public',
     [int]$WaitSeconds = 60
 )
 
@@ -73,6 +79,7 @@ function Show-AccessInfo {
     Write-Title '访问入口'
     Write-Ok ("工具页面 ：" + $Config.BaseUrl)
     Write-Info ("接口文档 ：http://" + $Config.ProbeHost + ":" + $Config.Port + "/docs")
+    Write-Info ("实例 / 模式：" + $Config.Instance + " / " + $Config.AccessMode)
     Write-Info ("健康检查 ：" + $Config.HealthUrl)
     Write-Info ("运行日志 ：" + $Paths.OutLog)
     Write-Info ("错误日志 ：" + $Paths.ErrLog)
@@ -94,8 +101,9 @@ function Wait-PortReleased {
 
 # ============================================================ 主流程
 
-$Paths = New-ProjectPaths -ScriptRoot $PSScriptRoot
-$Config = Get-ServiceConfig -Paths $Paths
+$Paths = New-InstancePaths -ScriptRoot $PSScriptRoot -Instance $Instance
+$BaseConfig = Get-ServiceConfig -Paths $Paths
+$Config = Get-InstanceConfig -Paths $Paths -Config $BaseConfig -Instance $Instance
 
 try {
     Write-Host ''
@@ -106,6 +114,7 @@ try {
     Write-Info ("项目根目录 ：" + $Paths.Root)
     Write-Info ("后端目录   ：" + $Paths.Backend)
     Write-Info ("监听地址   ：" + $Config.BindHost + ":" + $Config.Port)
+    Write-Info ("实例 / 模式：" + $Config.Instance + " / " + $Config.AccessMode)
     Write-Info ("数据源链   ：" + $Config.ProviderChain)
     if ($Config.EnvFileUsed) {
         Write-Info ("配置来源   ：" + $Paths.EnvFile)
@@ -257,6 +266,8 @@ try {
 
     Write-Title '启动服务'
     $env:PYTHONPATH = $Paths.Backend
+    # 注入运行模式：应用据此选择首页、挂载管理接口、强制端口权限。
+    $env:ACCESS_MODE = $Config.AccessMode
     $uvicornArgs = @(
         '-m', 'uvicorn', 'app.main:app',
         '--host', $Config.BindHost,

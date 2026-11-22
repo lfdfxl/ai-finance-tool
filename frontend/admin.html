@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI金融数据工具 · 管理后台</title>
+  <link rel="stylesheet" href="/assets/app.css?v=20261122d" />
+  <link rel="stylesheet" href="/assets/admin.css?v=20261122a" />
+</head>
+<body class="admin-body">
+  <div class="admin-shell">
+    <header class="admin-topbar">
+      <div class="brand">
+        <span class="brand-mark">AF</span>
+        <span class="brand-text">AI金融数据工具 · 管理后台</span>
+      </div>
+      <div class="admin-topbar-right">
+        <a id="openUserPage" class="chip" href="http://127.0.0.1:8848/" target="_blank" rel="noopener">打开普通用户页面 ↗</a>
+      </div>
+    </header>
+
+    <!-- 未登录：只显示登录框 -->
+    <main id="loginView" class="admin-login-wrap">
+      <form id="loginForm" class="admin-login-card">
+        <h1>管理员登录</h1>
+        <p class="modal-sub">管理后台独立于数据展示页，需管理员账号登录。普通用户请访问 8848 端口。</p>
+        <label>账号<input id="adminUser" type="text" autocomplete="username" required /></label>
+        <label>密码<input id="adminPassword" type="password" autocomplete="current-password" required /></label>
+        <p id="loginError" class="modal-error" hidden></p>
+        <div class="modal-actions">
+          <button class="btn-primary" type="submit">登录</button>
+        </div>
+      </form>
+    </main>
+
+    <!-- 登录成功：管理面板 -->
+    <main id="adminView" class="admin-main" hidden>
+      <div class="admin-meta">
+        <span id="adminIdentity" class="admin-identity"></span>
+        <button id="adminLogout" class="chip admin-logout" type="button">退出登录</button>
+      </div>
+
+      <nav class="admin-tabs" role="tablist">
+        <button class="chip is-active" data-admin-tab="users" type="button">用户管理</button>
+        <button class="chip" data-admin-tab="modules" type="button">模块访问权限</button>
+        <button class="chip" data-admin-tab="features" type="button">功能启停</button>
+        <button class="chip" data-admin-tab="service" type="button">服务启停</button>
+      </nav>
+
+      <section id="adminTabUsers" class="admin-tab">
+        <div class="admin-toolbar">
+          <span>账号可登录本管理后台；普通用户无需账号即可查看已授权的展示模块。</span>
+          <button id="adminUserAdd" class="btn-primary" type="button">+ 新建用户</button>
+        </div>
+        <div id="adminUserForm" class="admin-user-form" hidden>
+          <input id="newUsername" type="text" placeholder="账号（至少 2 字）" />
+          <input id="newPassword" type="password" placeholder="密码（至少 8 位）" />
+          <input id="newDisplayName" type="text" placeholder="显示名称" />
+          <select id="newRole"><option value="USER">普通用户</option><option value="ADMIN">管理员</option></select>
+          <button id="newUserSave" class="btn-primary" type="button">保存</button>
+          <button id="newUserCancel" class="chip" type="button">取消</button>
+        </div>
+        <div id="adminUserTable" class="admin-table-wrap"></div>
+      </section>
+
+      <section id="adminTabModules" class="admin-tab" hidden>
+        <div class="admin-toolbar">
+          <span>控制普通用户可见的页面；管理员始终拥有全部模块。保存后普通用户页面刷新即生效。</span>
+          <select id="adminModuleRole"><option value="USER">普通用户</option></select>
+          <button id="adminModuleSave" class="btn-primary" type="button">保存</button>
+        </div>
+        <div id="adminModuleTable" class="admin-table-wrap"></div>
+      </section>
+
+      <section id="adminTabFeatures" class="admin-tab" hidden>
+        <div class="admin-toolbar"><span>关闭后普通用户端入口隐藏，对应后端接口同时拒绝访问。</span></div>
+        <div id="adminFeatureTable" class="admin-table-wrap"></div>
+      </section>
+
+      <section id="adminTabService" class="admin-tab" hidden>
+        <div class="admin-toolbar"><span>快捷启停后端服务（8848 普通页 + 8849 管理页一起重启）。重启约需 10 秒，期间页面会短暂中断并自动恢复。</span></div>
+        <div id="serviceStatus" class="svc-status"></div>
+        <div class="svc-actions">
+          <button id="svcRestart" class="btn-primary" type="button">重启服务</button>
+          <button id="svcStart" class="chip" type="button">启动服务</button>
+          <button id="svcStop" class="chip svc-danger" type="button">停止服务</button>
+        </div>
+        <p id="serviceHint" class="svc-hint">提示：权限/功能配置保存后点「重启服务」，稍候刷新本页，再通过下方链接打开普通页面验证。停止服务后需手动运行 start.bat 恢复。</p>
+        <p class="svc-hint"><a href="http://127.0.0.1:8848/" target="_blank" rel="noopener">↗ 打开普通用户页面（8848）进行验证</a></p>
+      </section>
+
+      <p id="adminPanelError" class="modal-error" hidden></p>
+    </main>
+  </div>
+
+  <script type="module" src="/assets/admin.js"></script>
+</body>
+</html>

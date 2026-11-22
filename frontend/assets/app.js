@@ -37,7 +37,7 @@ import { initFundView, showFundView } from "./fund/view.js";
 import { initFinanceView, showFinanceView } from "./finance.js";
 import { initDividendView, showDividendView } from "./dividend.js";
 import { log, logError } from "./logger.js";
-import { initAdmin } from "./admin.js";
+import { initAccessView } from "./access-view.js";
 
 (function () {
   "use strict";
@@ -1144,7 +1144,7 @@ import { initAdmin } from "./admin.js";
     initFundView();
   initFinanceView();
   initDividendView();
-  initAdmin();
+  initAccessView();
 
     applyQuickRange(3);   // 默认 3 年
     loadHistory();

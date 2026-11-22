@@ -10,7 +10,9 @@ REM  (uvicorn + app.main) are ever terminated. A port held by an unrelated
 REM  program is reported, never killed.
 REM
 REM  Usage:
-REM    stop.bat                  stop this service (all its processes)
+REM    stop.bat                  stop BOTH instances (public 8848 + admin 8849)
+REM    stop.bat -Instance public   stop only the public instance (8848)
+REM    stop.bat -Instance admin    stop only the admin instance (8849)
 REM    stop.bat status           detect only, change nothing
 REM    stop.bat -PortOnly        only handle the configured port
 REM    stop.bat -KeepPidFile     keep the PID file after stopping
@@ -35,11 +37,22 @@ REM  substring strip is unsafe. Fixed 2026-09-15.
 REM ---------------------------------------------------------------------------
 set "NOPAUSE="
 set "ARGS="
+set "INSTANCE="
+set "NEXT_IS_INSTANCE="
 
 :argloop
 if "%~1"=="" goto :argend
+if defined NEXT_IS_INSTANCE (
+  set "INSTANCE=%~1"
+  set "NEXT_IS_INSTANCE="
+  goto :argnext
+)
 if /i "%~1"=="-NoPause" goto :argskip
+if /i "%~1"=="-Instance" goto :arginstance
 set "ARGS=%ARGS% %~1"
+goto :argnext
+:arginstance
+set "NEXT_IS_INSTANCE=1"
 goto :argnext
 :argskip
 set "NOPAUSE=1"
@@ -49,11 +62,30 @@ goto :argloop
 :argend
 
 echo.
-echo  Stopping AI Finance Tool backend, please wait...
+if defined INSTANCE (
+  echo  Stopping AI Finance Tool backend [%INSTANCE%], please wait...
+) else (
+  echo  Stopping BOTH AI Finance Tool instances [public 8848 + admin 8849]...
+)
 echo.
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS%
+REM  -PortOnly keeps each instance scoped to its own port (stopping public won't kill admin).
+REM  Use sequential labels to avoid the ERRORLEVEL delayed-expansion trap inside parentheses.
+if not defined INSTANCE goto :stop_both
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS% -PortOnly -Instance %INSTANCE%
 set "RC=%ERRORLEVEL%"
+goto :stop_done
+
+:stop_both
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS% -PortOnly -Instance admin
+set "RC_A=%ERRORLEVEL%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %ARGS% -PortOnly -Instance public
+set "RC_P=%ERRORLEVEL%"
+set "RC=0"
+if not "%RC_A%"=="0" set "RC=%RC_A%"
+if not "%RC_P%"=="0" set "RC=%RC_P%"
+
+:stop_done
 
 echo.
 echo  ---------------------------------------------------------------

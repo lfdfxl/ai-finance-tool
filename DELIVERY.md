@@ -1684,31 +1684,59 @@ K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
 
 分支名 `ai-analysis`，从 `main` 的 `0001a95` 切出，**当前仅在该分支开发测试，未合并 main**。
 
-**访问模型**：普通用户无需登录，直接查看已有数据展示页；管理员用账号密码登录后才出现设置入口。
-令牌用 HMAC-SHA256 签名、8 小时有效，只存浏览器 `sessionStorage`（关闭标签页即失效），
-口令用 PBKDF2-SHA256（20 万次迭代）存哈希，不存明文。
+**访问模型 —— 双端口物理隔离（2026-11-22 升级）**：同一份代码起两个进程，用环境变量 `ACCESS_MODE` 区分：
+
+| 端口 | 模式 | 首页 | 用途 |
+|---|---|---|---|
+| 8848 | `public` | `index.html` | 普通用户数据展示页，只读，**无任何管理员入口** |
+| 8849 | `admin` | `admin.html` | 独立管理后台，账号密码登录后才能管理 |
+
+- 普通页 `index.html` 已**彻底移除** `#adminLoginBtn`、`#settingsBtn` 及全部管理弹窗 DOM，
+  也不加载 `admin.js`；只加载 `access-view.js`（只读 `/access/effective` 裁剪菜单）。
+- 后端按模式挂载路由：`/api/v1/auth/*`、`/api/v1/admin/*`、`/api/v1/admin/service/*`
+  **只在 8849 挂载**，8848 上这些路径直接 404（不是靠前端隐藏）。
+- `deps.bearer_token()` 在 public 模式**永远返回 None**：即便有人拿到管理员令牌，
+  从 8848 调任何接口都按匿名 USER 处理；`/access/effective` 在 public 也强制 USER 视角。
+- 数据接口仍挂 `require_module()`：模块被关/功能被停时 403，双端口一致。
+- 令牌用 HMAC-SHA256 签名、8 小时有效，只存浏览器 `sessionStorage`（关闭标签页即失效），
+  口令用 PBKDF2-SHA256（20 万次迭代）存哈希，不存明文。
 
 - 初始管理员：`.env` 的 `ADMIN_USERNAME` / `ADMIN_INITIAL_PASSWORD` 可覆盖，
   默认 `admin` / `Admin@123456`；服务启动时幂等创建，**部署时务必改密码与 `AUTH_SECRET_KEY`**。
 - 新表（迁移 `014_access_control.sql`）：`users`、`role_module_permissions`、`feature_flags`。
 - 接口：
-  - `POST /api/v1/auth/login`、`GET /api/v1/auth/me`；
-  - `GET /api/v1/access/effective`（匿名可读，前端据此隐藏无权模块与已停功能）；
-  - `GET/POST/PATCH/DELETE /api/v1/admin/users`；
-  - `GET/PUT /api/v1/admin/module-permissions`；
-  - `GET /api/v1/admin/feature-flags`、`PUT /api/v1/admin/feature-flags/{key}`。
-  管理接口一律 `Bearer` 令牌 + ADMIN 角色校验，普通用户令牌也会被 403 拒绝。
+  - `POST /api/v1/auth/login`、`GET /api/v1/auth/me`（仅 8849）；
+  - `GET /api/v1/access/effective`（双端口，public 强制 USER 视角）；
+  - `GET/POST/PATCH/DELETE /api/v1/admin/users`（仅 8849）；
+  - `GET/PUT /api/v1/admin/module-permissions`、`GET /api/v1/admin/feature-flags`、
+    `PUT /api/v1/admin/feature-flags/{key}`（仅 8849）；
+  - `POST /api/v1/admin/service/control`（仅 8849，白名单动作 restart/stop/start）。
+  管理接口一律 `Bearer` 令牌 + ADMIN 角色校验。
 
-**普通用户设置彻底关闭**：HTML 里 `#settingsBtn` 默认 `hidden`，旧「设置暂未开放」占位逻辑已删除；
-只有管理员登录后才会显示设置按钮。前端隐藏只是体验层，后端数据接口还挂了
-`require_module()` 依赖：普通用户模块被关、或功能开关被停时，接口直接 403，
-不是仅靠前端藏按钮。管理员停用当前激活模块时，前端自动切到第一个可见模块。
+**管理页四项**：用户管理（新建/改名/换角色/启停/改密/删除，禁止删除或降级最后一个管理员）、
+模块访问权限（按角色，默认全开）、功能启停（默认 6 项全开）、
+**服务启停**（快捷重启/启动/停止整个后端服务，约 10 秒自动恢复，前端会提示并自动刷新；
+并内置打开 8848 的快捷链接，改完权限即可快速验证）。
 
-**管理员设置三项**：用户管理（新建/改名/换角色/启停/改密/删除，禁止删除或降级最后一个管理员）、
-模块访问权限（按角色，默认全开）、功能启停（默认 6 项全开）。
+**启停脚本（双实例）**：`start.bat` / `stop.bat` / `restart.bat` 默认同时管理两个实例，
+也可 `-Instance public|admin` 单独操作；实例间的端口、PID 文件（`.run/backend.pid` /
+`.run/admin.pid`）、日志（`backend.*.log` / `admin.*.log`）互相独立。
+`restart.bat` 一步完成「停 → 起」，省去手动 stop + start。
+Windows 计划任务 `AI-Finance-Tool-Backend` 执行 `start.bat -NoPause -NoBrowser`，
+两个实例随登录自动启动、异常重启。
 
-**验证**：后端 440 passed、前端 184 passed；真实 HTTP 实测 anonymous 为 USER 角色，
-管理员登录成功，普通用户访问管理接口 401/403，关模块与关功能分别返回 403，恢复后配置回正。
+**服务控制为什么经计划任务 + WMI**：管理后台 8849 运行在计划任务的作业对象(Job Object)内，
+从 HTTP 工作线程直接 `Popen` 派生 uvicorn，会因父请求结束/作业对象清理导致新进程消失
+（实测 8848 短暂恢复后又掉线）。因此 `POST /admin/service/control` 的执行链为：
+HTTP 线程 → PowerShell → **WMI `Win32_Process.Create`** → 独立脚本 `scripts/restart-task.ps1`
+→ `Stop-ScheduledTask` + `Start-ScheduledTask` → 由系统 Task Scheduler 服务重新托管两个实例。
+WMI 创建进程的父进程是 `wmiprvse.exe`（系统服务），不在 admin 作业对象内，
+所以停掉 admin 后重启脚本仍能继续把任务拉起，进程生命周期与 HTTP 请求彻底解耦。
+
+**验证**：后端约 450 passed、前端 186 passed；真实 HTTP 实测——8848 首页无管理员 DOM、
+管理接口 404、带管理员令牌仍返回 USER 视角；8849 首页为管理页、未登录管理接口 401、
+登录后可读写；服务控制触发重启后等待 20 秒双端口仍健康，`logs/service-control.log`
+记录 `task restarted OK`。
 
 ---
 

@@ -1,0 +1,122 @@
+/* ===========================================================================
+   管理后台(8849 admin.html)专用样式。
+   基础配色、按钮、表格样式复用 app.css（浅色主题，变量见 :root）。
+   本文件只补管理页独有的布局：登录卡片、面板骨架、服务状态。
+   =========================================================================== */
+
+.admin-body { min-height: 100vh; }
+
+.admin-shell {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 20px 40px;
+}
+
+.admin-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+}
+.admin-topbar .brand { display: flex; align-items: center; gap: 10px; }
+.admin-topbar .brand-mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; border-radius: 8px;
+  background: var(--primary); color: #fff; font-weight: 700; font-size: 13px;
+}
+.admin-topbar .brand-text { font-size: 16px; font-weight: 600; color: var(--text); }
+.admin-topbar-right a { text-decoration: none; }
+
+/* ------------------------------------------------------------------ 登录 */
+.admin-login-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 6vh;
+}
+.admin-login-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 28px 26px;
+}
+.admin-login-card h1 { margin: 0 0 8px; font-size: 20px; color: var(--text); }
+.admin-login-card .modal-sub { margin: 0 0 20px; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.admin-login-card label { display: block; margin-bottom: 14px; font-size: 12px; color: var(--text-2); }
+.admin-login-card label input {
+  display: block; width: 100%; margin-top: 6px;
+  padding: 9px 10px; font-size: 13px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.admin-login-card .modal-actions { margin-top: 18px; }
+.admin-login-card .btn-primary { width: 100%; }
+
+.modal-error {
+  margin: 10px 0 0; padding: 8px 10px;
+  font-size: 12px; color: var(--up);
+  background: rgba(229, 72, 77, .08);
+  border-radius: var(--radius-s);
+}
+
+/* ------------------------------------------------------------------ 面板 */
+.admin-main {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px 22px 24px;
+}
+.admin-meta {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+}
+.admin-identity { font-size: 13px; color: var(--text-2); }
+.admin-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+.admin-tabs .admin-logout { margin-left: auto; }
+.admin-tab { min-height: 120px; }
+.admin-toolbar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 12px; font-size: 12px; color: var(--text-2);
+}
+.admin-toolbar > span { flex: 1 1 320px; }
+.admin-user-form {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  padding: 12px; margin-bottom: 12px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-s);
+}
+.admin-user-form input, .admin-user-form select {
+  padding: 7px 9px; font-size: 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.admin-table-wrap { overflow-x: auto; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.admin-table th, .admin-table td {
+  padding: 8px 10px; text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.admin-table th { color: var(--text-3); font-weight: 500; }
+.admin-table td { color: var(--text); }
+.admin-table button { min-height: 28px; padding: 0 9px; font-size: 11.5px; }
+
+/* -------------------------------------------------------------- 服务控制 */
+.svc-status { margin-bottom: 16px; border: 1px solid var(--border); border-radius: var(--radius-s); overflow: hidden; }
+.svc-line {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 11px 14px; font-size: 13px;
+}
+.svc-line + .svc-line { border-top: 1px solid var(--border); }
+.svc-name { color: var(--text); }
+.svc-state { font-size: 12px; color: var(--text-3); }
+.svc-ok { color: var(--down); font-weight: 600; }
+.svc-bad { color: var(--up); font-weight: 600; }
+.svc-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.svc-danger { color: var(--up); border-color: var(--up); }
+.svc-hint { margin: 14px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.svc-hint a { color: var(--primary); }

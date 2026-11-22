@@ -1,0 +1,61 @@
+/* ===========================================================================
+   普通用户展示页(8848)的菜单可见性控制。
+
+   只做一件事：读取只读的 /access/effective（普通端口强制 USER 视角），
+   把被管理员关掉的模块/功能对应的菜单与子面板隐藏。
+   这里不含任何登录、令牌或设置逻辑 —— 那些都属于 8849 管理页 admin.js。
+   =========================================================================== */
+
+const API = "/api/v1";
+
+/** 页面菜单 key -> 后端模块 key / 功能开关 key */
+const VIEW_MODULE = Object.freeze({
+  "valuation-chart": "valuation-chart", finance: "finance", dividend: "dividend",
+  "peer-compare": "peer-compare", "fund-nav": "fund-nav",
+  "fund-dca": "dca", "fund-compare": "fund-compare"
+});
+const MODULE_FEATURE = Object.freeze({
+  "valuation-chart": "data_display", finance: "finance", dividend: "dividend",
+  "peer-compare": "peer_compare", "fund-nav": "data_display",
+  dca: "dca", "fund-compare": "fund_compare"
+});
+
+function applyVisibility(cfg) {
+  const moduleAllowed = {};
+  (cfg.modules || []).forEach(function (m) { moduleAllowed[m.moduleKey] = m.allowed !== false; });
+  const featureEnabled = {};
+  (cfg.features || []).forEach(function (f) { featureEnabled[f.featureKey] = f.enabled !== false; });
+
+  function visible(key) {
+    const moduleKey = VIEW_MODULE[key];
+    if (!moduleKey) return true;
+    return moduleAllowed[moduleKey] !== false
+      && featureEnabled[MODULE_FEATURE[moduleKey]] !== false;
+  }
+
+  Array.from(document.querySelectorAll("[data-view]")).forEach(function (btn) {
+    btn.hidden = !visible(btn.getAttribute("data-view"));
+  });
+  Array.from(document.querySelectorAll("[data-fund-pane]")).forEach(function (pane) {
+    pane.hidden = !visible(pane.getAttribute("data-fund-pane"));
+  });
+
+  // 当前激活菜单被停用则自动切到第一个仍可见的菜单，避免"菜单没了内容还在"
+  const active = document.querySelector(".menu-item.is-active");
+  if (active && active.hidden) {
+    const first = Array.from(document.querySelectorAll(".menu-item")).find(function (b) {
+      return !b.hidden;
+    });
+    if (first) first.click();
+  }
+}
+
+/** 拉取当前生效配置并应用菜单隐藏。普通用户无需登录、无需令牌。 */
+export function initAccessView() {
+  return fetch(API + "/access/effective", { headers: { Accept: "application/json" } })
+    .then(function (r) { return r.json().catch(function () { return null; }); })
+    .then(function (body) {
+      if (body && body.code === "OK" && body.data) applyVisibility(body.data);
+    })
+    .catch(function () { /* 权限配置拉取失败时保持全部可见，不影响主流程 */ });
+}
