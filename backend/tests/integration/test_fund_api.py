@@ -159,6 +159,30 @@ class TestFundSearchApi:
         r = client.get("/api/v1/funds/search-history", params={"clientId": "cid-b"})
         assert r.json()["data"]["items"] == []
 
+    def test_search_history_delete_single(self, client: TestClient) -> None:
+        _inject(client)
+        for code in ("110022", "161725"):
+            client.post(
+                "/api/v1/funds/search-history",
+                json={"clientId": "cid-del", "code": code, "name": "基金" + code, "category": ""},
+            )
+
+        data = client.delete(
+            "/api/v1/funds/search-history",
+            params={"clientId": "cid-del", "code": "110022"},
+        ).json()["data"]
+        assert data["deleted"] == 1
+
+        left = client.get("/api/v1/funds/search-history", params={"clientId": "cid-del"}).json()["data"]["items"]
+        assert [i["code"] for i in left] == ["161725"]
+
+        # 幂等：重复删除返回 0，不报错
+        again = client.delete(
+            "/api/v1/funds/search-history",
+            params={"clientId": "cid-del", "code": "110022"},
+        ).json()["data"]
+        assert again["deleted"] == 0
+
 
 class TestFundNavChartApi:
     def test_chart_shape(self, client: TestClient) -> None:

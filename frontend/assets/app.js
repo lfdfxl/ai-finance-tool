@@ -552,6 +552,32 @@ import { initAccessView } from "./access-view.js";
   /* ---------------------------------------------------------- 搜索历史 */
 
   /**
+   * DELETE 请求封装（删除单条搜索历史）。
+   *
+   * @param {string} path 接口路径
+   * @param {Record<string, unknown>} params 查询参数
+   * @returns {Promise<unknown>} data 段
+   */
+  function apiDelete(path, params) {
+    var url = API + path;
+    var pairs = [];
+    var query = params || {};
+    Object.keys(query).forEach(function (k) {
+      var v = query[k];
+      if (v === undefined || v === null || v === "") return;
+      pairs.push(encodeURIComponent(k) + "=" + encodeURIComponent(String(v)));
+    });
+    if (pairs.length) url += "?" + pairs.join("&");
+    return fetch(url, { method: "DELETE", headers: { Accept: "application/json" } })
+      .then(function (res) { return res.json().catch(function () { return null; }); })
+      .then(function (body) {
+        if (!body) throw new ApiError("INTERNAL_ERROR", "服务无响应或响应格式异常", "-");
+        if (body.code !== "OK") throw new ApiError(body.code, body.message, body.requestId);
+        return /** @type {unknown} */ (body.data);
+      });
+  }
+
+  /**
    * 拉取并渲染搜索历史。
    * @returns {Promise<void>} 完成即 resolve(失败也已降级为空列表)
    */
@@ -576,17 +602,64 @@ import { initAccessView } from "./access-view.js";
       wrap.innerHTML = '<span class="history-empty">暂无记录</span>';
       return;
     }
+    // chip 从 <button> 改成 <span role="button">：HTML 不允许按钮嵌套按钮，
+    // 右上角的删除 × 必须是独立可点击元素。
     wrap.innerHTML = items.map(function (it, i) {
-      return '<button type="button" class="history-chip" data-index="' + i + '">' +
-             esc(it["name"]) + '<span class="code">' + esc(it["code"]) + "</span></button>";
+      var name = esc(it["name"]);
+      return '<span class="history-chip" role="button" tabindex="0" data-index="' + i + '">'
+        + name + '<span class="code">' + esc(it["code"]) + "</span>"
+        + '<button type="button" class="history-del" data-del-index="' + i + '"'
+        + ' aria-label="删除 ' + name + ' 这条记录" title="删除这条记录">×</button>'
+        + "</span>";
     }).join("");
-    Array.from(wrap.querySelectorAll(".history-chip")).forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var index = Number(btn.getAttribute("data-index"));
-        var item = items[index];
-        if (item) selectStock(item);
+    Array.from(wrap.querySelectorAll(".history-chip")).forEach(function (chip) {
+      chip.addEventListener("click", function (e) {
+        var target = /** @type {HTMLElement} */ (e.target);
+        if (target && target.classList && target.classList.contains("history-del")) return;
+        pickHistory(chip);
+      });
+      chip.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          pickHistory(chip);
+        }
       });
     });
+    Array.from(wrap.querySelectorAll(".history-del")).forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var item = items[Number(btn.getAttribute("data-del-index"))];
+        if (item) deleteHistory(item, /** @type {HTMLButtonElement} */ (btn));
+      });
+    });
+
+    /** @param {Element} chip chip 元素 */
+    function pickHistory(chip) {
+      var item = items[Number(chip.getAttribute("data-index"))];
+      if (item) selectStock(item);
+    }
+  }
+
+  /**
+   * 删除一条搜索历史（只删当前匿名身份下的这一条）。
+   *
+   * @param {Record<string, unknown>} item 历史条目
+   * @param {HTMLButtonElement} btn 触发删除的按钮（用于失败时恢复可点）
+   * @returns {void}
+   */
+  function deleteHistory(item, btn) {
+    btn.disabled = true;
+    apiDelete("/search-history", {
+      clientId: state.clientId,
+      market: item["market"],
+      code: item["code"]
+    })
+      .then(function () { return loadHistory(); })
+      .catch(function (err) {
+        btn.disabled = false;
+        logError("history.delete-failed", err, { code: item["code"] });
+        showAlert("error", "删除这条历史记录失败，请稍后重试。");
+      });
   }
 
   /* ------------------------------------------------------------ 时间范围 */

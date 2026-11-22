@@ -136,6 +136,27 @@ def post_fund_search_history(
     return _ok({"recorded": True}, request_id)
 
 
+@router.delete(
+    "/funds/search-history",
+    summary="删除一条基金搜索历史",
+    description=(
+        "按 (clientId, code) 精确删除一条记录，只影响该匿名身份下的这一条；\n"
+        "删除幂等，记录不存在时返回 `deleted=0`。"
+    ),
+)
+def delete_fund_search_history(
+    request: Request,
+    clientId: str = Query(..., min_length=1, max_length=64, description="匿名客户端 ID"),
+    code: str = Query(..., min_length=1, max_length=16, description="基金代码"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """删除一条基金搜索历史。"""
+    deleted = container.fund_service.delete_history(session, clientId, code)
+    return _ok({"deleted": deleted}, request_id)
+
+
 @router.get(
     "/funds/{code}/profile",
     summary="基金档案卡",

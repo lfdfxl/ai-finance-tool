@@ -119,6 +119,7 @@ dto         → 出参契约（严格校验，数值以字符串下发）
 | 2 | GET | `/stocks/{market}/{code}/valuation-chart` | 估值图数据：`start`、`end`（必填，`YYYY-MM-DD` 含当日）、`adjust=QFQ\|NONE\|HFQ`、`activeMetric=PRICE\|PE\|PB`、`bandMethod=QUANTILE`、`highPercentile`（0.5–1.0）、`lowPercentile`（0–0.5）、`tzOffsetMinutes` |
 | 3 | GET | `/search-history` | 搜索历史：`clientId`、`limit`（≤20） |
 | 4 | POST | `/search-history` | 写入搜索历史（幂等去重，裁剪至 `SEARCH_HISTORY_LIMIT`） |
+| 4b | DELETE | `/search-history` | 删除一条历史：`clientId`、`market`、`code`（精确匹配，幂等） |
 | 5 | GET | `/health`、`/meta` | 健康检查 / 口径元信息 |
 
 **响应示例（估值图，节选）**
@@ -982,6 +983,17 @@ K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
 
 ### 12.4 搜索历史 3 行 / 20 条
 
+**单条删除**（股票与基金都支持）：
+
+- 每个历史标签右上角有 14px 圆形 `×`（`.history-del`），点它只删**这一条**，
+  不会触发选中该标的；没有「清空全部」，避免误操作一次清光。
+- 标签本身从 `<button>` 改为 `<span role="button" tabindex="0">`——
+  HTML 不允许按钮嵌套按钮，删除钮必须是独立可点击元素；键盘 Enter / 空格仍可选股。
+- 删除走 `DELETE /api/v1/search-history?clientId&market&code`（基金为
+  `DELETE /api/v1/funds/search-history?clientId&code`），按 `(client_id, market, code)`
+  精确定位，只影响自己的匿名身份；幂等，记录不存在时返回 `deleted=0` 而非报错。
+- 服务层显式 `commit`，避免「删完立刻刷新」读到删除前的快照。
+
 - **后端无需改动**：`config.search_history_limit` 默认就是 **20**
   （`Field(default=20, ge=1, le=200)`），`SearchHistoryQuery.limit` 上限也是 **20**，去重后按时间倒序返回。
 - **前端**：`HISTORY_DISPLAY = 20`，请求 `limit=20`；布局用 CSS Grid 结构性保证 3 行：
@@ -1418,6 +1430,10 @@ K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
 - **修掉一个竞态**：FastAPI 的 yield 依赖清理发生在**响应发送之后**，
   「POST 写历史 → 紧接着 GET 读历史」会读不到刚写入的记录（实测复现）。
   因此 `record_search` 里显式 `session.commit()`（单条 insert，提前提交无副作用）。
+- **单条删除**：`DELETE /api/v1/funds/search-history?clientId&code`，
+  标签右上角圆形 `×` 触发，语义与实现同股票侧（幂等、按 client_id 隔离、
+  删除后显式 commit）；前端 `fund/view.js` 的 chip 同样改为
+  `<span role="button">` + 内嵌 `.history-del`。
 
 **点击搜索结果直接出数据**：点选候选或历史记录后，按**当前所在子视图**直接加载——
 在「净值走势」出走势图与档案卡，在「模拟定投」直接跑一次回测（`runDca()`），

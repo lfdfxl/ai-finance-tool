@@ -63,6 +63,27 @@ class SearchHistoryService:
             searchedAt=record.searched_at,
         )
 
+    def remove(self, session: Session, client_id: str, market: str, code: str) -> int:
+        """删除一条搜索历史。
+
+        显式提交，保证用户删完立刻刷新时读到的是删除后的结果
+        （FastAPI 的 yield 依赖清理发生在响应发送之后）。
+
+        Args:
+            session: ORM 会话。
+            client_id: 匿名客户端 ID。
+            market: 市场。
+            code: 证券代码。
+
+        Returns:
+            删除行数（0 表示记录不存在）。
+        """
+        if not client_id or not market or not code:
+            return 0
+        deleted = SearchHistoryRepository(session).delete_one(client_id, market, code)
+        session.commit()
+        return deleted
+
     def list_recent(
         self, session: Session, query: SearchHistoryQuery
     ) -> Tuple[List[SearchHistoryItem], int]:

@@ -234,6 +234,25 @@ class FundService:
             return []
         return FundSearchHistoryRepository(session).list_recent(client_id, limit)
 
+    def delete_history(self, session: Session, client_id: str, code: str) -> int:
+        """删除一条基金搜索历史。
+
+        显式提交，理由同 ``record_search``：避免随后的读历史读到删除前的快照。
+
+        Args:
+            session: ORM 会话。
+            client_id: 匿名客户端 ID。
+            code: 基金代码。
+
+        Returns:
+            删除行数（0 表示记录不存在）。
+        """
+        if not client_id or not code:
+            return 0
+        deleted = FundSearchHistoryRepository(session).delete_one(client_id, code)
+        session.commit()
+        return deleted
+
     # ---------------------------------------------------------------- 档案卡
 
     def get_profile(self, session: Session, code: str) -> FundProfile:

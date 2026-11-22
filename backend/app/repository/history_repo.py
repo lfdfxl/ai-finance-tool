@@ -141,6 +141,29 @@ class SearchHistoryRepository:
         stmt = select(func.count(SearchHistory.id)).where(SearchHistory.client_id == client_id)
         return int(self.session.execute(stmt).scalar_one())
 
+    def delete_one(self, client_id: str, market: str, code: str) -> int:
+        """删除该 clientId 下指定标的的一条历史。
+
+        只按 ``(client_id, market, code)`` 定位，保证用户只能删自己身份下、
+        指定的那一条记录，不会误删同代码的其他市场或别人的记录。
+
+        Args:
+            client_id: 匿名客户端 ID。
+            market: 市场。
+            code: 证券代码。
+
+        Returns:
+            删除行数（0 表示记录不存在）。
+        """
+        stmt = delete(SearchHistory).where(
+            SearchHistory.client_id == client_id,
+            SearchHistory.market == market,
+            SearchHistory.code == code,
+        )
+        result = self.session.execute(stmt)
+        self.session.flush()
+        return int(result.rowcount or 0)
+
     def clear(self, client_id: str) -> int:
         """清空该 clientId 的历史。
 

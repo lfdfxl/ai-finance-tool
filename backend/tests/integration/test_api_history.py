@@ -115,6 +115,42 @@ class TestSearchHistory:
         assert "searchedAt" in got["items"][0]
         assert got["items"][0]["searchedAt"]
 
+    def test_delete_single_item(self, client: TestClient) -> None:
+        """按 (clientId, market, code) 精确删除一条，其它记录不受影响。"""
+        _post(client, "600519", "贵州茅台")
+        _post(client, "600036", "招商银行")
+
+        data = unwrap(client.delete("/api/v1/search-history", params={
+            "clientId": TEST_CLIENT_ID, "market": "A_SHARE", "code": "600519",
+        }))
+        assert data["deleted"] == 1
+
+        got = unwrap(client.get("/api/v1/search-history", params={"clientId": TEST_CLIENT_ID}))
+        codes = [i["code"] for i in got["items"]]
+        assert codes == ["600036"]
+        assert got["total"] == 1
+
+    def test_delete_is_idempotent(self, client: TestClient) -> None:
+        """删除不存在的记录返回 deleted=0，不报错。"""
+        data = unwrap(client.delete("/api/v1/search-history", params={
+            "clientId": TEST_CLIENT_ID, "market": "A_SHARE", "code": "000001",
+        }))
+        assert data["deleted"] == 0
+
+    def test_delete_is_scoped_by_client(self, client: TestClient) -> None:
+        """只能删自己身份下的记录，动不了别人的同名标的。"""
+        _post(client, "600519", "贵州茅台", client_id="client-aaaaaaaa")
+        _post(client, "600519", "贵州茅台", client_id=TEST_CLIENT_ID)
+
+        unwrap(client.delete("/api/v1/search-history", params={
+            "clientId": TEST_CLIENT_ID, "market": "A_SHARE", "code": "600519",
+        }))
+
+        other = unwrap(client.get("/api/v1/search-history", params={"clientId": "client-aaaaaaaa"}))
+        assert len(other["items"]) == 1
+        mine = unwrap(client.get("/api/v1/search-history", params={"clientId": TEST_CLIENT_ID}))
+        assert mine["items"] == []
+
     def test_no_pii_returned(self, client: TestClient) -> None:
         """响应中不包含除匿名 clientId 外的任何可识别信息。"""
         _post(client, "600519", "贵州茅台")

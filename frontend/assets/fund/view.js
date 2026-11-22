@@ -157,6 +157,32 @@ function apiPost(path, payload) {
     });
 }
 
+/** DELETE 请求封装（删除单条基金搜索历史）。
+ *
+ * @param {string} path 接口路径
+ * @param {Record<string, unknown>} params 查询参数
+ * @returns {Promise<any>} data 段
+ */
+function apiDelete(path, params) {
+  var url = API + path;
+  /** @type {string[]} */
+  var pairs = [];
+  var query = params || {};
+  Object.keys(query).forEach(function (k) {
+    var v = query[k];
+    if (v === undefined || v === null || v === "") return;
+    pairs.push(encodeURIComponent(k) + "=" + encodeURIComponent(String(v)));
+  });
+  if (pairs.length) url += "?" + pairs.join("&");
+  return fetch(url, { method: "DELETE", headers: { Accept: "application/json" } })
+    .then(function (res) { return res.json().catch(function () { return null; }); })
+    .then(function (body) {
+      if (!body) throw new Error("服务无响应或响应格式异常");
+      if (body.code !== "OK") throw new Error(body.message || "请求失败");
+      return body.data;
+    });
+}
+
 /** 匿名 clientId：与股票模块共用同一个 localStorage key，历史都在同一身份下。 */
 function getClientId() {
   var KEY = "affin.clientId";
@@ -370,16 +396,51 @@ function renderFundHistory(items) {
     wrap.innerHTML = '<span class="history-empty">暂无记录</span>';
     return;
   }
+  // 与股票搜索历史一致：chip 用 span 承载，右上角挂独立的删除 ×。
   wrap.innerHTML = items.map(function (it, i) {
-    return '<button type="button" class="history-chip" data-index="' + i + '">'
-      + esc(it.name) + '<span class="code">' + esc(it.code) + "</span></button>";
+    var name = esc(it.name);
+    return '<span class="history-chip" role="button" tabindex="0" data-index="' + i + '">'
+      + name + '<span class="code">' + esc(it.code) + "</span>"
+      + '<button type="button" class="history-del" data-del-index="' + i + '"'
+      + ' aria-label="删除 ' + name + ' 这条记录" title="删除这条记录">×</button>'
+      + "</span>";
   }).join("");
-  Array.from(wrap.querySelectorAll(".history-chip")).forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var item = items[Number(btn.getAttribute("data-index"))];
+  Array.from(wrap.querySelectorAll(".history-chip")).forEach(function (chip) {
+    chip.addEventListener("click", function (e) {
+      var target = /** @type {HTMLElement} */ (e.target);
+      if (target && target.classList && target.classList.contains("history-del")) return;
+      var item = items[Number(chip.getAttribute("data-index"))];
+      if (item) selectFund(item);
+    });
+    chip.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      var item = items[Number(chip.getAttribute("data-index"))];
       if (item) selectFund(item);
     });
   });
+  Array.from(wrap.querySelectorAll(".history-del")).forEach(function (btn) {
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var item = items[Number(btn.getAttribute("data-del-index"))];
+      if (item) deleteFundHistory(item, /** @type {HTMLButtonElement} */ (btn));
+    });
+  });
+}
+
+/** 删除一条基金搜索历史（只删当前匿名身份下的这一只）。
+ *
+ * @param {FundSelection} item 历史项
+ * @param {HTMLButtonElement} btn 触发删除的按钮
+ */
+function deleteFundHistory(item, btn) {
+  btn.disabled = true;
+  apiDelete("/funds/search-history", { clientId: getClientId(), code: item.code })
+    .then(function () { loadFundHistory(); })
+    .catch(function () {
+      btn.disabled = false;
+      showAlert("error", "删除这条历史记录失败，请稍后重试。");
+    });
 }
 
 /** @param {FundSelection} item 选中的基金 */

@@ -112,6 +112,44 @@ def post_search_history(
     return _ok(item.model_dump(mode="json"), request_id)
 
 
+@router.delete(
+    "/search-history",
+    summary="删除一条搜索历史",
+    description=(
+        "按 (clientId, market, code) 精确删除一条记录，只影响该匿名身份下的这一条。\n\n"
+        "- 删除幂等：记录不存在时返回 `deleted=0`，不报错；\n"
+        "- 不提供「清空全部」，避免误操作把用户历史一次清掉。"
+    ),
+)
+def delete_search_history(
+    clientId: str = Query(..., min_length=8, max_length=64, description="前端生成的匿名 ID"),
+    market: str = Query(..., min_length=1, max_length=16, description="市场，如 A_SHARE"),
+    code: str = Query(..., min_length=1, max_length=16, description="证券代码"),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+    request_id: str = Depends(get_request_id),
+) -> Dict[str, Any]:
+    """删除一条搜索历史。
+
+    Args:
+        clientId: 匿名客户端 ID。
+        market: 市场。
+        code: 证券代码。
+        session: ORM 会话。
+        container: 依赖容器。
+        request_id: 请求追踪 ID。
+
+    Returns:
+        统一响应信封，``data`` 为 ``{deleted}``。
+
+    Example:
+        DELETE /api/v1/search-history?clientId=3f0a...&market=A_SHARE&code=600000
+    """
+    deleted = container.history_service.remove(session, clientId, market, code)
+    logger.info("搜索历史删除 client=%s market=%s code=%s deleted=%s", clientId, market, code, deleted)
+    return _ok({"deleted": deleted}, request_id)
+
+
 @router.get(
     "/meta",
     summary="枚举与口径元信息",

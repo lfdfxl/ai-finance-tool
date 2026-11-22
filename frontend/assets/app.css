@@ -444,17 +444,50 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 .history-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: 5px;
+  position: relative;
+  padding: 3px 6px 3px 10px;
   border: 1px solid var(--border);
   border-radius: 13px;
   background: var(--surface-2);
   color: var(--text-2);
   font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
 }
 
 .history-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-weak); }
+.history-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .history-chip .code { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); }
+
+/* 历史标签右上角的删除圆钮：贴 chip 上沿（视觉右上角），不溢出、不被裁剪 */
+.history-del {
+  flex: none;
+  align-self: flex-start;
+  margin-top: -2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color .12s, background .12s, border-color .12s;
+}
+
+.history-del:hover {
+  border-color: #c0392b;
+  background: #c0392b;
+  color: #fff;
+}
+
+.history-del:disabled { opacity: .45; cursor: default; }
 
 /* 提示条 */
 .alert {

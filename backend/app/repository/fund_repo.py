@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.domain.models import (
@@ -333,6 +333,25 @@ class FundSearchHistoryRepository:
         for stale in rows[keep_limit:]:
             self.session.delete(stale)
         self.session.flush()
+
+    def delete_one(self, client_id: str, code: str) -> int:
+        """删除该 clientId 下指定基金的一条历史。
+
+        Args:
+            client_id: 匿名客户端 ID。
+            code: 基金代码。
+
+        Returns:
+            删除行数（0 表示记录不存在）。
+        """
+        result = self.session.execute(
+            delete(FundSearchHistory).where(
+                (FundSearchHistory.client_id == client_id)
+                & (FundSearchHistory.code == code)
+            )
+        )
+        self.session.flush()
+        return int(result.rowcount or 0)
 
     def list_recent(self, client_id: str, limit: int = 10) -> List[FundSearchHistory]:
         """取最近若干条搜索历史（倒序）。"""
