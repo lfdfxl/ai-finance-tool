@@ -1,40 +1,20 @@
 /* ===========================================================================
    管理后台(8849 admin.html)专用样式。
-   基础配色、按钮、表格样式复用 app.css（浅色主题，变量见 :root）。
-   本文件只补管理页独有的布局：登录卡片、面板骨架、服务状态。
+   基础布局(.app/.topbar/.body/.sidebar/.content/.menu-item/.card)复用 app.css；
+   本文件只补：登录卡片、左侧菜单底部身份区、内容区排版、表格与服务面板。
+   左右布局铺满宽度，避免大量留白。
    =========================================================================== */
 
-.admin-body { min-height: 100vh; }
-
-.admin-shell {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 0 20px 40px;
-}
-
-.admin-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 60px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 24px;
-}
-.admin-topbar .brand { display: flex; align-items: center; gap: 10px; }
-.admin-topbar .brand-mark {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 34px; height: 34px; border-radius: 8px;
-  background: var(--primary); color: #fff; font-weight: 700; font-size: 13px;
-}
-.admin-topbar .brand-text { font-size: 16px; font-weight: 600; color: var(--text); }
+.admin-topbar-right { margin-left: auto; }
 .admin-topbar-right a { text-decoration: none; }
 
 /* ------------------------------------------------------------------ 登录 */
 .admin-login-wrap {
+  flex: 1;
   display: flex;
+  align-items: center;
   justify-content: center;
-  padding-top: 6vh;
+  padding: 24px;
 }
 .admin-login-card {
   width: 100%;
@@ -64,30 +44,32 @@
   border-radius: var(--radius-s);
 }
 
-/* ------------------------------------------------------------------ 面板 */
-.admin-main {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  padding: 20px 22px 24px;
+/* ------------------------------------------------------------ 左右布局 */
+.admin-layout { display: flex; }
+.admin-sidebar { justify-content: space-between; }
+.admin-sidebar-foot {
+  display: flex; flex-direction: column; gap: 8px;
+  padding-top: 12px; border-top: 1px solid var(--border);
 }
-.admin-meta {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
-}
-.admin-identity { font-size: 13px; color: var(--text-2); }
-.admin-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
-.admin-tabs .admin-logout { margin-left: auto; }
-.admin-tab { min-height: 120px; }
+.admin-identity { font-size: 12px; color: var(--text-2); line-height: 1.5; }
+.admin-content { padding: 16px 20px 32px; }
+
+/* 内容区铺满：管理页各 tab 用 .view，但不需要图表的固定高度约束 */
+.admin-content .admin-tab { display: block; }
+.admin-content .admin-tab[hidden] { display: none !important; }
+
+.admin-section { padding: 18px 20px 22px; }
 .admin-toolbar {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  margin-bottom: 12px; font-size: 12px; color: var(--text-2);
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
 }
-.admin-toolbar > span { flex: 1 1 320px; }
+.admin-toolbar-actions { display: flex; align-items: center; gap: 10px; }
+.admin-section-title { margin: 0; font-size: 15px; color: var(--text); font-weight: 600; }
+.admin-section-desc { margin: 8px 0 16px; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+
 .admin-user-form {
   display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
-  padding: 12px; margin-bottom: 12px;
+  padding: 12px; margin-bottom: 14px;
   background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-s);
 }
 .admin-user-form input, .admin-user-form select {
@@ -98,12 +80,12 @@
 .admin-table-wrap { overflow-x: auto; }
 .admin-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .admin-table th, .admin-table td {
-  padding: 8px 10px; text-align: left;
+  padding: 9px 12px; text-align: left;
   border-bottom: 1px solid var(--border);
 }
-.admin-table th { color: var(--text-3); font-weight: 500; }
+.admin-table th { color: var(--text-3); font-weight: 500; background: var(--surface-2); }
 .admin-table td { color: var(--text); }
-.admin-table button { min-height: 28px; padding: 0 9px; font-size: 11.5px; }
+.admin-table button { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
 
 /* -------------------------------------------------------------- 服务控制 */
 .svc-status { margin-bottom: 16px; border: 1px solid var(--border); border-radius: var(--radius-s); overflow: hidden; }

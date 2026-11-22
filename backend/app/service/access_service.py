@@ -187,8 +187,8 @@ class AccessService:
     def module_permissions(self, session: Session, role: str) -> ModulePermissionResponse:
         saved = AccessControlRepository(session).permissions(role)
         items = [
-            ModulePermissionItem(moduleKey=key, allowed=saved.get(key, True))
-            for key, _ in MODULES
+            ModulePermissionItem(moduleKey=key, name=label, allowed=saved.get(key, True))
+            for key, label in MODULES
         ]
         return ModulePermissionResponse(role=role, items=items)  # type: ignore[arg-type]
 

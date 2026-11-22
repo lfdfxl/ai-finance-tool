@@ -198,9 +198,9 @@ function loadModules() {
   var role = el("adminModuleRole").value;
   request("/admin/module-permissions?role=" + encodeURIComponent(role)).then(function (data) {
     state.modules = data.items;
-    var html = '<table class="admin-table"><thead><tr><th>模块</th><th>key</th><th>普通用户可访问</th></tr></thead><tbody>';
+    var html = '<table class="admin-table"><thead><tr><th>模块名称</th><th>普通用户可访问</th></tr></thead><tbody>';
     data.items.forEach(function (item, i) {
-      html += "<tr><td>" + esc(item.moduleKey) + "</td><td>" + esc(item.moduleKey) + "</td><td>"
+      html += "<tr><td>" + esc(item.name || item.moduleKey) + "</td><td>"
         + '<input type="checkbox" data-module-index="' + i + '"'
         + (item.allowed ? " checked" : "") + " /></td></tr>";
     });
@@ -228,9 +228,9 @@ function saveModules() {
 function loadFeatures() {
   request("/admin/feature-flags").then(function (flags) {
     state.features = flags;
-    var html = '<table class="admin-table"><thead><tr><th>功能</th><th>key</th><th>启用</th></tr></thead><tbody>';
+    var html = '<table class="admin-table"><thead><tr><th>功能名称</th><th>启用</th></tr></thead><tbody>';
     flags.forEach(function (f) {
-      html += "<tr><td>" + esc(f.name) + "</td><td>" + esc(f.featureKey) + "</td><td>"
+      html += "<tr><td>" + esc(f.name) + "</td><td>"
         + '<input type="checkbox" data-feature="' + esc(f.featureKey) + '"'
         + (f.enabled ? " checked" : "") + " /></td></tr>";
     });

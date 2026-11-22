@@ -48,6 +48,7 @@ class TestAccessApi:
         assert r.status_code == 200, r.text[:400]
         perm = next(i for i in r.json()["data"]["items"] if i["moduleKey"] == "finance")
         assert perm["allowed"] is False
+        assert perm["name"] == "财报数据", "模块项应带中文展示名供前端统一显示中文"
 
         blocked = client.get("/api/v1/stocks/A_SHARE/600519/finance", params={"periods": 4})
         assert blocked.status_code == 403, blocked.text[:400]

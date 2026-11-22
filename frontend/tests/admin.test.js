@@ -66,3 +66,21 @@ test("admin.js 必须自启动 initAdmin，否则登录表单走原生提交而�
   assert.match(adminJs, /DOMContentLoaded["']?\s*,\s*initAdmin/, "DOM 就绪后绑定 initAdmin");
   assert.match(adminJs, /else\s*\{?\s*initAdmin\(\)/, "DOM 已就绪时直接调用 initAdmin");
 });
+
+test("管理页采用左侧纵向菜单 + 右侧内容区（对齐股票/基金模块）", () => {
+  assert.match(adminHtml, /class="app admin-app"/, "复用主页面 app 布局");
+  assert.match(adminHtml, /id="adminView"[^>]*class="body admin-layout"/, "登录后用左右布局");
+  assert.match(adminHtml, /<aside class="sidebar admin-sidebar">/, "左侧为纵向菜单区");
+  assert.match(adminHtml, /<main class="content admin-content">/, "右侧为内容区");
+  // 四个管理入口是纵向 menu-item，不是横向 chip tab
+  const menuItems = (adminHtml.match(/class="menu-item[^"]*" data-admin-tab=/g) || []).length;
+  assert.equal(menuItems, 4, "四个管理入口应为左侧菜单项");
+  assert.ok(!/class="admin-tabs"/.test(adminHtml), "不应再有旧的横向页签容器");
+});
+
+test("模块权限与功能启停表格描述统一中文", () => {
+  assert.match(adminJs, /<th>模块名称<\/th><th>普通用户可访问<\/th>/, "模块表用中文表头");
+  assert.match(adminJs, /<th>功能名称<\/th><th>启用<\/th>/, "功能表用中文表头");
+  assert.ok(!/<th>key<\/th>/.test(adminJs), "两表都不应再显示英文 key 列");
+  assert.match(adminJs, /esc\(item\.name \|\| item\.moduleKey\)/, "模块列显示中文名");
+});

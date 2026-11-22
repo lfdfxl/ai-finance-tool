@@ -47,6 +47,8 @@ class UserUpdate(BaseModel):
 
 class ModulePermissionItem(BaseModel):
     moduleKey: str
+    #: 中文展示名（前端表格统一显示中文，不暴露英文 key）
+    name: str = ""
     allowed: bool
 
 
