@@ -11,7 +11,8 @@
     ``parts[0]`` 日期、``parts[2]`` 收盘价（与项目 eastmoney.py 的解析一致）。
     指数取**不复权**收盘点位，不需要复权。
 
-合规: 公开网页接口、无需登录，非官方承诺的开放 API，已登记 data_sources。
+合规: 公开网页接口、无需登录，非官方承诺的开放 API。原 data_sources 登记表已停用，
+      来源说明仅保留在文档与代码中，不参与运行时逻辑。
 """
 
 from __future__ import annotations

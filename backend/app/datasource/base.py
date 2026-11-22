@@ -105,13 +105,14 @@ class MarketDataProvider(Protocol):
 
     实现方必须保证：
         1. 不伪造数据。取不到就抛 ``ProviderUnavailableError`` 或返回空列表。
-        2. 声明 ``name`` 与 ``license_note``，供 ``data_sources`` 表登记。
+        2. 声明 ``name`` 与 ``license_note`` 作为来源与许可说明；
+           原 ``data_sources`` 登记表已停用（013 迁移），不依赖它做运行时判断。
         3. 所有数值在返回前已转为 ``Decimal``，禁止 float 外泄。
     """
 
     #: provider 唯一标识，如 ``eastmoney``
     name: str
-    #: 许可/授权说明，写入 data_sources.license_note
+    #: 许可/授权说明（来源合规性说明，运行时不写库）
     license_note: str
 
     def available(self) -> bool:

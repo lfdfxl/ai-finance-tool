@@ -1,16 +1,17 @@
 """股息率 / 股债利差服务。
 
-流程：取股价（不复权）→ 取已实施分红 → 算滚动 12 个月股息率
+流程：取股价（不复权）→ 取已实施分红 → 按报告期归集年度股息率
      → 取国债与 SHIBOR → 对齐到交易日 → 算利差 → 统计与抽稀。
 
-利率是**全市场共享数据**，每次请求都回源要 4~5 秒，因此在进程内做 1 小时缓存。
-缓存只存上游原始序列，不做任何加工，重建成本低，重启失效可以接受。
+慢变数据全部落 SQLite：股价走 ``price_daily``（本地覆盖优先 + 增量补）；
+分红事件长期存 ``dividend_events``，``market_cache.dividend:{code}`` 只保留
+24 小时「已回源」标记；利率在 ``market_cache`` 里做全量积累 + 增量更新。
+进程内不再放可重建的原始序列缓存，重启不影响取数成本。
 """
 
 from __future__ import annotations
 
 import logging
-import time
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -44,6 +45,7 @@ from app.dto.dividend import (
 )
 from app.domain.enums import Adjust, Market
 from app.errors import InvalidParamError, NoDataError
+from app.repository.dividend_event_repo import DividendEventRepository
 from app.repository.market_cache_repo import MarketCacheRepository
 from app.repository.price_daily_repo import PriceDailyRepository
 from app.repository.stock_repo import StockRepository
@@ -51,7 +53,6 @@ from app.service.chart_service import ChartService
 
 logger = logging.getLogger(__name__)
 
-RATE_CACHE_TTL_SECONDS = 3600
 MAX_POINTS = 900
 TENOR_LABELS = TREASURY_LABELS
 
@@ -78,24 +79,6 @@ def _merge_series(base: List[RateSeries], fresh: List[RateSeries]) -> List[RateS
     return out
 
 
-class _RateCache:
-    """进程内利率缓存（TTL 1 小时）。"""
-
-    def __init__(self) -> None:
-        self._data: Optional[Tuple[float, List[RateSeries], List[RateSeries]]] = None
-
-    def get(self) -> Optional[Tuple[List[RateSeries], List[RateSeries]]]:
-        if self._data is None:
-            return None
-        stamp, treasury, shibor = self._data
-        if time.time() - stamp > RATE_CACHE_TTL_SECONDS:
-            return None
-        return treasury, shibor
-
-    def put(self, treasury: List[RateSeries], shibor: List[RateSeries]) -> None:
-        self._data = (time.time(), treasury, shibor)
-
-
 class DividendService:
     """股息率服务。
 
@@ -116,7 +99,6 @@ class DividendService:
         self.dividend_provider = dividend_provider
         self.rate_provider = rate_provider
         self.registry = registry
-        self._cache = _RateCache()
 
     def _load_price(
         self, session: Session, market: str, code: str, start: date, end: date
@@ -225,25 +207,45 @@ class DividendService:
         name = getattr(getattr(chart, "stock", None), "name", None) or code
         return days2, closes2, name, "chart-service"
 
-    def _cached_events(self, session: Session, code: str):
-        """取分红事件：24 小时落库缓存（回源一次 3 秒+，换股票时不该重复付这个代价）。"""
-        repo = MarketCacheRepository(session)
+    def _cached_events(self, session: Session, code: str) -> List[DividendEvent]:
+        """取分红事件：明细长期存 ``dividend_events``，24 小时标记控制是否回源。
+
+        ``market_cache.dividend:{code}`` 仍写完整数组，原因有二：
+          1. 老库的缓存可直接迁移进新表（下面 legacy 分支），不用强制回源；
+          2. 24 小时内明确「已确认无分红」的股票，空数组也是有效结论，
+             不该因为长期表为空就反复打上游。
+        """
+        cache_repo = MarketCacheRepository(session)
+        event_repo = DividendEventRepository(session)
         key = f"dividend:{code}"
-        cached = repo.get(key, 24.0)
+        cached = cache_repo.get(key, 24.0)
+
         if cached is not None:
-            try:
-                return [
-                    DividendEvent(
-                        ex_date=date.fromisoformat(item["ex"]),
-                        per_share=Decimal(item["ps"]),
-                        report_date=date.fromisoformat(item["rp"]),
-                    )
-                    for item in cached
-                ]
-            except (KeyError, ValueError, TypeError):
-                pass  # 缓存结构变了，老老实实回源
+            events = event_repo.load(code)
+            if events:
+                return events
+            # 兼容 012 迁移前的数据：缓存里有明细但长期表还没有
+            if isinstance(cached, list) and cached:
+                try:
+                    legacy = [
+                        DividendEvent(
+                            ex_date=date.fromisoformat(item["ex"]),
+                            per_share=Decimal(item["ps"]),
+                            report_date=date.fromisoformat(item["rp"]),
+                        )
+                        for item in cached
+                    ]
+                    event_repo.upsert(code, legacy)
+                    session.commit()
+                    return legacy
+                except (KeyError, ValueError, TypeError):
+                    pass  # 缓存结构变了，老老实实回源
+            if isinstance(cached, list):
+                return []  # 24 小时内已回源且确认没有分红
+
         events = self.dividend_provider.fetch_events(code)
-        repo.put(key, [
+        event_repo.upsert(code, events)
+        cache_repo.put(key, [
             {"ex": e.ex_date.isoformat(), "ps": str(e.per_share), "rp": e.report_date.isoformat()}
             for e in events
         ])

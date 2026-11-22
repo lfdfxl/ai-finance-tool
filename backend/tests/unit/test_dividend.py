@@ -6,8 +6,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 from app.domain.dividend import (
     DividendEvent,
@@ -18,6 +22,10 @@ from app.domain.dividend import (
     percentile_rank,
     summarize,
 )
+from app.domain.models import Base, DividendEventRow, MarketCache
+from app.repository.dividend_event_repo import DividendEventRepository
+from app.repository.market_cache_repo import MarketCacheRepository
+from app.service.dividend_service import DividendService
 
 # 平安银行真实分红（除息日, 每股, 报告期）
 PX_EVENTS = [
@@ -102,3 +110,61 @@ def test_summarize_ignores_none() -> None:
     assert stats["latest"] == Decimal("2")
     assert stats["average"] == Decimal("2.0000")
     assert stats["min"] == Decimal("1") and stats["max"] == Decimal("3")
+
+
+class FakeDividendProvider:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def fetch_events(self, code: str, limit: int = 40) -> list[DividendEvent]:
+        self.calls += 1
+        return PX_EVENTS
+
+
+def _dividend_session(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'div.db'}")
+    Base.metadata.create_all(engine, tables=[DividendEventRow.__table__, MarketCache.__table__])
+    return sessionmaker(bind=engine)()
+
+
+def test_dividend_event_repo_upsert_keeps_history(tmp_path) -> None:
+    with _dividend_session(tmp_path) as s:
+        repo = DividendEventRepository(s)
+        assert repo.upsert("000001", PX_EVENTS) == len(PX_EVENTS)
+        s.commit()
+        assert repo.load("000001") == PX_EVENTS
+        assert repo.upsert("000001", PX_EVENTS) == 0, "金额没变不应重复写"
+
+        restated = replace(PX_EVENTS[0], per_share=Decimal("0.3000"))
+        assert repo.upsert("000001", [restated]) == 1
+        s.commit()
+        loaded = repo.load("000001")
+        assert len(loaded) == len(PX_EVENTS), "追溯调整不能把历史记录删掉"
+        assert loaded[0].per_share == Decimal("0.3000")
+
+
+def test_dividend_events_long_term_cache_avoids_refetch(tmp_path) -> None:
+    """首次回源写长期表；24 小时内再查只读表，不再打上游。"""
+    provider = FakeDividendProvider()
+    service = DividendService(None, provider, None)  # type: ignore[arg-type]
+    with _dividend_session(tmp_path) as s:
+        assert service._cached_events(s, "000001") == PX_EVENTS
+        assert provider.calls == 1
+        assert len(DividendEventRepository(s).load("000001")) == len(PX_EVENTS)
+        assert service._cached_events(s, "000001") == PX_EVENTS
+        assert provider.calls == 1, "24 小时内不应再次回源"
+
+
+def test_legacy_market_cache_is_backfilled_without_refetch(tmp_path) -> None:
+    """012 迁移前的 market_cache 明细自动回填长期表，不额外请求上游。"""
+    provider = FakeDividendProvider()
+    service = DividendService(None, provider, None)  # type: ignore[arg-type]
+    with _dividend_session(tmp_path) as s:
+        MarketCacheRepository(s).put("dividend:000001", [
+            {"ex": e.ex_date.isoformat(), "ps": str(e.per_share), "rp": e.report_date.isoformat()}
+            for e in PX_EVENTS
+        ])
+        s.commit()
+        assert service._cached_events(s, "000001") == PX_EVENTS
+        assert provider.calls == 0
+        assert len(DividendEventRepository(s).load("000001")) == len(PX_EVENTS)

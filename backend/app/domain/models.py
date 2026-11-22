@@ -1,8 +1,9 @@
 """SQLAlchemy ORM 模型（数据模型定义）。
 
 用途: 定义 stocks / daily_metrics / metrics_coverage / search_histories /
-      valuation_bands_cache / data_sources 六张股票模块表，以及
+      valuation_bands_cache 五张股票模块表，以及
       funds / fund_nav / fund_nav_coverage 三张基金模块表。
+      未使用的 data_sources 已由 013 迁移重命名为 data_sources_disabled 并移除模型。
 模块: domain.models
 作者: WorkBuddy
 创建/更新时间: 2026-09-15
@@ -413,6 +414,33 @@ class MarketCache(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class DividendEventRow(Base):
+    """长期保存的现金分红事件（详见 ``migrations/012_dividend_events.sql``）。
+
+    ``market_cache.dividend:{code}`` 只作 24 小时新鲜度标记，事件明细在本表
+    长期积累、回源 upsert，不删旧记录。
+
+    Attributes:
+        code: 证券代码（6 位）。
+        ex_date: 除息日（ISO 字符串）。
+        report_date: 分红所属报告期（ISO 字符串）。
+        per_share: 每股税前现金分红（十进制字符串）。
+        source: 数据来源标记。
+    """
+
+    __tablename__ = "dividend_events"
+    __table_args__ = (Index("ix_dividend_events_code_ex", "code", "ex_date"),)
+
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    ex_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    report_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    per_share: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="eastmoney:RPT_SHAREBONUS_DET"
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
 class FinanceIndicatorCache(Base):
     """财报指标缓存（东财 F10 主要财务指标的原始记录）。
 
@@ -452,30 +480,6 @@ class IndexDaily(Base):
     close_price: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
 
 
-class DataSource(Base):
-    """数据源登记表（合规档案：来源、授权、启用状态）。
-
-    Attributes:
-        id: 自增主键。
-        name: 数据源名称。
-        type: 类型，``OFFICIAL`` / ``PUBLIC_API`` / ``SAMPLE``。
-        base_url: 基地址。
-        license_note: 授权/许可说明。
-        enabled: 是否启用。
-    """
-
-    __tablename__ = "data_sources"
-    __table_args__ = (UniqueConstraint("name", name="uq_data_sources_name"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(64), nullable=False)
-    type: Mapped[str] = mapped_column(String(32), nullable=False)
-    base_url: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    license_note: Mapped[str] = mapped_column(String(512), nullable=False, default="")
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
-
-
 #: 便于测试与迁移脚本引用
 ALL_TABLES = (
     Stock,
@@ -483,7 +487,6 @@ ALL_TABLES = (
     MetricsCoverage,
     SearchHistory,
     ValuationBandCache,
-    DataSource,
     Fund,
     FundNav,
     FundNavCoverage,
@@ -491,6 +494,7 @@ ALL_TABLES = (
     FundSearchHistory,
     FinanceIndicatorCache,
     MarketCache,
+    DividendEventRow,
     PriceDailyRow,
     IndexDaily,
 )
@@ -502,7 +506,6 @@ __all__ = [
     "MetricsCoverage",
     "SearchHistory",
     "ValuationBandCache",
-    "DataSource",
     "Fund",
     "FundNav",
     "FundNavCoverage",
@@ -510,6 +513,7 @@ __all__ = [
     "FundSearchHistory",
     "FinanceIndicatorCache",
     "MarketCache",
+    "DividendEventRow",
     "PriceDailyRow",
     "IndexDaily",
     "ALL_TABLES",

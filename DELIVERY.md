@@ -1653,6 +1653,33 @@ K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
 浏览器自动化点击这个新菜单时工具层不触发（与之前财报菜单同样的现象），
 需手动点一次验证界面。
 
+### 15.13 缓存盘点与长期历史数据表（2026-11-22）
+
+**各模块缓存现状（实测代码与 SQLite 库 `backend/data/affin.db`）**：
+
+| 模块 | 缓存介质 | 策略 | 是否在用 |
+|---|---|---|---|
+| 股票行情/估值 | `stocks` / `daily_metrics` / `metrics_coverage` / `valuation_bands_cache` + 进程内回源节流 | 日线长期积累，估值带失效重算，节流 15 分钟 | 是 |
+| 财报 | `finance_indicator_cache` | 24h TTL，一次取满 32 期，切档只读本地 | 是 |
+| 股息率与利差 | `price_daily` + `market_cache`（`rates:*` / `price-floor:*` / `dividend:*`） | 股价本地优先增量补；利率全量积累按最新日期增量合并 | 是 |
+| 基金净值/档案/搜索 | `funds` / `fund_nav` / `fund_nav_coverage` / `fund_profiles` / `fund_search_histories` | 净值全历史落库；档案 24h；目录仅内存 1h，命中才落 `funds` | 是 |
+| 指数日线 | `index_daily` | HS300 / CSI500 / GEM 全历史，供慧定投与基准对比 | 是 |
+| 同业对比 | 仅进程内 TTLCache（60s 行情 / 6h 财报 / 1h 成分） | 无 SQLite 表 | 是（非历史数据） |
+| 搜索历史 | `search_histories` / `fund_search_histories` | 保留最近 20 / 10 条 | 是 |
+
+**补建**：分红事件此前只放在 `market_cache.dividend:{code}`，24 小时到期整段覆盖，
+不可结构化查询也不留历史版本。新增 `012_dividend_events.sql` + `DividendEventRepository`，
+按 `(code, ex_date, report_date)` 长期 upsert；`market_cache` 键继续当 24 小时新鲜度标记，
+老缓存首次命中会自动回填新表，**不额外回源**。已加仓储幂等/追溯调整/旧缓存回填单测。
+
+**停用**：`data_sources`（001 建表，003/005/007 写入 6 行种子）全仓库**零读写**，
+仅 `base.py` 等处注释提到「供该表登记」但从未实现。新增 `013_disable_data_sources.sql`
+将其重命名为 `data_sources_disabled`（**保留数据、不删除**），并从 `models.ALL_TABLES`
+移除模型，避免 `create_all` 把它建回来；相关注释同步更正。
+
+**未建表说明**：同业对比的行情是 60 秒级实时数据、基金全量清单是参考目录，
+均不属于「可长期存储的历史时间序列」，暂不建表；如后续需要可再按同样的仓储 + 迁移模式补。
+
 ---
 
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
