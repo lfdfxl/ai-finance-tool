@@ -37,6 +37,7 @@ import { initFundView, showFundView } from "./fund/view.js";
 import { initFinanceView, showFinanceView } from "./finance.js";
 import { initDividendView, showDividendView } from "./dividend.js";
 import { log, logError } from "./logger.js";
+import { initAdmin } from "./admin.js";
 
 (function () {
   "use strict";
@@ -1006,11 +1007,6 @@ import { log, logError } from "./logger.js";
       });
     });
 
-    // 左下角设置按钮为占位
-    el("settingsBtn").addEventListener("click", function () {
-      showAlert("info", "设置功能暂未开放。");
-    });
-
     // 左侧二级菜单中已禁用项
     Array.from(document.querySelectorAll(".menu-item.is-disabled")).forEach(function (item) {
       item.addEventListener("click", function (e) {
@@ -1148,6 +1144,7 @@ import { log, logError } from "./logger.js";
     initFundView();
   initFinanceView();
   initDividendView();
+  initAdmin();
 
     applyQuickRange(3);   // 默认 3 年
     loadHistory();

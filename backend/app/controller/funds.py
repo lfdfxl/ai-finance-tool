@@ -19,7 +19,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Body, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from app.deps import get_container, get_request_id, get_session, Container
+from app.deps import get_container, get_request_id, get_session, Container, require_module
 from app.dto.compare import FundCompareQuery
 from app.dto.dca import DcaBacktestQuery
 from app.dto.fund import FundNavChartQuery, FundSearchHistoryCreate, FundSearchQuery
@@ -150,6 +150,7 @@ def post_fund_search_history(
 def get_fund_profile(
     request: Request,
     code: str,
+    access: None = Depends(require_module("fund-nav", "data_display")),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
@@ -185,6 +186,7 @@ def get_fund_nav_chart(
     navType: str = Query("CUMULATIVE", description="净值口径：CUMULATIVE / UNIT / ADJUSTED"),
     highPercentile: float = Query(0.8, ge=0.5, le=1.0, description="高位分位，默认 0.8"),
     lowPercentile: float = Query(0.2, ge=0.0, le=0.5, description="低位分位，默认 0.2"),
+    access: None = Depends(require_module("fund-nav", "data_display")),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
@@ -234,6 +236,7 @@ def run_dca_backtest(
     request: Request,
     code: str,
     body: DcaBacktestQuery = Body(...),
+    access: None = Depends(require_module("dca", "dca")),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
@@ -274,6 +277,7 @@ def run_dca_backtest(
 def compare_funds(
     request: Request,
     body: FundCompareQuery = Body(...),
+    access: None = Depends(require_module("fund-compare", "fund_compare")),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),

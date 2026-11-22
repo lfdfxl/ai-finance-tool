@@ -37,6 +37,8 @@ class ErrorCode(StrEnum):
     NO_DATA = "NO_DATA"
     DATA_SOURCE_UNAVAILABLE = "DATA_SOURCE_UNAVAILABLE"
     RATE_LIMITED = "RATE_LIMITED"
+    UNAUTHORIZED = "UNAUTHORIZED"
+    FORBIDDEN = "FORBIDDEN"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
@@ -48,6 +50,8 @@ ERROR_HTTP_STATUS: Dict[ErrorCode, int] = {
     ErrorCode.NO_DATA: 404,
     ErrorCode.DATA_SOURCE_UNAVAILABLE: 503,
     ErrorCode.RATE_LIMITED: 429,
+    ErrorCode.UNAUTHORIZED: 401,
+    ErrorCode.FORBIDDEN: 403,
     ErrorCode.INTERNAL_ERROR: 500,
 }
 
@@ -105,6 +109,20 @@ class RateLimitedError(AppError):
 
     def __init__(self, message: str = "当前请求过于频繁，请稍后重试", detail: Optional[Any] = None) -> None:
         super().__init__(ErrorCode.RATE_LIMITED, message, detail)
+
+
+class UnauthorizedError(AppError):
+    """未登录或凭证无效。"""
+
+    def __init__(self, message: str = "请先登录管理员账号", detail: Optional[Any] = None) -> None:
+        super().__init__(ErrorCode.UNAUTHORIZED, message, detail)
+
+
+class ForbiddenError(AppError):
+    """已登录但无权限，或模块/功能被停用。"""
+
+    def __init__(self, message: str = "没有访问权限", detail: Optional[Any] = None) -> None:
+        super().__init__(ErrorCode.FORBIDDEN, message, detail)
 
 
 def _request_id(request: Request) -> str:

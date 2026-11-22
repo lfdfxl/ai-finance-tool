@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO")
     allow_sample_data: bool = Field(default=True)
     cors_allow_origins: str = Field(default="*")
+    # AI 分析分支：管理员登录与权限控制。部署时务必用 .env 覆盖下面三个默认值。
+    auth_secret_key: str = Field(default="dev-only-change-me")
+    admin_username: str = Field(default="admin")
+    admin_initial_password: str = Field(default="Admin@123456")
 
     @field_validator("log_level")
     @classmethod

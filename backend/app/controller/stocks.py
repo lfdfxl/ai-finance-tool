@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy.orm import Session
 
-from app.deps import Container, get_container, get_request_id, get_session
+from app.deps import Container, get_container, get_request_id, get_session, require_module
 from app.domain.enums import Adjust, BandMethod, Market, Metric
 from app.dto.chart import ValuationChartQuery
 from app.dto.dividend import DividendQuery
@@ -128,6 +128,7 @@ def peer_compare(
         max_length=120,
         description="逗号分隔的 A 股代码，2~6 只，如 600519,000858,600809",
     ),
+    access: None = Depends(require_module("peer-compare", "peer_compare")),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
 ) -> Dict[str, Any]:
@@ -189,6 +190,7 @@ def get_valuation_chart(
     highPercentile: float = Query(0.75, ge=0.5, le=1.0, description="高分位，默认 0.75"),
     lowPercentile: float = Query(0.25, ge=0.0, le=0.5, description="低分位，默认 0.25"),
     tzOffsetMinutes: int = Query(480, ge=-720, le=840, description="客户端时区相对 UTC 的偏移分钟数"),
+    access: None = Depends(require_module("valuation-chart", "data_display")),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
@@ -276,6 +278,7 @@ def get_finance(
         description="取最近多少期；页面档位 4/8/12/16/20/24/28/32",
     ),
     force: bool = Query(False, description="忽略缓存强制回源"),
+    access: None = Depends(require_module("finance", "finance")),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),
@@ -308,6 +311,7 @@ def get_dividend_yield(
     code: str = Path(..., description="证券代码：A 股 6 位"),
     years: int = Query(3, ge=1, le=10, description="回看年数 1~10"),
     tenor: str = Query("10Y", description="利差用的国债期限：2Y / 5Y / 10Y / 30Y"),
+    access: None = Depends(require_module("dividend", "dividend")),
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
     request_id: str = Depends(get_request_id),

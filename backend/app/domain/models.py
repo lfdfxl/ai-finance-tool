@@ -414,6 +414,49 @@ class MarketCache(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class UserRow(Base):
+    """管理员 / 一般用户账号（密码只存 PBKDF2 哈希）。"""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="USER")
+    display_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class RoleModulePermissionRow(Base):
+    """角色对模块的访问授权（只存显式改动，未配置默认允许）。"""
+
+    __tablename__ = "role_module_permissions"
+
+    role: Mapped[str] = mapped_column(String(16), primary_key=True)
+    module_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class FeatureFlagRow(Base):
+    """功能启停开关（全局，按 feature_key 唯一）。"""
+
+    __tablename__ = "feature_flags"
+
+    feature_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
 class DividendEventRow(Base):
     """长期保存的现金分红事件（详见 ``migrations/012_dividend_events.sql``）。
 
@@ -495,6 +538,9 @@ ALL_TABLES = (
     FinanceIndicatorCache,
     MarketCache,
     DividendEventRow,
+    UserRow,
+    RoleModulePermissionRow,
+    FeatureFlagRow,
     PriceDailyRow,
     IndexDaily,
 )
@@ -514,6 +560,9 @@ __all__ = [
     "FinanceIndicatorCache",
     "MarketCache",
     "DividendEventRow",
+    "UserRow",
+    "RoleModulePermissionRow",
+    "FeatureFlagRow",
     "PriceDailyRow",
     "IndexDaily",
     "ALL_TABLES",

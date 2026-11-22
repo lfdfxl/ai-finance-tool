@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import PROJECT_ROOT, get_settings
+from app.controller import access as access_controller
 from app.controller import funds as funds_controller
 from app.controller import history as history_controller
 from app.controller import stocks as stocks_controller
@@ -57,6 +58,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("数据库迁移完成 applied=%d", applied)
 
     app.state.container = Container(settings)
+    # 初始管理员：密码来自 .env，幂等创建；普通用户不需要登录即可看展示页
+    with app.state.container.db.session() as session:
+        app.state.container.access_service.ensure_bootstrap_admin(session)
     logger.info(
         "数据源链=%s 历史保留=%d",
         [p.name for p in app.state.container.registry.providers()],
@@ -101,12 +105,13 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=False,      # 不做登录，无需携带凭证
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Request-Id"],
+        allow_headers=["Content-Type", "X-Request-Id", "Authorization"],
         expose_headers=["X-Request-Id"],
     )
 
     register_exception_handlers(app)
 
+    app.include_router(access_controller.router)
     app.include_router(stocks_controller.router)
     app.include_router(history_controller.router)
     app.include_router(funds_controller.router)

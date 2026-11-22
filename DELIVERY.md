@@ -1680,6 +1680,36 @@ K线主机不可用，尝试下一个候选 host=2.push2his.eastmoney.com
 **未建表说明**：同业对比的行情是 60 秒级实时数据、基金全量清单是参考目录，
 均不属于「可长期存储的历史时间序列」，暂不建表；如后续需要可再按同样的仓储 + 迁移模式补。
 
+### 15.14 AI 分析分支 · 管理员与普通用户（2026-11-22）
+
+分支名 `ai-analysis`，从 `main` 的 `0001a95` 切出，**当前仅在该分支开发测试，未合并 main**。
+
+**访问模型**：普通用户无需登录，直接查看已有数据展示页；管理员用账号密码登录后才出现设置入口。
+令牌用 HMAC-SHA256 签名、8 小时有效，只存浏览器 `sessionStorage`（关闭标签页即失效），
+口令用 PBKDF2-SHA256（20 万次迭代）存哈希，不存明文。
+
+- 初始管理员：`.env` 的 `ADMIN_USERNAME` / `ADMIN_INITIAL_PASSWORD` 可覆盖，
+  默认 `admin` / `Admin@123456`；服务启动时幂等创建，**部署时务必改密码与 `AUTH_SECRET_KEY`**。
+- 新表（迁移 `014_access_control.sql`）：`users`、`role_module_permissions`、`feature_flags`。
+- 接口：
+  - `POST /api/v1/auth/login`、`GET /api/v1/auth/me`；
+  - `GET /api/v1/access/effective`（匿名可读，前端据此隐藏无权模块与已停功能）；
+  - `GET/POST/PATCH/DELETE /api/v1/admin/users`；
+  - `GET/PUT /api/v1/admin/module-permissions`；
+  - `GET /api/v1/admin/feature-flags`、`PUT /api/v1/admin/feature-flags/{key}`。
+  管理接口一律 `Bearer` 令牌 + ADMIN 角色校验，普通用户令牌也会被 403 拒绝。
+
+**普通用户设置彻底关闭**：HTML 里 `#settingsBtn` 默认 `hidden`，旧「设置暂未开放」占位逻辑已删除；
+只有管理员登录后才会显示设置按钮。前端隐藏只是体验层，后端数据接口还挂了
+`require_module()` 依赖：普通用户模块被关、或功能开关被停时，接口直接 403，
+不是仅靠前端藏按钮。管理员停用当前激活模块时，前端自动切到第一个可见模块。
+
+**管理员设置三项**：用户管理（新建/改名/换角色/启停/改密/删除，禁止删除或降级最后一个管理员）、
+模块访问权限（按角色，默认全开）、功能启停（默认 6 项全开）。
+
+**验证**：后端 440 passed、前端 184 passed；真实 HTTP 实测 anonymous 为 USER 角色，
+管理员登录成功，普通用户访问管理接口 401/403，关模块与关功能分别返回 403，恢复后配置回正。
+
 ---
 
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。

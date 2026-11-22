@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Iterator, Optional
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -24,6 +24,7 @@ from app.datasource.index import IndexDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
 from app.db.session import Database
+from app.service.access_service import AccessService
 from app.service.chart_service import ChartService
 from app.service.compare_service import FundCompareService
 from app.service.dca_service import DcaService
@@ -64,6 +65,7 @@ class Container:
         self.settings = settings or get_settings()
         self.db = database or Database(self.settings)
         self.registry = registry or ProviderRegistry(self.settings)
+        self.access_service = AccessService(self.settings)
         self.search_service = SearchService(self.registry)
         self.history_service = SearchHistoryService(self.settings.search_history_limit)
         self.chart_service = ChartService(self.registry, self.settings)
@@ -153,3 +155,28 @@ def get_session(request: Request) -> Iterator[Session]:
 def get_request_id(request: Request) -> str:
     """取出当前请求的 requestId。"""
     return getattr(request.state, "request_id", "-")
+
+
+def bearer_token(request: Request) -> Optional[str]:
+    """取出 Bearer 令牌；普通用户不传令牌时按 USER 角色处理。"""
+    header = request.headers.get("Authorization", "")
+    if header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return None
+
+
+def require_module(module_key: str, feature_key: Optional[str] = None):
+    """生成模块/功能访问校验依赖，挂到数据接口上。
+
+    管理员凭令牌可绕过模块权限；功能开关对所有人一致（含管理员），
+    避免管理员在后台关掉某功能后自己还能继续调用，造成口径不一致。
+    """
+
+    def _check(request: Request, session: Session = Depends(get_session)) -> None:
+        svc = request.app.state.container.access_service
+        user = svc.current(session, bearer_token(request))
+        svc.check_access(session, user.role if user else "USER", module_key)
+        if feature_key:
+            svc.check_feature(session, feature_key)
+
+    return _check
