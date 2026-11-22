@@ -19,6 +19,7 @@ from app.dto.access import (
 )
 from app.errors import ForbiddenError, InvalidParamError, UnauthorizedError
 from app.repository.access_repo import AccessControlRepository, UserRepository
+from app.repository.vip_repo import VipUserRepository
 from app.util.security import (
     TOKEN_TTL_SECONDS,
     decode_token,
@@ -99,6 +100,10 @@ class AccessService:
         claims = decode_token(token, self.settings.auth_secret_key)
         if claims is None:
             return None
+        # VIP 令牌与管理员令牌的 uid 各自在自己的表里自增，数字会重复。
+        # 必须靠 typ 先把两条链路分开，否则 VIP 的 uid=1 会被当成 users 表里的 1 号账号。
+        if claims.get("typ") == "vip":
+            return None
         row = UserRepository(session).get(int(claims.get("uid", 0)))
         if row is None or not row.enabled or row.role != claims.get("role"):
             return None
@@ -130,6 +135,9 @@ class AccessService:
         repo = UserRepository(session)
         if repo.get_by_username(username) is not None:
             raise InvalidParamError("账号已存在")
+        if VipUserRepository(session).get_by_username(username) is not None:
+            # VIP 与管理员分表存放，同名会让"登录先查哪张表"变得含糊，禁止重名
+            raise InvalidParamError("该账号名已被 VIP 用户占用，请换一个")
         if role not in ("ADMIN", "USER"):
             raise InvalidParamError("角色只能是 ADMIN 或 USER")
         row = repo.add(UserRow(

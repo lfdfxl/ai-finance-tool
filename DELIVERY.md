@@ -1754,6 +1754,152 @@ WMI 创建进程的父进程是 `wmiprvse.exe`（系统服务），不在 admin 
 登录后可读写；服务控制触发重启后等待 20 秒双端口仍健康，`logs/service-control.log`
 记录 `task restarted OK`。
 
+### 15.15 VIP 用户组 · AI 应用配额与模型范围（2026-11-22）
+
+**需求**：新增 VIP 用户组，登录后可调用后续开发的 AI 应用；管理员能管理并限制每个 VIP 的
+**调用次数**与**调用模型范围**，并看到**实时统计**；VIP 与管理员账号必须**分表隔离**，
+避免注入类攻击跨表取数。
+
+**四张新表（迁移 `015_vip_ai.sql`）**
+
+| 表 | 作用 | 关键点 |
+|---|---|---|
+| `vip_users` | VIP 账号 | 独立于 `users`；`quota_total` / `quota_daily`（-1=不限）、`quota_used` |
+| `vip_models` | 模型白名单 | 预置 deepseek-chat / qwen-plus / glm-4-flash，可启停 |
+| `vip_user_models` | 用户→模型授权 | 未配置任何行 = 采用全部启用模型 |
+| `vip_ai_calls` | 调用流水 | 实时统计的唯一数据来源，含成功/失败、耗时、字数 |
+
+**隔离机制（四道）**
+
+1. **物理分表**：`users` 只存 ADMIN/USER，`vip_users` 只存 VIP，两条链路查不同的表，
+   代码里没有任何一处 `users ⋈ vip_users` 的 join，注入也拼不出跨表结果。
+2. **令牌打标**：VIP 令牌 claims 带 `typ=vip`。`AccessService.current()` 见到 `typ=vip`
+   直接返回 None —— 这一点是必须的：两张表 id 都从 1 自增，若不区分，VIP 的 uid=1
+   会被当成 `users` 表里的 1 号管理员。
+3. **路由分挂**：VIP 自助接口（`/api/v1/vip/*`）双端口挂载（VIP 就在 8848 用 AI）；
+   管理员 VIP 管理接口（`/api/v1/admin/vip-*`）**只在 8849 挂载**，8848 上直接 404。
+4. **参数化 + 白名单**：所有 SQL 走 SQLAlchemy 绑定参数，仓库层不拼接输入；
+   账号名限 `^[A-Za-z0-9_.@-]{2,64}$`，用户名两张表互斥重名，模型 key 必须先存在于
+   `vip_models`，任意字符串（如 `../etc/passwd`、`' OR 1=1--`）在 DTO 或业务层即被拒。
+
+**配额口径与扣减**
+
+- 累计额度 `quota_total`、每日额度 `quota_daily` 两个维度同时生效，`-1` 表示不限。
+- 扣减用条件 UPDATE 一次完成「判断是否超额 + 加一」，并发请求不会同时通过校验：
+  `UPDATE vip_users SET quota_used = quota_used + 1 WHERE id=? AND (quota_total < 0 OR quota_used < quota_total)`。
+- **只有成功调用才计数**：上游异常时回退 `quota_used` 并记一条 `ERROR` 流水，
+  用户不会为失败调用白扣次数；上游未配置时直接提示且不扣次数。
+- 每日额度按**本地自然日**重置（东八区 0 点），不是 UTC 0 点。
+
+**实时统计**：`vip_ai_calls` 聚合出「累计已用 / 今日已用 / 剩余」，管理页 VIP 面板
+**每 5 秒自动刷新**（正在编辑配额或模型范围时暂停刷新，避免打断输入）；点「明细」可看
+最近 20 条流水（模型、成功/失败、耗时、问题与回复字数、错误原因）。
+
+**接口**
+
+- VIP 自助（双端口）：`POST /api/v1/vip/auth/login`、`GET /api/v1/vip/auth/me`、
+  `GET /api/v1/vip/usage`、`POST /api/v1/vip/ai/chat`
+- 管理员（仅 8849）：`GET/POST /api/v1/admin/vip-users`、
+  `PATCH/DELETE /api/v1/admin/vip-users/{id}`、`PUT .../quota`、`PUT .../models`、
+  `GET .../usage`、`GET /api/v1/admin/vip-models`、`PUT /api/v1/admin/vip-models/{key}`
+
+**页面**
+
+- 8848 顶栏新增「AI 助手 VIP」按钮 —— 右侧抽屉，未登录显示 VIP 登录框；登录后显示
+  剩余次数、模型下拉（只列已授权模型）、对话区。未配置上游时显示提示并禁用发送。
+- 8849 左侧菜单新增「VIP 用户」：新建（账号/密码/显示名/累计/每日/备注）、配额编辑、
+  模型范围勾选、启停、重置密码、删除、调用明细。
+- 令牌分别存 `affin.vipToken` 与 `affin.adminToken`，互不覆盖。
+
+**上游配置**：自 2026-11-22 起**不再走 .env**，改为管理后台 8849「模型配置」维护
+（厂商 / BaseURL / API Key / 模型 / 思考强度），密钥加密入库，详见 §15.16。
+`.env` 只剩 `VIP_DEFAULT_QUOTA_TOTAL` / `VIP_DEFAULT_QUOTA_DAILY` / `AI_UPSTREAM_TIMEOUT_SECONDS`
+三个非敏感默认值。功能开关 `ai_app` 仍在功能启停页，停用后 VIP 提问 403 且不扣次数。
+
+**验证**：后端 475 passed（新增 VIP 集成 17 例 + 网关单测 7 例）、前端 201 passed；
+真实 HTTP 冒烟 11 组全过（建号→登录→8848 上管理接口 404→VIP 令牌访问管理接口 401→
+未配置不扣次数→未授权模型 403→改配额/范围→删除）；
+浏览器实测（Edge headless + CDP）——管理页登录后 VIP 表格与配额回填正常、
+普通页抽屉打开→VIP 登录→额度与模型正确→未配置提示与禁用发送→关闭遮罩收起。
+
+### 15.16 管理员配置大模型厂商（内置国内厂商 / 自定义 / 本地部署，2026-11-22）
+
+**需求**：管理员选择厂商后填模型名、密钥与高级参数（思考强度、上下文长度默认 128k）即可直接调用；
+除内置厂商外，支持任意 OpenAI 兼容的自定义厂商与本地部署（Ollama / vLLM / LM Studio）。
+
+**表结构（迁移 `016_ai_providers.sql`）**
+
+| 表 | 变化 | 说明 |
+|---|---|---|
+| `ai_providers`（新） | vendor / name / base_url / api_key_enc / api_key_hint / enabled / is_local / timeout_seconds | 一个"厂商配置"= 一套地址+密钥+超时；同厂商可建多条（多账号、多区域） |
+| `vip_models`（扩展） | + provider_id / upstream_model / context_window / reasoning / temperature / max_tokens / is_default | 模型挂在厂商下；`model_key` 是授权标识，`upstream_model` 是真实模型名 |
+
+> 015 里预置的 3 个无厂商归属的占位模型在本迁移中清除（无法调用，且本分支尚未产生 VIP 数据）。
+
+**内置厂商预设**（`domain/ai_vendors.py`，均为公开的 OpenAI 兼容根地址）
+
+| 厂商 | BaseURL | 思考强度风格 |
+|---|---|---|
+| 阿里云百炼（通义千问） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | qwen |
+| 腾讯混元（TokenHub） | `https://api.hunyuan.cloud.tencent.com/v1` | openai |
+| DeepSeek | `https://api.deepseek.com/v1` | openai |
+| 字节跳动 · 火山方舟 | `https://ark.cn-beijing.volces.com/api/v3` | ark |
+| 硅基流动 SiliconFlow | `https://api.siliconflow.cn/v1` | qwen |
+| 智谱 BigModel | `https://open.bigmodel.cn/api/paas/v4` | openai |
+| 月之暗面 Kimi | `https://api.moonshot.cn/v1` | openai |
+| MiniMax | `https://api.minimax.chat/v1` | openai |
+| OpenAI（官方/中转） | `https://api.openai.com/v1` | openai |
+| 自定义（OpenAI 兼容） | 管理员自填 | openai |
+| 本地部署 | `http://127.0.0.1:11434/v1`（Ollama） | openai |
+
+选厂商会自动填 BaseURL 与名称、按厂商勾选「本地部署」，并给出该厂商的提示与常见模型；
+BaseURL 允许改写，因此自建网关、中转、内网服务同样可用。
+
+**密钥安全**
+
+- 入库前加密：`secretbox.encrypt_secret`（HMAC-SHA256 派生密钥 + CTR 风格 keystream + HMAC-SHA256 校验），
+  密文格式 `v1$nonce$cipher$tag`；库文件单独泄露不会直接暴露 Key；
+- 出参只给末四位（`••••1234`）与 `hasApiKey`，任何接口都不回显明文；
+- 更新配置时 `apiKey` 传空字符串 = 沿用原密钥（改超时不用重填）；
+- `AUTH_SECRET_KEY` 变更后密文不可解，调用时明确提示"请重新填写 API Key"，且**不扣次数**；
+- 前端密钥框为 `password` 类型，不写 localStorage/sessionStorage。
+
+**思考强度与高级参数**
+
+`off / low / medium / high` 按厂商风格翻译（`AiGateway.build_payload`，有单测）：
+
+- qwen 风格（阿里百炼、硅基流动）：`enable_thinking=true` + `thinking_budget`（1024/4096/8192）；
+- ark 风格（火山方舟）：`thinking={"type":"enabled","budget_tokens":N}`；
+- openai 风格（DeepSeek/混元/自建/本地）：`reasoning_effort=low|medium|high`；
+- `off` 时**不发送任何思考参数**，避免给不支持该参数的厂商造成 400。
+
+上下文长度仅作裁剪依据，不发给上游：按 `len*0.7` 估 token，保留 system 与最近消息，
+预算 = 窗口 × 75%（预留输出）。温度与最大输出为空/0 时不发送。
+
+**模型目录**
+
+- 「从厂商拉取模型」调 `GET {base}/models`，勾选后批量导入；已存在的置灰标注；
+- 同名模型（如 `qwen-plus` 同时存在于百炼与硅基流动）用 `qwen-plus#<providerId>` 作授权标识，
+  `upstream_model` 保持原名，调用时仍发原名；
+- 表格内可直接改上下文 / 思考强度 / 最大输出 / 默认模型（change 即 PATCH 保存）；
+- 同一厂商只保留一个默认模型；VIP 不指定模型时优先用默认模型；
+- 删除厂商级联删除其模型与 `vip_user_models` 授权，避免"授权了但调不了"的幻觉。
+
+**接口（全部仅 8849）**
+
+`GET /api/v1/admin/ai-vendors`、`GET/POST /admin/ai-providers`、
+`PATCH/DELETE /admin/ai-providers/{id}`、`POST /admin/ai-providers/test`、
+`GET /admin/ai-providers/{id}/remote-models`、`GET/POST /admin/ai-models`、
+`POST /admin/ai-models/batch`、`PATCH/DELETE /admin/ai-models/{key}`。
+测试连接可测"还没保存的表单"（传 baseUrl+apiKey），也可测已存配置（传 providerId 复用密钥）。
+
+**验证**：后端 523 passed（新增厂商接口 13 例、网关参数/裁剪 23 例、密钥加密 8 例）、前端 208 passed。
+真实 HTTP 端到端（本地 mock OpenAI 服务）：建自定义厂商 → 测试连接（mock 收到 `Bearer` 密钥）→
+拉取 2 个模型 → 批量导入 → 设 `reasoning=high`/`maxTokens`/`temperature` → VIP 授权并提问 →
+mock 收到 `model=mock-chat`、`reasoning_effort=high`、`max_tokens=1024`、`temperature=0.2`，配额 5→4；
+本地部署（空密钥）连接测试通过。浏览器实测（Edge+CDP）：厂商表格/密钥末四位、模型表回填、
+表格内改上下文与思考强度即时落库、拉取列表"已存在"标记、选厂商自动填 BaseURL、切本地部署自动勾选并填 11434。
+
 ---
 
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。

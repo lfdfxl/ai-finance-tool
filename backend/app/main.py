@@ -27,10 +27,13 @@ from fastapi.staticfiles import StaticFiles
 from app.config import PROJECT_ROOT, get_settings
 from app.controller import access as access_controller
 from app.controller import access_public as access_public_controller
+from app.controller import ai_admin as ai_admin_controller
 from app.controller import funds as funds_controller
 from app.controller import history as history_controller
 from app.controller import service_control as service_control_controller
 from app.controller import stocks as stocks_controller
+from app.controller import vip_admin as vip_admin_controller
+from app.controller import vip_public as vip_public_controller
 from app.deps import Container
 from app.errors import ErrorCode, register_exception_handlers
 from app.logging_conf import RequestIdMiddleware, setup_logging
@@ -124,10 +127,16 @@ def create_app() -> FastAPI:
     # 只读的当前配置两种模式都挂载（普通页据此隐藏被关掉的菜单）。
     app.include_router(access_public_controller.router)
 
+    # VIP 自助接口也两种模式都挂载：VIP 用户是在 8848 普通页上使用 AI 应用的。
+    # 该组只认 typ=vip 的令牌，且只读写自己的数据，不提供任何管理动作。
+    app.include_router(vip_public_controller.router)
+
     # 管理接口整组只挂载到管理端口；普通端口 8848 上这些路径根本不存在（404），
     # 从路由层面杜绝越权，而不是仅靠前端隐藏或令牌判断。
     if access_mode == "admin":
         app.include_router(access_controller.router)
+        app.include_router(vip_admin_controller.router)
+        app.include_router(ai_admin_controller.router)
         app.include_router(service_control_controller.router)
 
     app.include_router(stocks_controller.router)

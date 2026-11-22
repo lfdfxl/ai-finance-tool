@@ -34,6 +34,9 @@ from app.service.fund_service import FundService
 from app.service.history_service import SearchHistoryService
 from app.service.peer_service import PeerService
 from app.service.search_service import SearchService
+from app.service.ai_gateway import AiGateway
+from app.service.ai_provider_service import AiProviderService
+from app.service.vip_service import VipService
 
 
 class Container:
@@ -66,6 +69,9 @@ class Container:
         self.db = database or Database(self.settings)
         self.registry = registry or ProviderRegistry(self.settings)
         self.access_service = AccessService(self.settings)
+        self.ai_gateway = AiGateway(timeout=self.settings.ai_upstream_timeout_seconds)
+        self.ai_provider_service = AiProviderService(self.settings, self.ai_gateway)
+        self.vip_service = VipService(self.settings, self.ai_gateway, self.ai_provider_service)
         self.search_service = SearchService(self.registry)
         self.history_service = SearchHistoryService(self.settings.search_history_limit)
         self.chart_service = ChartService(self.registry, self.settings)
@@ -105,6 +111,7 @@ class Container:
     def close(self) -> None:
         """释放资源。"""
         self.registry.close()
+        self.ai_gateway.close()
         self.peer_provider.close()
         self.fund_provider.close()
         self.index_provider.close()

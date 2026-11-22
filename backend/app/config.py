@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     # 双端口隔离：public=8848 普通用户只读页，admin=8849 管理页。
     # 由启动脚本按实例注入 ACCESS_MODE；应用据此拦截管理接口、选择首页。
     access_mode: str = Field(default="public")
+    # VIP 用户组：默认配额（-1 表示不限）。管理员可在管理后台逐个调整。
+    vip_default_quota_total: int = Field(default=200, ge=-1, le=1_000_000)
+    vip_default_quota_daily: int = Field(default=50, ge=-1, le=100_000)
+    # AI 上游：具体厂商（地址、密钥、模型）在管理后台「模型配置」里维护并加密入库，
+    # 这里只留一个默认超时，供新建厂商配置时预填。密钥永不进环境变量导出到前端。
+    ai_upstream_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
 
     @field_validator("access_mode")
     @classmethod

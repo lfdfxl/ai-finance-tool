@@ -1193,3 +1193,84 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 .admin-table th { color: var(--text-3); font-weight: 500; }
 .admin-table td { color: var(--text); }
 .admin-table button { min-height: 28px; padding: 0 9px; font-size: 11.5px; }
+
+/* ======================================================================
+   VIP AI 助手（8848 普通页右侧抽屉）
+   仅 VIP 登录后可用；样式与 .card 体系一致，深浅色都跟主题变量走。
+   ====================================================================== */
+.topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.ai-entry { display: inline-flex; align-items: center; gap: 6px; }
+.ai-entry-tag {
+  font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px;
+  background: var(--primary); color: #fff; font-weight: 600;
+}
+
+.ai-mask { position: fixed; inset: 0; z-index: 110; background: rgba(15, 23, 32, .38); }
+.ai-mask[hidden] { display: none !important; }
+
+.ai-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 120;
+  width: 440px; max-width: 94vw;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 16px 18px 18px;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 24px rgba(15, 23, 32, .12);
+}
+.ai-drawer[hidden] { display: none !important; }
+
+.ai-drawer-head { display: flex; align-items: center; justify-content: space-between; }
+.ai-drawer-title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
+
+.ai-login { display: flex; flex-direction: column; gap: 12px; }
+.ai-login label { font-size: 12px; color: var(--text-2); }
+.ai-login label input {
+  display: block; width: 100%; margin-top: 6px;
+  padding: 9px 10px; font-size: 13px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.ai-hint { margin: 0; font-size: 12px; line-height: 1.65; color: var(--text-2); }
+
+.ai-panel { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.ai-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ai-usage { font-size: 12px; color: var(--text-2); }
+.ai-model-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.ai-model-row select {
+  flex: 1; height: 30px; padding: 0 8px; font-size: 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface-2); color: var(--text);
+}
+.ai-config-hint {
+  margin: 0; padding: 8px 10px; font-size: 12px; line-height: 1.6;
+  color: var(--text-2); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+}
+.ai-messages {
+  flex: 1; min-height: 120px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 10px; background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+}
+.ai-empty { margin: 0; font-size: 12px; line-height: 1.7; color: var(--text-3); }
+.ai-msg { max-width: 92%; }
+.ai-msg p {
+  margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.7;
+  white-space: pre-wrap; word-break: break-word; border-radius: var(--radius-s);
+}
+.ai-msg--user { align-self: flex-end; }
+.ai-msg--user p { background: var(--primary); color: #fff; }
+.ai-msg--assistant { align-self: flex-start; }
+.ai-msg--assistant p {
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border);
+}
+.ai-ask { display: flex; gap: 8px; align-items: flex-end; }
+.ai-ask textarea {
+  flex: 1; resize: vertical; min-height: 62px;
+  padding: 8px 10px; font-size: 12.5px; line-height: 1.6;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text); font-family: inherit;
+}
+.ai-ask .btn-primary { min-height: 34px; }
+.ai-ask .btn-primary:disabled { opacity: .5; cursor: not-allowed; }

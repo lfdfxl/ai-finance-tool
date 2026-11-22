@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI金融数据工具 · 管理后台</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261122d" />
-  <link rel="stylesheet" href="/assets/admin.css?v=20261122b" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261122f" />
+  <link rel="stylesheet" href="/assets/admin.css?v=20261122d" />
 </head>
 <body>
   <div class="app admin-app">
@@ -41,6 +41,12 @@
           <button class="menu-item is-active" data-admin-tab="users" type="button">
             <span class="menu-dot"></span>用户管理
           </button>
+          <button class="menu-item" data-admin-tab="vip" type="button">
+            <span class="menu-dot"></span>VIP 用户
+          </button>
+          <button class="menu-item" data-admin-tab="ai" type="button">
+            <span class="menu-dot"></span>模型配置
+          </button>
           <button class="menu-item" data-admin-tab="modules" type="button">
             <span class="menu-dot"></span>模块访问权限
           </button>
@@ -74,6 +80,147 @@
               <button id="newUserCancel" class="chip" type="button">取消</button>
             </div>
             <div id="adminUserTable" class="admin-table-wrap"></div>
+          </div>
+        </section>
+
+        <section id="adminTabVip" class="view admin-tab" hidden>
+          <div class="card admin-section">
+            <div class="admin-toolbar">
+              <h2 class="admin-section-title">VIP 用户（AI 应用调用方）</h2>
+              <div class="admin-toolbar-actions">
+                <span id="vipAutoHint" class="admin-live-hint">统计每 5 秒自动刷新</span>
+                <button id="vipRefresh" class="chip" type="button">立即刷新</button>
+                <button id="vipUserAdd" class="btn-primary" type="button">+ 新建 VIP</button>
+              </div>
+            </div>
+            <p class="admin-section-desc">
+              VIP 账号独立存放于 vip_users 表，与管理员账号物理隔离；登录后只能在普通页面（8848）调用 AI 应用。
+              累计次数为「总共可用多少次」，每日次数为「每天最多多少次」，填 -1 表示不限。
+            </p>
+
+            <div id="vipUserForm" class="admin-user-form" hidden>
+              <input id="vipNewUsername" type="text" placeholder="账号（字母数字 _ . @ -）" />
+              <input id="vipNewPassword" type="password" placeholder="密码（至少 8 位）" />
+              <input id="vipNewDisplayName" type="text" placeholder="显示名称" />
+              <input id="vipNewQuotaTotal" type="number" min="-1" step="1" placeholder="累计次数，-1 不限" />
+              <input id="vipNewQuotaDaily" type="number" min="-1" step="1" placeholder="每日次数，-1 不限" />
+              <input id="vipNewNote" type="text" placeholder="备注（可选）" />
+              <button id="vipNewSave" class="btn-primary" type="button">保存</button>
+              <button id="vipNewCancel" class="chip" type="button">取消</button>
+            </div>
+
+            <!-- 配额快捷编辑：点表格里的「配额」展开，避免弹窗打断实时统计 -->
+            <div id="vipQuotaEditor" class="admin-user-form" hidden>
+              <strong id="vipQuotaWho" class="admin-editor-title"></strong>
+              <label class="admin-inline-field">累计次数
+                <input id="vipQuotaTotal" type="number" min="-1" step="1" />
+              </label>
+              <label class="admin-inline-field">每日次数
+                <input id="vipQuotaDaily" type="number" min="-1" step="1" />
+              </label>
+              <label class="admin-inline-field admin-inline-check">
+                <input id="vipQuotaReset" type="checkbox" />已用次数清零
+              </label>
+              <button id="vipQuotaSave" class="btn-primary" type="button">保存配额</button>
+              <button id="vipQuotaCancel" class="chip" type="button">取消</button>
+            </div>
+
+            <!-- 模型范围编辑：勾选即授权，不勾即收回 -->
+            <div id="vipModelEditor" class="admin-user-form admin-model-editor" hidden>
+              <strong id="vipModelWho" class="admin-editor-title"></strong>
+              <div id="vipModelBox" class="admin-model-list"></div>
+              <button id="vipModelSave" class="btn-primary" type="button">保存模型范围</button>
+              <button id="vipModelCancel" class="chip" type="button">取消</button>
+            </div>
+
+            <div id="vipUserTable" class="admin-table-wrap"></div>
+            <div id="vipUsageDetail" class="admin-usage" hidden></div>
+          </div>
+        </section>
+
+        <section id="adminTabAi" class="view admin-tab" hidden>
+          <div class="card admin-section">
+            <div class="admin-toolbar">
+              <h2 class="admin-section-title">模型配置（AI 厂商）</h2>
+              <div class="admin-toolbar-actions">
+                <button id="aiProviderAdd" class="btn-primary" type="button">+ 新增厂商</button>
+              </div>
+            </div>
+            <p class="admin-section-desc">
+              选择内置厂商后只需填 API Key 即可；也可用「自定义（OpenAI 兼容）」或「本地部署」接入任意兼容
+              <code>/chat/completions</code> 的服务（Ollama / vLLM / LM Studio）。密钥加密后入库，界面只回显末四位。
+            </p>
+
+            <div id="aiProviderForm" class="admin-user-form admin-ai-form" hidden>
+              <label class="admin-field">厂商
+                <select id="aiVendorSelect"></select>
+              </label>
+              <label class="admin-field">配置名称
+                <input id="aiName" type="text" placeholder="如：DeepSeek 主账号" />
+              </label>
+              <label class="admin-field admin-field--wide">BaseURL
+                <input id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
+              </label>
+              <label class="admin-field">API Key
+                <input id="aiApiKey" type="password" autocomplete="off" placeholder="留空表示不修改已存密钥" />
+              </label>
+              <label class="admin-field">超时（秒）
+                <input id="aiTimeout" type="number" min="5" max="300" step="5" value="60" />
+              </label>
+              <label class="admin-inline-field admin-inline-check">
+                <input id="aiIsLocal" type="checkbox" />本地部署
+              </label>
+              <p id="aiVendorHint" class="admin-vendor-hint"></p>
+              <div class="admin-ai-actions">
+                <button id="aiTestBtn" class="chip" type="button">测试连接</button>
+                <button id="aiSaveBtn" class="btn-primary" type="button">保存</button>
+                <button id="aiCancelBtn" class="chip" type="button">取消</button>
+              </div>
+              <p id="aiTestResult" class="admin-test-result" hidden></p>
+            </div>
+
+            <div id="aiProviderTable" class="admin-table-wrap"></div>
+          </div>
+
+          <div class="card admin-section" id="aiModelSection" hidden>
+            <div class="admin-toolbar">
+              <h2 class="admin-section-title" id="aiModelTitle">模型</h2>
+              <div class="admin-toolbar-actions">
+                <button id="aiFetchModels" class="chip" type="button">从厂商拉取模型</button>
+                <button id="aiModelAddBtn" class="chip" type="button">+ 手动添加</button>
+              </div>
+            </div>
+            <p class="admin-section-desc">
+              上下文长度默认 128k（131072）；思考强度 off/low/medium/high 会按厂商风格翻译成
+              <code>enable_thinking</code>、<code>thinking.budget_tokens</code> 或 <code>reasoning_effort</code>。
+              表格里改完立即保存。
+            </p>
+
+            <div id="aiRemoteBox" class="admin-remote-box" hidden></div>
+
+            <div id="aiModelForm" class="admin-user-form" hidden>
+              <input id="aiModelUpstream" type="text" placeholder="上游模型名，如 deepseek-chat" />
+              <input id="aiModelName" type="text" placeholder="显示名（可空）" />
+              <label class="admin-inline-field">上下文
+                <input id="aiModelContext" type="number" min="1024" step="1024" value="131072" />
+              </label>
+              <label class="admin-inline-field">思考强度
+                <select id="aiModelReasoning">
+                  <option value="off">off</option><option value="low">low</option>
+                  <option value="medium">medium</option><option value="high">high</option>
+                </select>
+              </label>
+              <label class="admin-inline-field">温度
+                <input id="aiModelTemp" type="number" min="0" max="2" step="0.1" placeholder="空=不传" />
+              </label>
+              <label class="admin-inline-field">最大输出
+                <input id="aiModelMaxTokens" type="number" min="0" step="256" placeholder="0=不传" />
+              </label>
+              <button id="aiModelSave" class="btn-primary" type="button">保存</button>
+              <button id="aiModelCancel" class="chip" type="button">取消</button>
+            </div>
+
+            <div id="aiModelTable" class="admin-table-wrap"></div>
           </div>
         </section>
 

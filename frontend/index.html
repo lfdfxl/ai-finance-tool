@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI金融数据工具 · 股票估值 / 基金净值</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261122d" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261122f" />
 </head>
 <body>
   <!-- ===================================================================
@@ -32,6 +32,13 @@
         <button class="tab is-active" role="tab" aria-selected="true" data-tab="stock">股票</button>
         <button class="tab" role="tab" aria-selected="false" data-tab="fund">基金</button>
       </nav>
+      <!-- AI 助手：仅 VIP 账号可用。未登录点击即出现 VIP 登录框；
+           配额与模型范围由服务端判定，前端只负责展示与发起请求。 -->
+      <div class="topbar-actions">
+        <button class="chip ai-entry" id="aiAssistantBtn" type="button" title="AI 应用仅对 VIP 开放">
+          AI 助手 <span class="ai-entry-tag">VIP</span>
+        </button>
+      </div>
     </header>
 
     <!-- ============ 第二层：基金搜索层（横跨全宽，凌驾于左侧菜单之上） ============
@@ -665,10 +672,49 @@
 
   <!-- 管理功能已彻底迁移到独立端口 8849 的 admin.html；本页不再含任何管理员 DOM。 -->
 
+  <!-- AI 助手抽屉：VIP 登录后在此提问。不涉及任何管理动作。 -->
+  <div class="ai-mask" id="aiMask" hidden></div>
+  <aside class="ai-drawer" id="aiDrawer" hidden aria-label="AI 助手">
+    <header class="ai-drawer-head">
+      <div class="ai-drawer-title">
+        <strong>AI 助手</strong><span class="ai-entry-tag">VIP</span>
+      </div>
+      <button class="chip" id="aiClose" type="button">关闭</button>
+    </header>
+
+    <form id="aiLoginForm" class="ai-login">
+      <p class="ai-hint">AI 应用仅对 VIP 开放，请使用管理员分配的 VIP 账号登录。
+        账号与管理员账号分表存放，此处无法登录管理后台。</p>
+      <label>VIP 账号<input id="aiUsername" type="text" autocomplete="username" required /></label>
+      <label>密码<input id="aiPassword" type="password" autocomplete="current-password" required /></label>
+      <p id="aiLoginError" class="modal-error" hidden></p>
+      <button class="btn-primary" type="submit">登录</button>
+    </form>
+
+    <div id="aiPanel" class="ai-panel" hidden>
+      <div class="ai-meta">
+        <span id="aiUsage" class="ai-usage"></span>
+        <button class="chip" id="aiLogout" type="button">退出</button>
+      </div>
+      <div class="ai-model-row">
+        <label for="aiModel">模型</label>
+        <select id="aiModel"></select>
+      </div>
+      <p id="aiConfigHint" class="ai-config-hint" hidden></p>
+      <div id="aiMessages" class="ai-messages"></div>
+      <p id="aiError" class="modal-error" hidden></p>
+      <form id="aiAskForm" class="ai-ask">
+        <textarea id="aiInput" rows="3" placeholder="换个行按 Shift+Enter；回车直接发送"></textarea>
+        <button class="btn-primary" id="aiSend" type="submit">发送</button>
+      </form>
+    </div>
+  </aside>
+
   <!-- vendor 先以传统脚本加载并挂全局（echarts / Decimal）；
        app.js 是 ES module，模块脚本天然 defer，因此一定在两个全局就绪之后才执行。 -->
   <script src="/vendor/echarts.min.js"></script>
   <script src="/vendor/decimal.min.js"></script>
   <script type="module" src="/assets/app.js"></script>
+  <script type="module" src="/assets/vip.js"></script>
 </body>
 </html>

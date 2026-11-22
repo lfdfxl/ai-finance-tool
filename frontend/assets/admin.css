@@ -87,6 +87,86 @@
 .admin-table td { color: var(--text); }
 .admin-table button { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
 
+/* -------------------------------------------------------------- VIP 用户 */
+.admin-live-hint { font-size: 11.5px; color: var(--text-3); }
+.admin-empty { margin: 12px 0; font-size: 12px; color: var(--text-3); }
+.admin-editor-title { font-size: 12.5px; color: var(--text); font-weight: 600; }
+.admin-inline-field {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-2);
+}
+.admin-inline-field input[type="number"] {
+  width: 92px; padding: 6px 8px; font-size: 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.admin-inline-check { gap: 4px; }
+.admin-model-editor { flex-direction: column; align-items: stretch; }
+.admin-model-list { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.admin-model-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text);
+}
+.admin-usage {
+  margin-top: 16px; padding: 14px;
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+.admin-usage .admin-toolbar { margin-bottom: 4px; }
+
+/* ---------------------------------------------------------- 模型配置 */
+.admin-ai-form { align-items: flex-start; }
+.admin-field {
+  display: inline-flex; flex-direction: column; gap: 4px;
+  font-size: 11.5px; color: var(--text-2);
+}
+.admin-field--wide { flex: 1 1 320px; }
+.admin-field input, .admin-field select {
+  height: 30px; padding: 0 8px; font-size: 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.admin-field--wide input { width: 100%; }
+.admin-vendor-hint {
+  flex: 1 1 100%; margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3);
+}
+.admin-ai-actions { display: flex; gap: 8px; align-items: center; }
+.admin-test-result {
+  flex: 1 1 100%; margin: 0; padding: 8px 10px; font-size: 12px; line-height: 1.6;
+  border-radius: var(--radius-s); background: var(--surface-2); color: var(--text-2);
+}
+.admin-test-result.is-ok { color: var(--down); background: rgba(38, 163, 105, .08); }
+.admin-test-result.is-bad { color: var(--up); background: rgba(229, 72, 77, .08); }
+.admin-url {
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: 11.5px;
+}
+.admin-cell-input {
+  width: 92px; height: 26px; padding: 0 6px; font-size: 11.5px;
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.admin-cell-select {
+  height: 26px; padding: 0 6px; font-size: 11.5px;
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.admin-remote-box {
+  margin: 0 0 14px; padding: 12px;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface-2); font-size: 12px; color: var(--text-2);
+}
+.admin-remote-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 8px;
+}
+.admin-remote-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px 14px; max-height: 240px; overflow-y: auto;
+}
+.admin-dim { color: var(--text-3); font-size: 11px; }
+.admin-table input[type="radio"] { width: 14px; height: 14px; margin: 0; }
+
 /* -------------------------------------------------------------- 服务控制 */
 .svc-status { margin-bottom: 16px; border: 1px solid var(--border); border-radius: var(--radius-s); overflow: hidden; }
 .svc-line {

@@ -28,16 +28,17 @@ test("普通用户页加载 access-view.js 做菜单裁剪，不加载 admin.js"
   assert.ok(!/Authorization|Bearer|sessionStorage/.test(accessViewJs), "普通页权限模块不得含令牌逻辑");
 });
 
-test("管理页 admin.html 提供登录视图与四个管理面板", () => {
+test("管理页 admin.html 提供登录视图与六个管理面板", () => {
   assert.match(adminHtml, /id="loginView"/);
   assert.match(adminHtml, /id="loginForm"/);
   assert.match(adminHtml, /id="adminView"[^>]*hidden/, "管理面板默认隐藏，登录后显示");
-  for (const tab of ["users", "modules", "features", "service"]) {
+  for (const tab of ["users", "vip", "ai", "modules", "features", "service"]) {
     assert.ok(adminHtml.includes('data-admin-tab="' + tab + '"'), "缺少设置页签 " + tab);
   }
   for (const id of [
-    "adminTabUsers", "adminTabModules", "adminTabFeatures", "adminTabService",
-    "adminUserTable", "adminModuleTable", "adminFeatureTable", "serviceStatus",
+    "adminTabUsers", "adminTabVip", "adminTabAi", "adminTabModules", "adminTabFeatures",
+    "adminTabService", "adminUserTable", "vipUserTable", "aiProviderTable", "aiModelTable",
+    "adminModuleTable", "adminFeatureTable", "serviceStatus",
     "svcRestart", "svcStart", "svcStop", "adminLogout"
   ]) {
     assert.ok(adminHtml.includes('id="' + id + '"'), "管理页缺少 #" + id);
@@ -72,10 +73,23 @@ test("管理页采用左侧纵向菜单 + 右侧内容区（对齐股票/基金�
   assert.match(adminHtml, /id="adminView"[^>]*class="body admin-layout"/, "登录后用左右布局");
   assert.match(adminHtml, /<aside class="sidebar admin-sidebar">/, "左侧为纵向菜单区");
   assert.match(adminHtml, /<main class="content admin-content">/, "右侧为内容区");
-  // 四个管理入口是纵向 menu-item，不是横向 chip tab
+  // 六个管理入口是纵向 menu-item，不是横向 chip tab
   const menuItems = (adminHtml.match(/class="menu-item[^"]*" data-admin-tab=/g) || []).length;
-  assert.equal(menuItems, 4, "四个管理入口应为左侧菜单项");
+  assert.equal(menuItems, 6, "六个管理入口应为左侧菜单项");
   assert.ok(!/class="admin-tabs"/.test(adminHtml), "不应再有旧的横向页签容器");
+});
+
+test("VIP 用户管理面板：配额、模型范围与实时统计入口齐全", () => {
+  for (const id of [
+    "vipUserForm", "vipNewUsername", "vipNewQuotaTotal", "vipNewQuotaDaily",
+    "vipQuotaEditor", "vipModelEditor", "vipModelBox", "vipUsageDetail", "vipRefresh"
+  ]) {
+    assert.ok(adminHtml.includes('id="' + id + '"'), "VIP 面板缺少 #" + id);
+  }
+  assert.match(adminJs, /\/admin\/vip-users/, "应调用 VIP 管理接口");
+  assert.match(adminJs, /\/quota/, "应支持设置调用次数");
+  assert.match(adminJs, /\/models/, "应支持设置模型范围");
+  assert.match(adminJs, /setInterval\([\s\S]{0,120}5000\)/, "统计应定时刷新（实时统计）");
 });
 
 test("模块权限与功能启停表格描述统一中文", () => {

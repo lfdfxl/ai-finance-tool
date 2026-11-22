@@ -431,6 +431,123 @@ class UserRow(Base):
     )
 
 
+class VipUserRow(Base):
+    """VIP 用户账号（详见 ``migrations/015_vip_ai.sql``）。
+
+    与 ``UserRow`` **刻意分表**：账号体系分离后，管理员与 VIP 的登录链路、
+    查询语句、令牌声明各不相同，任何一处被注入都拿不到另一张表的数据。
+
+    Attributes:
+        quota_total: 累计可用调用次数，-1 表示不限。
+        quota_daily: 每日可用调用次数，-1 表示不限。
+        quota_used: 累计已成功调用次数（上游失败会回退，不白扣）。
+    """
+
+    __tablename__ = "vip_users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    quota_total: Mapped[int] = mapped_column(Integer, nullable=False, default=200)
+    quota_daily: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    quota_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class AiProviderRow(Base):
+    """管理员配置的大模型厂商（详见 ``migrations/016_ai_providers.sql``）。
+
+    密钥只存密文（``api_key_enc``）与末四位提示（``api_key_hint``），
+    明文仅存在于请求内存与出站请求头里，不落库、不回显、不写日志。
+
+    Attributes:
+        vendor: 厂商标识（aliyun / tencent / deepseek / bytedance / siliconflow ...）。
+        base_url: OpenAI 兼容的根地址，不含 ``/chat/completions``。
+        is_local: 本地部署（Ollama / vLLM / LM Studio），允许空密钥。
+    """
+
+    __tablename__ = "ai_providers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    vendor: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    base_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    api_key_enc: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    api_key_hint: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_local: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    extra_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class VipModelRow(Base):
+    """可分配给 VIP 的 AI 模型（模型 key 只能取本表的值）。
+
+    ``model_key`` 是全局唯一的授权标识，``upstream_model`` 才是发给厂商的
+    真实模型名；两者不同是因为不同厂商存在同名模型。
+    """
+
+    __tablename__ = "vip_models"
+
+    model_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: 协议类型，目前统一 OpenAI 兼容
+    provider: Mapped[str] = mapped_column(String(64), nullable=False, default="openai-compatible")
+    #: 归属厂商配置 id（0 表示历史占位行，已于 016 清理）
+    provider_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: 上游真实模型名
+    upstream_model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    #: 上下文窗口（token），默认 128k
+    context_window: Mapped[int] = mapped_column(Integer, nullable=False, default=131072)
+    #: 思考强度 off / low / medium / high
+    reasoning: Mapped[str] = mapped_column(String(16), nullable=False, default="off")
+    #: 温度（十进制字符串，空表示不发送该参数）
+    temperature: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    #: 最大输出 token（0 表示不发送该参数）
+    max_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
+class VipUserModelRow(Base):
+    """VIP 用户可用的模型范围（未授予任何模型时按「全部启用的模型」处理）。"""
+
+    __tablename__ = "vip_user_models"
+
+    vip_user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
+class VipAiCallRow(Base):
+    """VIP 的 AI 调用流水（实时统计的唯一数据来源）。"""
+
+    __tablename__ = "vip_ai_calls"
+    __table_args__ = (Index("ix_vip_ai_calls_user_time", "vip_user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    vip_user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    model_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    prompt_chars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reply_chars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
 class RoleModulePermissionRow(Base):
     """角色对模块的访问授权（只存显式改动，未配置默认允许）。"""
 
@@ -543,6 +660,11 @@ ALL_TABLES = (
     FeatureFlagRow,
     PriceDailyRow,
     IndexDaily,
+    AiProviderRow,
+    VipUserRow,
+    VipModelRow,
+    VipUserModelRow,
+    VipAiCallRow,
 )
 
 __all__ = [
@@ -565,6 +687,11 @@ __all__ = [
     "FeatureFlagRow",
     "PriceDailyRow",
     "IndexDaily",
+    "AiProviderRow",
+    "VipUserRow",
+    "VipModelRow",
+    "VipUserModelRow",
+    "VipAiCallRow",
     "ALL_TABLES",
     "utcnow",
     "func",

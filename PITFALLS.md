@@ -421,3 +421,40 @@ HTTP 工作线程（admin 进程，也在 Job 内）派生的任何新进程都�
 ① 管理路由只在 `ACCESS_MODE=admin` 时 `include_router`（public 上路径直接 404）；
 ② `deps.bearer_token()` 在 public 模式恒返回 None，拿到管理员令牌也无法在 8848 越权。
 两者缺一不可，缺② 就能靠令牌绕过。测试 `test_port_isolation.py` 覆盖了这两条。
+
+### 5. 分表存放的账号，令牌必须带类型标记（否则 uid 撞号 = 越权）
+**现象**：VIP 用户与管理员分两张表（`vip_users` / `users`），两边 id 都从 1 自增。
+最初 VIP 令牌只带 `{uid, role}`，`AccessService.current()` 拿 uid 去 `users` 表查 ——
+VIP 的 1 号账号会直接命中 1 号管理员，等于发一张管理员通行证。
+**根因**：分表只是存储隔离，**鉴权入口没隔离**。令牌里缺"我来自哪张表"的信息，
+任何按 uid 跨表查询的地方都会串号。
+**修法**：VIP 令牌 claims 加 `typ=vip`；管理员链路 `current()` 见 `typ=vip` 直接返回 None，
+VIP 链路要求 `typ==vip`。两套令牌互不通用（实测 VIP 令牌打 `/admin/**` 与 `/auth/me` 均 401，
+管理员令牌打 `/vip/**` 也 401）。新增分表账号体系时，**第一步就定令牌类型字段**，
+不要等出问题再补。
+
+### 6. 配额要"原子扣减 + 失败回退"，否则用户会为失败调用买单
+`SELECT quota_used` 判断再 `UPDATE +1` 的写法在并发下会同时通过校验；
+正确做法是条件更新 `UPDATE ... WHERE quota_used < quota_total`，看 `rowcount`。
+另外上游失败（超时、4xx、空回复）必须回退额度并记一条 ERROR 流水 ——
+否则用户点了五次失败一次不剩。上游**未配置**时更要直接拒绝且不扣次数。
+
+### 7. 厂商 API Key 落库：可逆加密 + 只回显末四位
+管理员要填 Key，就必须能取出来调厂商 —— 所以既不能明文存，也不能只存哈希。
+做法：`AUTH_SECRET_KEY` 派生密钥（HMAC-SHA256）→ CTR 风格 keystream 异或 →
+HMAC 校验，密文形如 `v1$nonce$cipher$tag`（标准库实现，不引 cryptography）。
+好处：单独拿到 .db 解不开；被篡改或密钥变更时校验失败，直接提示"重新填写"而不是
+把乱码当 Key 发出去。配套约定：更新配置时 `apiKey` 传空字符串 = 沿用原密钥，
+出参永远只有 `••••1234`，前端输入框 `type=password` 且不写 storage。
+
+### 8. 不同厂商有同名模型，模型表的主键不能直接存上游模型名
+`qwen-plus` 同时存在于阿里百炼和硅基流动，若用上游模型名当主键，
+第二家就插不进去（或覆盖第一家的授权）。解法：`model_key` 作全局唯一的**授权标识**，
+冲突时加 `#<providerId>` 后缀；真正发给厂商的名字单独存 `upstream_model`。
+调用链路里务必用 `upstream_model`，授权/配额/流水里用 `model_key`，两者不能混。
+
+### 9. "思考强度"不能无脑塞给所有厂商
+qwen 系认 `enable_thinking`+`thinking_budget`，火山方舟认
+`thinking:{type,budget_tokens}`，OpenAI 规范是 `reasoning_effort`；
+给不支持的厂商强塞参数会直接 400。因此 `off` 时不发任何思考参数，
+只有管理员显式选择档位才按 `vendor -> reasoningStyle` 映射发送。
