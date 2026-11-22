@@ -58,6 +58,12 @@ logs/
 .tmp/
 .tmp-scratch/
 *.pid
+# 数据库备份/导出（常见手工备份路径，同样含全量业务与账号数据）
+*.db.bak
+*.db.backup
+*.sqlite.bak
+# 本机初始口令落盘文件（如启用"随机初始密码"方案，避免被误提交）
+.admin-initial-password
 
 # ----- 前端 -----
 node_modules/

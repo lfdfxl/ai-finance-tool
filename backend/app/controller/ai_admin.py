@@ -21,6 +21,7 @@ from app.controller.access import _require_admin
 from app.deps import Container, get_request_id, get_session
 from app.dto.ai import (
     BatchModelCreate,
+    ChatTestRequest,
     ModelCreate,
     ModelUpdate,
     ProviderCreate,
@@ -227,3 +228,19 @@ def delete_model(
     container: Container = request.app.state.container
     container.ai_provider_service.delete_model(session, model_key)
     return _ok({"deleted": model_key}, request_id)
+
+
+@router.post("/admin/ai-test-chat", summary="用已保存的配置做一次真实对话（不扣 VIP 配额）")
+def test_chat(
+    payload: ChatTestRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+    request_id: str = Depends(get_request_id),
+    _admin=Depends(_require_admin),
+) -> Dict[str, Any]:
+    container: Container = request.app.state.container
+    messages = [{"role": m.role, "content": m.content} for m in payload.messages]
+    return _ok(
+        container.ai_provider_service.test_chat(session, payload.modelKey, messages).model_dump(),
+        request_id,
+    )

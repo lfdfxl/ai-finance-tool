@@ -120,3 +120,22 @@ class BatchModelCreate(BaseModel):
     models: List[str] = Field(min_length=1, max_length=50)
     contextWindow: int = Field(default=131072, ge=1024, le=2_000_000)
     reasoning: ReasoningLevel = "off"
+
+
+class ChatTestMessage(BaseModel):
+    role: Literal["system", "user", "assistant"] = "user"
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatTestRequest(BaseModel):
+    """管理员在配置页做一次真实对话，确认模型确实可用。"""
+
+    modelKey: str = Field(min_length=1, max_length=64)
+    messages: List[ChatTestMessage] = Field(min_length=1, max_length=20)
+
+
+class ChatTestResponse(BaseModel):
+    reply: str
+    model: str = ""
+    latencyMs: int = 0
+    reasoning: str = ""

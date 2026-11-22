@@ -62,3 +62,14 @@ test("模型配置样式存在", () => {
   assert.match(css, /\.admin-test-result\.is-ok/);
   assert.match(css, /\.admin-remote-list/);
 });
+
+test("配置页提供测试对话窗（管理员确认真实可用）", () => {
+  for (const id of ["aiChatLog", "aiChatModel", "aiChatText", "aiChatSend", "aiChatMeta"]) {
+    assert.ok(html.includes('id="' + id + '"'), "缺少 #" + id);
+  }
+  assert.match(js, /\/admin\/ai-test-chat/);
+  assert.match(js, /appendChatBubble/, "应把提问与回复渲染成对话");
+  assert.match(js, /不扣 VIP 配额/, "需说明测试不消耗配额");
+  assert.match(css, /\.admin-chat-msg--user/);
+  assert.match(css, /\.admin-chat-msg--error/);
+});

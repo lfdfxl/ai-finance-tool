@@ -167,6 +167,42 @@
 .admin-dim { color: var(--text-3); font-size: 11px; }
 .admin-table input[type="radio"] { width: 14px; height: 14px; margin: 0; }
 
+/* ---------------------------------------------------------- 测试对话 */
+.admin-chat-test {
+  margin-top: 18px; padding: 14px;
+  border: 1px solid var(--border); border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+.admin-chat-test .admin-toolbar { margin-bottom: 10px; }
+.admin-chat-log {
+  min-height: 120px; max-height: 320px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px; margin-bottom: 10px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+}
+.admin-chat-msg { max-width: 88%; }
+.admin-chat-msg p {
+  margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.7;
+  white-space: pre-wrap; word-break: break-word; border-radius: var(--radius-s);
+}
+.admin-chat-msg--user { align-self: flex-end; }
+.admin-chat-msg--user p { background: var(--primary); color: #fff; }
+.admin-chat-msg--assistant { align-self: flex-start; }
+.admin-chat-msg--assistant p { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+.admin-chat-msg--error { align-self: stretch; }
+.admin-chat-msg--error p { background: rgba(229, 72, 77, .08); color: var(--up); }
+.admin-chat-input { display: flex; gap: 8px; align-items: flex-end; }
+.admin-chat-input select { flex: 0 0 200px; height: 32px; }
+.admin-chat-input textarea {
+  flex: 1; resize: vertical; min-height: 52px; padding: 8px 10px;
+  font-size: 12.5px; line-height: 1.6; font-family: inherit;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  background: var(--surface); color: var(--text);
+}
+.admin-chat-input .btn-primary { min-height: 32px; }
+.admin-chat-input .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+
 /* -------------------------------------------------------------- 服务控制 */
 .svc-status { margin-bottom: 16px; border: 1px solid var(--border); border-radius: var(--radius-s); overflow: hidden; }
 .svc-line {

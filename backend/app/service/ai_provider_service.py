@@ -23,8 +23,14 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.domain.ai_vendors import VENDOR_MAP, vendor_options
 from app.domain.models import AiProviderRow, VipModelRow
-from app.dto.ai import ModelItem, ProviderItem, ProviderTestResponse, VendorOption
-from app.errors import InvalidParamError
+from app.dto.ai import (
+    ChatTestResponse,
+    ModelItem,
+    ProviderItem,
+    ProviderTestResponse,
+    VendorOption,
+)
+from app.errors import DataSourceUnavailableError, InvalidParamError
 from app.repository.vip_repo import AiProviderRepository, VipModelRepository
 from app.service.ai_gateway import AiGateway, AiUpstreamError, ChatTarget
 from app.util.secretbox import decrypt_secret, encrypt_secret, mask_secret
@@ -394,6 +400,41 @@ class AiProviderService:
     def has_usable(self, session: Session) -> bool:
         """是否至少有一个可用模型（VIP 侧据此提示"未配置"）。"""
         return bool(VipModelRepository(session).usable())
+
+    # ------------------------------------------------------------ 管理员测试对话
+    def test_chat(
+        self, session: Session, model_key: str, messages: Sequence[Dict[str, str]]
+    ) -> ChatTestResponse:
+        """用已保存的配置发一次真实对话，确认模型可用。
+
+        与 VIP 调用走同一条网关链路（同样的思考强度、上下文裁剪、超时），
+        区别只是**不校验也不扣减任何配额**、不写调用流水 —— 它属于配置自检。
+
+        Raises:
+            InvalidParamError: 模型/厂商不存在或已停用、配置不完整。
+            DataSourceUnavailableError: 上游调用失败（密钥、限流、网络等）。
+        """
+        model = VipModelRepository(session).get(model_key)
+        if model is None:
+            raise InvalidParamError("模型不存在：" + model_key[:64])
+        provider = AiProviderRepository(session).get(model.provider_id)
+        if provider is None:
+            raise InvalidParamError("该模型未绑定厂商配置")
+        if not provider.enabled:
+            raise InvalidParamError("该厂商已停用，请先启用再测试")
+        target = self.resolve(model, provider)
+        if not target.ready():
+            raise InvalidParamError("该厂商缺少 API Key 或 BaseURL，请先补全")
+        try:
+            reply = self.gateway.chat(target, list(messages))
+        except AiUpstreamError as exc:
+            raise DataSourceUnavailableError(f"调用失败：{exc}") from exc
+        return ChatTestResponse(
+            reply=reply.reply,
+            model=reply.model or target.model_key,
+            latencyMs=reply.latency_ms,
+            reasoning=reply.reasoning,
+        )
 
     def extra(self, row: AiProviderRow) -> Dict[str, object]:
         """预留的高级参数容器（当前未使用，保留扩展点）。"""

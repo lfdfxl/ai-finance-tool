@@ -458,3 +458,35 @@ qwen 系认 `enable_thinking`+`thinking_budget`，火山方舟认
 `thinking:{type,budget_tokens}`，OpenAI 规范是 `reasoning_effort`；
 给不支持的厂商强塞参数会直接 400。因此 `off` 时不发任何思考参数，
 只有管理员显式选择档位才按 `vendor -> reasoningStyle` 映射发送。
+
+### 10. 长连接复用导致 POST 静默失败：测试连接成功、真实调用报"连接异常"
+**现象**：硅基流动配置好，点「测试连接」成功，VIP 真正提问却报
+`AI 上游连接异常`，且**厂商后台没有这次调用的记录**。
+**根因**：共享 `httpx.Client` 的连接池复用了已被厂商关闭的空闲 keep-alive 连接，
+服务端 RST，客户端抛 `ReadError`（Server disconnected without sending a response）。
+三个"矛盾"都能用这一条解释：① GET /models 是幂等请求，httpcore 会自动重试一次，
+所以测试连接看不出来；② POST 非幂等不重试，直接失败；③ 请求只在 TCP 层就被重置，
+没进应用层，所以厂商侧无记录。
+**修法**：`httpx.Limits(max_keepalive_connections=0)` 用完即关；连接层异常
+（Connect/Read/Write/RemoteProtocol/ConnectTimeout）自动重试一次 —— 此时请求尚未被
+上游处理，重试不重复计费。**读超时不重试**（上游可能已在处理，重试会重复扣费），
+改为提示调大超时。
+**教训**：报"连接异常"时先看日志里的**具体异常类名**；`ReadError` 与 `ConnectError`
+含义完全不同，前者是"连上了但被断开"，别一律当成网络不通。
+
+### 11. "别提交 .env" 靠人记不住，要用钩子拦
+个人数据（API Key、账号密码、数据库、会话记录）泄露最常见的原因不是"想泄露"，
+而是一次 `git add -A` 顺手带走了 `.env` / `*.db` / `.workbuddy`。
+**做法**：`.gitignore` 兜底 + `.githooks/pre-commit` 强制扫描暂存区：
+路径黑名单（.env、*.db、日志、.workbuddy、证书、SSH 私钥）+ 内容规则
+（`sk-` 长串、AWS Key、私钥块、长 Bearer、本机用户目录、私人邮箱）。
+命中 BLOCK 直接拒绝提交，且**只报位置不回显内容**（避免机密进终端日志）。
+启用：`git config core.hooksPath .githooks`（每个 clone 一次）。
+
+判断"是不是泄露"要看三层，缺一不可：
+① 现在跟踪了哪些文件（`git ls-files`）；② 历史提交带过什么（`git log --all --name-only`
++ 逐 commit grep）；③ 远端仓库可见性（public/private）。
+本项目实测：三层均无真实密钥或个人数据，仓库为 private。
+默认管理员口令作为首次启动的引导值写在代码里，属于"设计默认值"：
+程序既不擅自修改（会打断部署者登录），也不在启动时反复告警（噪音会让人习惯性忽略告警），
+改不改、何时改由部署方自己决定。

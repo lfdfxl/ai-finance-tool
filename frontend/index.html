@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI金融数据工具 · 股票估值 / 基金净值</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261122f" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261122g" />
 </head>
 <body>
   <!-- ===================================================================
@@ -700,6 +700,10 @@
         <label for="aiModel">模型</label>
         <select id="aiModel"></select>
       </div>
+      <label class="ai-context-toggle" title="提问时把你当前页面已展示的标的、参数、图表摘要与可见表格整理后发给模型">
+        <input type="checkbox" id="aiUseContext" checked />
+        附带当前页面数据<span id="aiContextSize" class="ai-context-size"></span>
+      </label>
       <p id="aiConfigHint" class="ai-config-hint" hidden></p>
       <div id="aiMessages" class="ai-messages"></div>
       <p id="aiError" class="modal-error" hidden></p>

@@ -1229,6 +1229,151 @@ import { initAccessView } from "./access-view.js";
     });
   }
 
+  /* --------------------------------------------- AI 助手 · 页面上下文快照 */
+
+  /** 压缩空白，避免表格里的换行把上下文撑爆。 */
+  function squeeze(text) {
+    return String(text === null || text === undefined ? "" : text).replace(/\s+/g, " ").trim();
+  }
+
+  /** 十进制字符串转数字；空值/非数字返回 null。 */
+  function num(value) {
+    if (value === null || value === undefined || value === "") return null;
+    var n = Number(value);
+    return isFinite(n) ? n : null;
+  }
+
+  /** 变化百分比（保留两位小数）。 */
+  function changePct(from, to) {
+    if (from === null || to === null || from === 0) return null;
+    return Math.round((to / from - 1) * 10000) / 100;
+  }
+
+  /** 当前可见表格的摘要：表头 + 每表前若干行，单元格用 | 分隔。 */
+  function tableDigest(maxRowsPerTable, maxChars) {
+    var blocks = [];
+    var tables = Array.prototype.slice.call(document.querySelectorAll("table"))
+      .filter(function (table) { return table.offsetParent !== null; });
+    tables.forEach(function (table) {
+      if (blocks.join("\n").length > maxChars) return;
+      var head = Array.prototype.slice.call(table.querySelectorAll("thead th"))
+        .map(function (th) { return squeeze(th.textContent); })
+        .filter(Boolean);
+      var rows = Array.prototype.slice.call(table.querySelectorAll("tbody tr"))
+        .slice(0, maxRowsPerTable);
+      var lines = [];
+      if (head.length) lines.push(head.join(" | "));
+      rows.forEach(function (tr) {
+        var cells = Array.prototype.slice.call(tr.querySelectorAll("td"))
+          .map(function (td) { return squeeze(td.textContent); })
+          .filter(Boolean);
+        if (cells.length) lines.push(cells.join(" | "));
+      });
+      if (lines.length) blocks.push(lines.join("\n"));
+    });
+    return blocks.join("\n").slice(0, maxChars);
+  }
+
+  /** 图表摘要：来自已加载的 payload，不额外请求接口。 */
+  function chartDigest() {
+    var payload = state.payload;
+    if (!payload || !payload.points || !payload.points.length) return "";
+    var points = payload.points;
+    var first = points[0];
+    var last = points[points.length - 1];
+    var parts = ["区间 " + first.date + " ~ " + last.date + "（" + points.length + " 个交易日）"];
+    [["price", "收盘价"], ["pe", "PE(TTM)"], ["pb", "PB(MRQ)"]].forEach(function (pair) {
+      var from = num(first[pair[0]]);
+      var to = num(last[pair[0]]);
+      var chg = changePct(from, to);
+      if (to !== null) {
+        parts.push(pair[1] + " " + from + " → " + to +
+          (chg === null ? "" : "（" + (chg > 0 ? "+" : "") + chg + "%）"));
+      }
+    });
+    var bands = payload.bands || {};
+    var key = state.activeMetric === "PE" ? "pe" : (state.activeMetric === "PB" ? "pb" : "price");
+    var band = bands[key];
+    if (band && band.high) {
+      parts.push("当前指标估值带 P80=" + band.high + " / P50=" + band.avg + " / P20=" + band.low);
+    }
+    var meta = payload.meta || {};
+    var extra = [];
+    if (meta.adjustLabel) extra.push("复权 " + meta.adjustLabel);
+    if (meta.dataDate) extra.push("数据日期 " + meta.dataDate);
+    if (meta.isSample) extra.push("示例数据");
+    if (extra.length) parts.push(extra.join("，"));
+    return parts.join("；");
+  }
+
+  /** 当前页面视角（菜单 key 与中文名）。 */
+  function currentView() {
+    var menu = document.querySelector(".menu-item.is-active");
+    var tab = document.querySelector(".tab.is-active");
+    return {
+      module: tab ? squeeze(tab.textContent) : "",
+      viewKey: menu ? menu.getAttribute("data-view") || "" : "",
+      viewName: menu ? squeeze(menu.textContent) : ""
+    };
+  }
+
+  /**
+   * 给 AI 助手的页面上下文快照。
+   *
+   * 只读当前页面**已经展示出来**的内容（已选标的、查询参数、图表摘要、可见表格），
+   * 不额外请求接口、不读本地存储，避免把用户没看的数据也一并送出。
+   * 返回文本控制在 4000 字符内，交给 vip.js 作为 system 消息发送。
+   *
+   * @returns {{text: string, meta: object}} 上下文文本与简要元信息
+   */
+  function buildAiContext() {
+    var view = currentView();
+    var lines = [];
+    var title = [view.module, view.viewName].filter(Boolean).join(" · ");
+    lines.push("【当前页面】" + (title || "未知"));
+
+    if (state.stock) {
+      var marketLabel = state.stock.market === "A_SHARE" ? "A股"
+        : (state.stock.market === "HK" ? "港股" : state.stock.market);
+      lines.push("【标的】" + state.stock.name + "（" + state.stock.code + "，" +
+        marketLabel + "，" + (state.stock.currency || "") + "）");
+    } else {
+      var stockSelected = document.getElementById("stockSelected");
+      var fundSelected = document.getElementById("fundSelected");
+      var selectedText = "";
+      if (fundSelected && fundSelected.offsetParent !== null) selectedText = squeeze(fundSelected.textContent);
+      if (!selectedText && stockSelected) selectedText = squeeze(stockSelected.textContent);
+      if (selectedText && selectedText.indexOf("尚未选择") === -1) {
+        lines.push("【已选】" + selectedText);
+      }
+    }
+
+    var params = [];
+    var startInput = document.getElementById("startDate");
+    var endInput = document.getElementById("endDate");
+    if (startInput && startInput.value) params.push("起 " + startInput.value);
+    if (endInput && endInput.value) params.push("止 " + endInput.value);
+    var adjustLabel = state.adjust === "QFQ" ? "前复权"
+      : (state.adjust === "HFQ" ? "后复权" : "不复权");
+    params.push("复权 " + adjustLabel);
+    var metricLabel = state.activeMetric === "PRICE" ? "股价" : state.activeMetric;
+    params.push("当前指标 " + metricLabel);
+    if (params.length) lines.push("【查询参数】" + params.join("，"));
+
+    var digest = chartDigest();
+    if (digest) lines.push("【图表摘要】" + digest);
+
+    var tables = tableDigest(6, 1800);
+    if (tables) lines.push("【当前页面表格（已截断）】\n" + tables);
+
+    var text = lines.join("\n");
+    if (text.length > 4000) text = text.slice(0, 4000) + "\n…（已截断）";
+    return { text: text, meta: { module: view.module, view: view.viewKey, chars: text.length } };
+  }
+
+  // 供 vip.js 读取：两个模块互不 import，用 window 桥接，避免加载顺序耦合。
+  window.__affinContext = buildAiContext;
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {

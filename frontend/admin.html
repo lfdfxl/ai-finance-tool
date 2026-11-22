@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI金融数据工具 · 管理后台</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261122f" />
-  <link rel="stylesheet" href="/assets/admin.css?v=20261122d" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261122g" />
+  <link rel="stylesheet" href="/assets/admin.css?v=20261122e" />
 </head>
 <body>
   <div class="app admin-app">
@@ -221,6 +221,23 @@
             </div>
 
             <div id="aiModelTable" class="admin-table-wrap"></div>
+
+            <div class="admin-chat-test">
+              <div class="admin-toolbar">
+                <h3 class="admin-section-title">测试对话</h3>
+                <span id="aiChatMeta" class="admin-live-hint">
+                  用已保存的配置真实调用一次（同一链路：思考强度、上下文裁剪、超时），不扣 VIP 配额
+                </span>
+              </div>
+              <div id="aiChatLog" class="admin-chat-log">
+                <p class="admin-empty">发一条消息，确认模型能正常回复。</p>
+              </div>
+              <div class="admin-chat-input">
+                <select id="aiChatModel" class="admin-cell-select"></select>
+                <textarea id="aiChatText" rows="2" placeholder="输入测试问题，Ctrl+Enter 发送"></textarea>
+                <button id="aiChatSend" class="btn-primary" type="button">发送</button>
+              </div>
+            </div>
           </div>
         </section>
 

@@ -621,6 +621,11 @@ function openModels(providerId) {
   el("aiModelTitle").textContent = "模型：" + (provider ? provider.name : "");
   el("aiRemoteBox").hidden = true;
   el("aiModelForm").hidden = true;
+  // 切换厂商时清空上一家的测试对话，避免串味
+  el("aiChatLog").innerHTML = '<p class="admin-empty">发一条消息，确认模型能正常回复。</p>';
+  el("aiChatMeta").textContent =
+    "用已保存的配置真实调用一次（同一链路：思考强度、上下文裁剪、超时），不扣 VIP 配额";
+  el("aiChatText").value = "";
   loadModels();
 }
 
@@ -631,6 +636,7 @@ function loadModels() {
     if (!list.length) {
       el("aiModelTable").innerHTML = '<p class="admin-empty">该厂商还没有模型。'
         + "点「从厂商拉取模型」或「+ 手动添加」。</p>";
+      renderChatModelOptions();
       return;
     }
     var html = '<table class="admin-table"><thead><tr>'
@@ -655,7 +661,56 @@ function loadModels() {
         + "</td></tr>";
     });
     el("aiModelTable").innerHTML = html + "</tbody></table>";
+    renderChatModelOptions();
   }).catch(function (err) { setError("adminPanelError", err.message); });
+}
+
+/** 测试对话的模型下拉：只列当前厂商下已启用的模型。 */
+function renderChatModelOptions() {
+  var select = el("aiChatModel");
+  if (!select) return;
+  var prev = select.value;
+  var usable = aiState.models.filter(function (m) { return m.enabled; });
+  select.innerHTML = usable.map(function (m) {
+    return '<option value="' + esc(m.modelKey) + '">' + esc(m.upstreamModel) + "</option>";
+  }).join("");
+  if (prev && usable.some(function (m) { return m.modelKey === prev; })) select.value = prev;
+  var btn = el("aiChatSend");
+  if (btn) btn.disabled = !usable.length;
+}
+
+function appendChatBubble(role, text) {
+  var log = el("aiChatLog");
+  if (log.querySelector(".admin-empty")) log.innerHTML = "";
+  var wrap = document.createElement("div");
+  wrap.className = "admin-chat-msg admin-chat-msg--" + role;
+  var p = document.createElement("p");
+  p.textContent = text;
+  wrap.appendChild(p);
+  log.appendChild(wrap);
+  log.scrollTop = log.scrollHeight;
+}
+
+function sendAiChat() {
+  var text = el("aiChatText").value.trim();
+  var modelKey = el("aiChatModel").value;
+  if (!text || !modelKey) return;
+  appendChatBubble("user", text);
+  el("aiChatText").value = "";
+  el("aiChatMeta").textContent = "调用中…";
+  el("aiChatSend").disabled = true;
+  request("/admin/ai-test-chat", {
+    method: "POST", body: { modelKey: modelKey, messages: [{ role: "user", content: text }] }
+  }).then(function (data) {
+    appendChatBubble("assistant", data.reply);
+    el("aiChatMeta").textContent = "调用成功 · 实际模型 " + data.model + " · 耗时 " + data.latencyMs + " ms";
+  }).catch(function (err) {
+    appendChatBubble("error", "调用失败：" + err.message);
+    el("aiChatMeta").textContent = "调用失败";
+  }).then(function () {
+    var btn = el("aiChatSend");
+    if (btn) btn.disabled = false;
+  });
 }
 
 function patchModel(key, payload) {
@@ -874,6 +929,13 @@ function bind() {
   el("aiModelCancel").addEventListener("click", function () { el("aiModelForm").hidden = true; });
   el("aiRemoteBox").addEventListener("click", function (e) {
     if (e.target.id === "aiImportBatch") importRemoteModels();
+  });
+  el("aiChatSend").addEventListener("click", sendAiChat);
+  el("aiChatText").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      sendAiChat();
+    }
   });
   el("adminModuleRole").addEventListener("change", loadModules);
   el("adminModuleSave").addEventListener("click", saveModules);

@@ -102,11 +102,36 @@ class AiGateway:
     Args:
         timeout: 默认超时（厂商配置里的 timeout_seconds 会覆盖）。
         client: 可注入的 httpx.Client（测试用）。
+
+    关于连接复用（2026-11-22 实测踩坑）:
+        共享 ``httpx.Client`` 的连接池会复用空闲的 keep-alive 连接。厂商侧
+        （实测硅基流动）通常在十几秒后关闭空闲连接，而客户端还留着它的句柄；
+        下一个 POST 复用到这条"半死"连接时，服务端直接 RST，客户端抛
+        ``ReadError``（"Server disconnected without sending a response"）。
+        表现极具误导性：``GET /models``（幂等，httpcore 会自动重试）一切正常，
+        只有 ``POST /chat/completions`` 报"连接异常"，且**厂商后台查不到这次调用**
+        —— 因为请求根本没进入应用层。
+        两道修法同时上：① ``max_keepalive_connections=0`` 让每个请求用完即关，
+        ② 连接层异常自动重试一次（此时请求尚未被上游处理，不会重复计费）。
     """
+
+    #: 连接层异常（请求未获得任何响应，重试安全）
+    RETRYABLE = (
+        httpx.ConnectError,
+        httpx.ConnectTimeout,
+        httpx.ReadError,
+        httpx.WriteError,
+        httpx.RemoteProtocolError,
+        httpx.LocalProtocolError,
+    )
 
     def __init__(self, timeout: float = DEFAULT_TIMEOUT, client: Optional[httpx.Client] = None) -> None:
         self.timeout = timeout
-        self._client = client or httpx.Client(timeout=timeout, follow_redirects=True)
+        self._client = client or httpx.Client(
+            timeout=timeout,
+            follow_redirects=True,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=0),
+        )
 
     def close(self) -> None:
         """关闭底层连接池。"""
@@ -119,6 +144,27 @@ class AiGateway:
         if api_key:
             headers["Authorization"] = "Bearer " + api_key
         return headers
+
+    def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
+        """发送请求，对"连接层失败"重试一次。"""
+        last: Optional[Exception] = None
+        for attempt in (1, 2):
+            try:
+                return self._client.request(method, url, **kwargs)
+            except self.RETRYABLE as exc:
+                last = exc
+                if attempt == 1:
+                    logger.info(
+                        "AI 上游连接层失败，重试一次 method=%s err=%s",
+                        method, type(exc).__name__,
+                    )
+                    time.sleep(0.4)
+                    continue
+                logger.warning(
+                    "AI 上游连接失败（重试后仍失败）method=%s err=%s", method, type(exc).__name__
+                )
+                raise
+        raise last  # type: ignore[misc]
 
     def list_models(self, base_url: str, api_key: str, timeout: float = 30.0) -> List[str]:
         """拉取厂商模型清单（``GET {base}/models``）。
@@ -133,9 +179,7 @@ class AiGateway:
         if not base:
             raise AiUpstreamError("缺少 BaseURL")
         try:
-            resp = self._client.get(
-                f"{base}/models", headers=self._headers(api_key), timeout=timeout
-            )
+            resp = self._send("GET", f"{base}/models", headers=self._headers(api_key), timeout=timeout)
         except httpx.HTTPError as exc:
             raise AiUpstreamError("连接失败，请检查 BaseURL 与网络") from exc
         if resp.status_code in (401, 403):
@@ -204,15 +248,22 @@ class AiGateway:
         body = self.build_payload(target, messages)
         started = time.perf_counter()
         try:
-            resp = self._client.post(
+            resp = self._send(
+                "POST",
                 f"{target.base_url.strip().rstrip('/')}/chat/completions",
                 headers=self._headers(target.api_key),
                 json=body,
                 timeout=target.timeout or self.timeout,
             )
+        except httpx.TimeoutException as exc:
+            logger.warning("AI 上游超时 vendor=%s err=%s", target.vendor, type(exc).__name__)
+            raise AiUpstreamError("AI 上游响应超时，请稍后重试或调大该厂商的超时设置") from exc
         except httpx.HTTPError as exc:
             logger.warning("AI 上游请求异常 vendor=%s err=%s", target.vendor, type(exc).__name__)
-            raise AiUpstreamError("AI 上游连接异常，请检查地址与网络") from exc
+            raise AiUpstreamError(
+                "与 AI 上游的连接被中断（已自动重试一次），请再试一次；"
+                "若持续失败请检查本机代理或防火墙设置"
+            ) from exc
 
         latency_ms = int((time.perf_counter() - started) * 1000)
         if resp.status_code in (401, 403):

@@ -201,3 +201,41 @@ class TestListModels:
     def test_no_base_url(self) -> None:
         with pytest.raises(AiUpstreamError, match="BaseURL"):
             AiGateway().list_models("", "sk-1")
+
+
+class TestConnectionRetry:
+    """连接层失败重试一次：厂商侧关闭空闲连接是常态，不该让用户看到报错。"""
+
+    def test_read_error_then_success(self) -> None:
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            if len(calls) == 1:
+                raise httpx.ReadError("server disconnected", request=request)
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "重试成功"}}], "model": "m",
+            })
+
+        reply = _gateway(handler).chat(_target(), [{"role": "user", "content": "hi"}])
+        assert reply.reply == "重试成功"
+        assert len(calls) == 2, "应重试一次"
+
+    def test_persistent_read_error_reports_hint(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadError("server disconnected", request=request)
+
+        with pytest.raises(AiUpstreamError, match="连接被中断"):
+            _gateway(handler).chat(_target(), [{"role": "user", "content": "hi"}])
+
+    def test_read_timeout_not_retried(self) -> None:
+        """读超时说明请求可能已被上游处理，重试会重复计费，因此不重试。"""
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            raise httpx.ReadTimeout("slow", request=request)
+
+        with pytest.raises(AiUpstreamError, match="超时"):
+            _gateway(handler).chat(_target(), [{"role": "user", "content": "hi"}])
+        assert len(calls) == 1

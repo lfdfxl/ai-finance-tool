@@ -11,6 +11,7 @@
 
 const API = "/api/v1";
 const TOKEN_KEY = "affin.vipToken";
+const CONTEXT_KEY = "affin.aiUseContext";
 
 const state = {
   token: sessionStorage.getItem(TOKEN_KEY) || "",
@@ -55,10 +56,67 @@ function vreq(path, options) {
   });
 }
 
+// ------------------------------------------------------------------ 页面上下文
+/**
+ * 读取当前页面上下文（由 app.js 暴露的 window.__affinContext 生成）。
+ *
+ * 为什么由页面自己生成：只有页面知道"用户现在看的是哪只标的、什么区间、
+ * 哪张表格"。这里不猜、不查接口，只拿页面已经渲染出来的内容。
+ */
+function pageContext() {
+  const provider = window.__affinContext;
+  if (typeof provider !== "function") return null;
+  try {
+    return provider();
+  } catch (err) {
+    return null;
+  }
+}
+
+function useContext() {
+  const box = el("aiUseContext");
+  return box ? box.checked : true;
+}
+
+/** 拼出 system 消息；关闭开关或页面没有上下文时返回 null。 */
+function buildSystemMessage() {
+  if (!useContext()) return null;
+  const ctx = pageContext();
+  if (!ctx || !ctx.text) return null;
+  return {
+    role: "system",
+    content:
+      "你是「AI金融数据工具」页面内的分析助手。用户此刻正在查看下面这些由工具抓取的页面数据，"
+      + "请优先基于这些数据回答；数据不足或与问题无关时如实说明，不要编造数值。\n"
+      + "金额与比率按页面口径理解，回答不要给投资建议。\n\n"
+      + ctx.text
+  };
+}
+
+/** 在开关旁显示"本次会附带多少字"，让数据外发范围可见。 */
+function refreshContextInfo() {
+  const label = el("aiContextSize");
+  if (!label) return;
+  if (!useContext()) {
+    label.textContent = "（已关闭）";
+    return;
+  }
+  const ctx = pageContext();
+  label.textContent = ctx && ctx.text ? "（约 " + ctx.text.length + " 字）" : "（当前页面无可用数据）";
+}
+
+/** 要求 AI 先读页面数据再回答的提示词（随用户问题一起发）。 */
+function userHint() {
+  if (!useContext()) return null;
+  const ctx = pageContext();
+  return ctx && ctx.text ? null : "当前页面还没有可用的数据。";
+}
+
 // ------------------------------------------------------------------ 抽屉
 function openDrawer() {
   show(el("aiDrawer"), true);
   show(el("aiMask"), true);
+  refreshContextInfo();
   if (state.token) refreshMe(); else showLogin();
 }
 function closeDrawer() {
@@ -74,6 +132,7 @@ function showPanel() {
   show(el("aiPanel"), true);
   renderUsage();
   renderMessages();
+  refreshContextInfo();
 }
 
 // ------------------------------------------------------------------ 登录
@@ -192,8 +251,20 @@ function ask() {
   setText("aiError", "");
   show(el("aiError"), false);
 
-  const messages = state.history.slice(-8).map(function (m) {
-    return { role: m.role, content: m.content };
+  // 上下文每次提问重新生成：用户可能刚换了标的、切了区间或子视图
+  const system = buildSystemMessage();
+  const messages = [];
+  if (system) messages.push(system);
+  const history = state.history.slice(system ? -8 : -10);
+  if (!system) {
+    const hint = userHint();
+    if (hint) {
+      setText("aiError", hint);
+      show(el("aiError"), true);
+    }
+  }
+  history.forEach(function (m) {
+    messages.push({ role: m.role, content: m.content });
   });
 
   vreq("/vip/ai/chat", { method: "POST", body: { model: model, messages: messages } })
@@ -257,6 +328,16 @@ function bind() {
 export function initVipAssistant() {
   if (!el("aiAssistantBtn")) return;
   bind();
+  // 恢复"附带页面数据"开关（默认开），并随页面切换刷新估算字数
+  const box = el("aiUseContext");
+  if (box) {
+    box.checked = localStorage.getItem(CONTEXT_KEY) !== "0";
+    box.addEventListener("change", function () {
+      localStorage.setItem(CONTEXT_KEY, box.checked ? "1" : "0");
+      refreshContextInfo();
+    });
+  }
+  refreshContextInfo();
 }
 
 // 与 admin.js 同理：本模块必须自己启动，不能只 export 等别人调用。

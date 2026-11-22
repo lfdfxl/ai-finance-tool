@@ -1,0 +1,36 @@
+#!/bin/sh
+# ===========================================================================
+# 提交前敏感信息检查（密钥、口令、本机数据库/环境变量、个人路径）。
+#
+# 启用方式（每个 clone 只需执行一次）：
+#     git config core.hooksPath .githooks
+#
+# 为什么做成 git hook 而不是只写在文档里：
+#    "记得别提交 .env" 这类约定靠人守不住 —— 一次 `git add -A` 就可能带走
+#    数据库或密钥。钩子在 `git commit` 前强制扫一遍，拦不住才怪。
+#
+# 跳过（不推荐，仅限确认过是误报时）：
+#     git commit --no-verify
+# ===========================================================================
+root=$(git rev-parse --show-toplevel) || exit 0
+
+py=""
+for candidate in \
+    "$root/backend/.venv/Scripts/python.exe" \
+    "$root/backend/.venv/bin/python" \
+    "$root/.venv/Scripts/python.exe" \
+    "$root/.venv/bin/python"
+do
+    if [ -x "$candidate" ]; then py="$candidate"; break; fi
+done
+if [ -z "$py" ]; then
+    for name in python python3 py; do
+        if command -v "$name" >/dev/null 2>&1; then py="$name"; break; fi
+    done
+fi
+if [ -z "$py" ]; then
+    echo "[pre-commit] 未找到 Python 解释器，跳过敏感信息检查。"
+    exit 0
+fi
+
+exec "$py" "$root/scripts/check-secrets.py"

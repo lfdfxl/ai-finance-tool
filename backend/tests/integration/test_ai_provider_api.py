@@ -76,19 +76,19 @@ class TestProviderCrud:
         token = _token(client)
         r = client.post("/api/v1/admin/ai-providers", headers=_auth(token), json={
             "vendor": "deepseek", "name": "DeepSeek 主账号",
-            "baseUrl": "https://api.deepseek.com/v1", "apiKey": "sk-live-9876",
+            "baseUrl": "https://api.deepseek.com/v1", "apiKey": "sk-example-9876",
             "timeoutSeconds": 45,
         })
         assert r.status_code == 200, r.text[:400]
         item = r.json()["data"]
         assert item["apiKeyHint"].endswith("9876")
         assert item["hasApiKey"] is True
-        assert "sk-live" not in r.text, "出参绝不能回显明文密钥"
+        assert "sk-example" not in r.text, "出参绝不能回显明文密钥"
 
         with client.app.state.container.db.session() as s:  # type: ignore[attr-defined]
             row = s.get(AiProviderRow, item["id"])
             assert row is not None
-            assert "sk-live-9876" not in row.api_key_enc, "库里必须是密文"
+            assert "sk-example-9876" not in row.api_key_enc, "库里必须是密文"
             assert row.api_key_enc.startswith("v1$")
             assert row.timeout_seconds == 45
 
@@ -306,3 +306,179 @@ class TestModels:
             vip = VipUserRepository(s).get_by_username("vip_cascade")
             assert vip is not None
             assert VipModelRepository(s).granted(vip.id) == {}, "授权行应随模型一起清理"
+
+
+class TestChatTest:
+    """管理员在配置页做真实对话（需求：确认测试成功）。"""
+
+    def _provider_with_model(self, client, token, **model_overrides):
+        provider = client.post("/api/v1/admin/ai-providers", headers=_auth(token), json={
+            "vendor": "deepseek", "name": "对话测试",
+            "baseUrl": "https://api.deepseek.com/v1", "apiKey": "sk-chat",
+        }).json()["data"]
+        body = {"providerId": provider["id"], "upstreamModel": "deepseek-chat"}
+        body.update(model_overrides)
+        model = client.post("/api/v1/admin/ai-models", headers=_auth(token), json=body).json()["data"]
+        return provider, model
+
+    def test_chat_returns_reply_and_latency(self, client: TestClient) -> None:
+        from app.service.ai_gateway import AiReply
+
+        class Chatty(FakeGateway):
+            def chat(self, target, messages, allow_empty=False):
+                assert target.model_key == "deepseek-chat"
+                assert messages[0]["content"] == "你好"
+                return AiReply(reply="你好，我是模型", model="deepseek-chat-v3", latency_ms=123)
+
+        token = _token(client)
+        _install(client, Chatty())
+        _, model = self._provider_with_model(client, token)
+        r = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"],
+            "messages": [{"role": "user", "content": "你好"}],
+        })
+        assert r.status_code == 200, r.text[:400]
+        data = r.json()["data"]
+        assert data["reply"] == "你好，我是模型"
+        assert data["model"] == "deepseek-chat-v3"
+        assert data["latencyMs"] == 123
+
+    def test_chat_does_not_touch_vip_quota(self, client: TestClient) -> None:
+        from app.service.ai_gateway import AiReply
+
+        class Chatty(FakeGateway):
+            def chat(self, target, messages, allow_empty=False):
+                return AiReply(reply="ok", model=target.model_key, latency_ms=5)
+
+        token = _token(client)
+        _install(client, Chatty())
+        _, model = self._provider_with_model(client, token)
+        client.post("/api/v1/admin/vip-users", headers=_auth(token), json={
+            "username": "vip_chat", "password": "Vip@12345678", "models": [model["modelKey"]],
+        })
+        client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"], "messages": [{"role": "user", "content": "hi"}],
+        })
+        listed = client.get("/api/v1/admin/vip-users", headers=_auth(token)).json()["data"]
+        assert listed[0]["quotaUsed"] == 0, "管理员测试不应扣任何 VIP 配额"
+        assert listed[0]["todayUsed"] == 0
+
+    def test_chat_rejects_unknown_model_and_disabled_provider(self, client: TestClient) -> None:
+        token = _token(client)
+        r = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": "not-exist", "messages": [{"role": "user", "content": "hi"}],
+        })
+        assert r.status_code == 400
+
+        provider, model = self._provider_with_model(client, token)
+        client.patch(f"/api/v1/admin/ai-providers/{provider['id']}", headers=_auth(token),
+                     json={"enabled": False})
+        r2 = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"], "messages": [{"role": "user", "content": "hi"}],
+        })
+        assert r2.status_code == 400
+        assert "停用" in r2.json()["message"]
+
+    def test_chat_upstream_failure_is_503_with_message(self, client: TestClient) -> None:
+        from app.service.ai_gateway import AiUpstreamError
+
+        class Broken(FakeGateway):
+            def chat(self, target, messages, allow_empty=False):
+                raise AiUpstreamError("密钥无效或已过期")
+
+        token = _token(client)
+        _install(client, Broken())
+        _, model = self._provider_with_model(client, token)
+        r = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"], "messages": [{"role": "user", "content": "hi"}],
+        })
+        assert r.status_code == 503
+        assert "密钥无效" in r.json()["message"]
+
+
+class TestChatTest:
+    """管理员在配置页做真实对话（需求：确认测试成功）。"""
+
+    def _provider_with_model(self, client, token, **model_overrides):
+        provider = client.post("/api/v1/admin/ai-providers", headers=_auth(token), json={
+            "vendor": "deepseek", "name": "对话测试",
+            "baseUrl": "https://api.deepseek.com/v1", "apiKey": "sk-chat",
+        }).json()["data"]
+        body = {"providerId": provider["id"], "upstreamModel": "deepseek-chat"}
+        body.update(model_overrides)
+        model = client.post("/api/v1/admin/ai-models", headers=_auth(token), json=body).json()["data"]
+        return provider, model
+
+    def test_chat_returns_reply_and_latency(self, client: TestClient) -> None:
+        from app.service.ai_gateway import AiReply
+
+        class Chatty(FakeGateway):
+            def chat(self, target, messages, allow_empty=False):
+                assert target.model_key == "deepseek-chat"
+                assert messages[0]["content"] == "你好"
+                return AiReply(reply="你好，我是模型", model="deepseek-chat-v3", latency_ms=123)
+
+        token = _token(client)
+        _install(client, Chatty())
+        _, model = self._provider_with_model(client, token)
+        r = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"],
+            "messages": [{"role": "user", "content": "你好"}],
+        })
+        assert r.status_code == 200, r.text[:400]
+        data = r.json()["data"]
+        assert data["reply"] == "你好，我是模型"
+        assert data["model"] == "deepseek-chat-v3"
+        assert data["latencyMs"] == 123
+
+    def test_chat_does_not_touch_vip_quota(self, client: TestClient) -> None:
+        from app.service.ai_gateway import AiReply
+
+        class Chatty(FakeGateway):
+            def chat(self, target, messages, allow_empty=False):
+                return AiReply(reply="ok", model=target.model_key, latency_ms=5)
+
+        token = _token(client)
+        _install(client, Chatty())
+        _, model = self._provider_with_model(client, token)
+        client.post("/api/v1/admin/vip-users", headers=_auth(token), json={
+            "username": "vip_chat", "password": "Vip@12345678", "models": [model["modelKey"]],
+        })
+        client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"], "messages": [{"role": "user", "content": "hi"}],
+        })
+        listed = client.get("/api/v1/admin/vip-users", headers=_auth(token)).json()["data"]
+        assert listed[0]["quotaUsed"] == 0, "管理员测试不应扣任何 VIP 配额"
+        assert listed[0]["todayUsed"] == 0
+
+    def test_chat_rejects_unknown_model_and_disabled_provider(self, client: TestClient) -> None:
+        token = _token(client)
+        r = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": "not-exist", "messages": [{"role": "user", "content": "hi"}],
+        })
+        assert r.status_code == 400
+
+        provider, model = self._provider_with_model(client, token)
+        client.patch(f"/api/v1/admin/ai-providers/{provider['id']}", headers=_auth(token),
+                     json={"enabled": False})
+        r2 = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"], "messages": [{"role": "user", "content": "hi"}],
+        })
+        assert r2.status_code == 400
+        assert "停用" in r2.json()["message"]
+
+    def test_chat_upstream_failure_is_503_with_message(self, client: TestClient) -> None:
+        from app.service.ai_gateway import AiUpstreamError
+
+        class Broken(FakeGateway):
+            def chat(self, target, messages, allow_empty=False):
+                raise AiUpstreamError("密钥无效或已过期")
+
+        token = _token(client)
+        _install(client, Broken())
+        _, model = self._provider_with_model(client, token)
+        r = client.post("/api/v1/admin/ai-test-chat", headers=_auth(token), json={
+            "modelKey": model["modelKey"], "messages": [{"role": "user", "content": "hi"}],
+        })
+        assert r.status_code == 503
+        assert "密钥无效" in r.json()["message"]

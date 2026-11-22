@@ -52,3 +52,23 @@ test("app.css 版本号随样式变更递增（避免浏览器用旧缓存）", 
   assert.ok(m, "应带版本号");
   assert.ok(Number(m[1]) >= 20261122, "版本号不应回退");
 });
+
+test("VIP 提问会附带当前页面上下文（system 消息）", () => {
+  assert.match(vipJs, /__affinContext/, "应读取页面暴露的上下文快照");
+  assert.match(vipJs, /role: "system"/, "上下文应以 system 消息发送");
+  assert.match(vipJs, /buildSystemMessage/);
+  assert.match(vipJs, /不要编造数值|不要给投资建议/);
+  assert.match(html, /id="aiUseContext"/, "应提供附带页面数据的开关");
+  assert.match(html, /id="aiContextSize"/, "应显示附带的数据量");
+  assert.match(vipJs, /affin\.aiUseContext/, "开关状态应记忆");
+});
+
+test("app.js 暴露页面上下文快照供 AI 使用", () => {
+  const appJs = readFileSync(new URL("../assets/app.js", import.meta.url), "utf8");
+  assert.match(appJs, /window\.__affinContext\s*=\s*buildAiContext/);
+  assert.match(appJs, /【当前页面】/);
+  assert.match(appJs, /【图表摘要】/);
+  assert.match(appJs, /【当前页面表格（已截断）】/);
+  assert.match(appJs, /4000/, "上下文应有长度上限");
+  assert.match(appJs, /tableDigest/, "应只采集可见表格");
+});
