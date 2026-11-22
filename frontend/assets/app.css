@@ -1282,3 +1282,23 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 }
 .ai-context-toggle input[type="checkbox"] { width: 13px; height: 13px; margin: 0; }
 .ai-context-size { color: var(--text-3); }
+
+/* VIP 抽屉：流式输出（思考过程 + 正文增量 + 状态行） */
+.ai-think {
+  margin-bottom: 6px; padding: 6px 9px;
+  background: var(--surface-2); border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-s);
+}
+.ai-think[hidden] { display: none !important; }
+.ai-think summary {
+  cursor: pointer; font-size: 11.5px; color: var(--text-3); outline: none;
+}
+.ai-think-body {
+  margin-top: 6px; max-height: 160px; overflow-y: auto;
+  font-size: 11.5px; line-height: 1.65; color: var(--text-3);
+  white-space: pre-wrap; word-break: break-word;
+}
+.ai-stream-body { min-height: 1em; }
+.ai-msg--assistant .ai-stream-body:empty { display: none; }
+.ai-status { margin-top: 4px; font-size: 11px; color: var(--text-3); }
+.ai-status.is-error { color: var(--up); }

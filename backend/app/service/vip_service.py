@@ -13,8 +13,9 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterator, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
@@ -350,16 +351,17 @@ class VipService:
         )
 
     # -------------------------------------------------------------------- AI
-    def chat(
-        self, session: Session, user: VipUserRow, model: Optional[str], messages: List[Dict[str, str]]
-    ) -> VipChatResponse:
-        """VIP 调用 AI：功能开关 → 模型范围 → 每日额度 → 累计额度 → 上游 → 记账。"""
-        # 1) 全局功能开关（管理员一键停用 AI 应用）
+    def _guard(
+        self, session: Session, user: VipUserRow, model: Optional[str]
+    ) -> tuple:
+        """调用前的四道校验（开关 / 模型范围 / 每日额度 / 目标完整性）。
+
+        非流式与流式共用，避免两条链路的口径慢慢跑偏。
+        """
         enabled = AccessControlRepository(session).feature_map().get(AI_FEATURE_KEY, True)
         if not enabled:
             raise ForbiddenError("AI 应用已被管理员停用")
 
-        # 2) 模型范围：只能选管理员授予、且所属厂商已启用的模型
         allowed = VipModelRepository(session).allowed_for(user.id)
         if not allowed:
             raise ForbiddenError("管理员尚未为你的账号分配可用模型")
@@ -369,22 +371,20 @@ class VipService:
             if chosen is None:
                 raise ForbiddenError("该模型不在你的授权范围内")
         else:
-            # 未指定时优先用厂商标记的默认模型，其次第一个可用模型
             chosen = next(((m, p) for m, p in allowed if m.is_default), allowed[0])
         model_row, provider_row = chosen
 
-        # 3) 每日额度（按本地自然日）
-        calls = VipCallRepository(session)
-        today_used = calls.count_ok_since(user.id, _today_start_utc())
+        today_used = VipCallRepository(session).count_ok_since(user.id, _today_start_utc())
         if user.quota_daily >= 0 and today_used >= user.quota_daily:
             raise ForbiddenError(f"今日调用次数已用完（每日上限 {user.quota_daily} 次），请明天再试")
 
-        # 4) 目标不完整（缺地址/密钥）：提示并**不扣次数**
         target = self.providers.resolve(model_row, provider_row)
         if not target.ready():
             raise InvalidParamError("AI 模型服务尚未配置完整，请联系管理员在管理后台完善厂商配置")
+        return model_row, target
 
-        # 5) 累计额度：条件 UPDATE 原子预扣，超额则拒绝
+    def _reserve(self, session: Session, user: VipUserRow) -> None:
+        """累计额度：条件 UPDATE 原子预扣，超额则拒绝。"""
         quota_total = user.quota_total
         if not VipUserRepository(session).reserve_quota(user.id):
             session.rollback()
@@ -392,6 +392,14 @@ class VipService:
                 f"累计调用次数已用完（上限 {quota_total} 次），请联系管理员续次"
             )
         session.commit()
+
+    def chat(
+        self, session: Session, user: VipUserRow, model: Optional[str], messages: List[Dict[str, str]]
+    ) -> VipChatResponse:
+        """VIP 调用 AI（非流式）：校验 → 预扣 → 上游 → 记账。"""
+        model_row, target = self._guard(session, user, model)
+        self._reserve(session, user)
+        calls = VipCallRepository(session)
 
         prompt_chars = sum(len(m.get("content", "")) for m in messages)
         try:
@@ -424,6 +432,79 @@ class VipService:
             todayUsed=today_used,
             latencyMs=reply.latency_ms,
         )
+
+    def chat_stream(
+        self, session: Session, user: VipUserRow, model: Optional[str], messages: List[Dict[str, str]]
+    ) -> Iterator[Dict[str, object]]:
+        """VIP 流式调用 AI：逐事件产出 ``start / reasoning / content / done / error``。
+
+        为什么要流式（用户明确要求）:
+            推理模型会先思考几十秒再吐正文，非流式在这段时间里毫无反馈，
+            用户会以为应用卡死。流式把 ``reasoning_content`` 与正文分别推给前端，
+            前端可实时显示"思考过程"和生成中的文字。
+
+        记账口径（与记录一次成功调用等价）:
+            - 正常结束：记一条 OK，扣 1 次；
+            - 上游报错：回退额度并记 ERROR；
+            - 客户端中途断开：已产生输出就按 OK 计（上游已经计过费），
+              一个字都没产出才回退。
+        """
+        model_row, target = self._guard(session, user, model)
+        self._reserve(session, user)
+        calls = VipCallRepository(session)
+        prompt_chars = sum(len(m.get("content", "")) for m in messages)
+        started = time.perf_counter()
+        content_parts: List[str] = []
+        reasoning_parts: List[str] = []
+        recorded = {"done": False}
+
+        def _record(status: str, error: str, latency_ms: int) -> None:
+            if recorded["done"]:
+                return
+            recorded["done"] = True
+            calls.add(VipAiCallRow(
+                vip_user_id=user.id, model_key=model_row.model_key, status=status,
+                prompt_chars=prompt_chars,
+                reply_chars=len("".join(content_parts)),
+                latency_ms=latency_ms, error=error[:200], created_at=_now(),
+            ))
+            session.commit()
+
+        yield {"type": "start", "model": target.model_key}
+        try:
+            for event in self.gateway.chat_stream(target, messages):
+                if event.get("type") == "reasoning":
+                    reasoning_parts.append(str(event.get("text", "")))
+                else:
+                    content_parts.append(str(event.get("text", "")))
+                yield event
+        except AiUpstreamError as exc:
+            VipUserRepository(session).refund_quota(user.id)
+            _record("ERROR", str(exc), 0)
+            yield {"type": "error", "message": str(exc)}
+            return
+        except GeneratorExit:
+            # 客户端关闭连接：有输出按成功计，无输出回退额度
+            if content_parts or reasoning_parts:
+                _record("OK", "", int((time.perf_counter() - started) * 1000))
+            else:
+                VipUserRepository(session).refund_quota(user.id)
+                _record("ERROR", "客户端中断", 0)
+            raise
+
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        _record("OK", "", latency_ms)
+        session.refresh(user)
+        today_used = calls.count_ok_since(user.id, _today_start_utc())
+        yield {
+            "type": "done",
+            "model": target.model_key,
+            "latencyMs": latency_ms,
+            "remaining": self._remaining(user.quota_total, user.quota_used),
+            "todayUsed": today_used,
+            "reply": "".join(content_parts),
+            "reasoning": "".join(reasoning_parts)[:8000],
+        }
 
     # ------------------------------------------------------- VIP 自助视图数据
     def self_view(self, session: Session, user: VipUserRow) -> Dict[str, object]:

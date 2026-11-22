@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterator, List, Optional, Sequence
 
 import httpx
 
@@ -203,12 +204,14 @@ class AiGateway:
         return reply.model or target.model_key
 
     # ------------------------------------------------------------------ 对话
-    def build_payload(self, target: ChatTarget, messages: Sequence[Dict[str, str]]) -> Dict[str, object]:
+    def build_payload(
+        self, target: ChatTarget, messages: Sequence[Dict[str, str]], stream: bool = False
+    ) -> Dict[str, object]:
         """组装请求体，含厂商风格的思考强度参数（可单测）。"""
         payload: Dict[str, object] = {
             "model": target.model_key,
             "messages": trim_messages(messages, target.context_window),
-            "stream": False,
+            "stream": stream,
         }
         if target.temperature is not None:
             payload["temperature"] = target.temperature
@@ -296,3 +299,100 @@ class AiGateway:
             latency_ms=latency_ms,
             reasoning=thought,
         )
+
+    # ------------------------------------------------------------------ 流式
+    def chat_stream(
+        self, target: ChatTarget, messages: Sequence[Dict[str, str]]
+    ) -> Iterator[Dict[str, str]]:
+        """流式对话：逐块产出 ``{"type": "reasoning"|"content", "text": ...}``。
+
+        为什么必须流式:
+            推理模型（如硅基流动上的 XingChen、DeepSeek-R1 系）先输出几十秒的
+            思考过程，然后才吐正文。非流式接口在这段时间里什么都不返回，用户会
+            以为应用卡死。流式还能把 ``reasoning_content`` 单独展示成"思考过程"。
+
+        Raises:
+            AiUpstreamError: 未配置、HTTP 错误、或上游返回无法解析的流。
+        """
+        if not target.ready():
+            raise AiUpstreamError("AI 模型服务尚未配置完整，请联系管理员")
+        body = self.build_payload(target, messages, stream=True)
+        url = f"{target.base_url.strip().rstrip('/')}/chat/completions"
+        try:
+            with self._client.stream(
+                "POST", url, headers=self._headers(target.api_key), json=body,
+                timeout=target.timeout or self.timeout,
+            ) as resp:
+                if resp.status_code in (401, 403):
+                    raise AiUpstreamError("密钥无效或已过期，请联系管理员更新")
+                if resp.status_code == 429:
+                    raise AiUpstreamError("厂商限流，请稍后重试")
+                if resp.status_code >= 400:
+                    logger.warning("AI 流式上游返回错误 vendor=%s status=%s",
+                                   target.vendor, resp.status_code)
+                    raise AiUpstreamError(f"AI 上游返回 {resp.status_code}，请稍后重试")
+                yield from self._parse_stream(resp)
+        except httpx.TimeoutException as exc:
+            raise AiUpstreamError("AI 上游响应超时，请稍后重试或调大该厂商的超时设置") from exc
+        except httpx.HTTPError as exc:
+            logger.warning("AI 流式请求异常 vendor=%s err=%s", target.vendor, type(exc).__name__)
+            raise AiUpstreamError("与 AI 上游的连接被中断，请再试一次") from exc
+
+    @staticmethod
+    def _parse_stream(resp: httpx.Response) -> Iterator[Dict[str, str]]:
+        """解析 OpenAI 兼容的 SSE 流。
+
+        兼容两种上游行为：
+            - 标准 SSE（``data: {...}`` 逐块，末行 ``data: [DONE]``）；
+            - 少数实现被要求 stream 却一次性返回完整 JSON —— 此时按普通响应解析，
+              整段作为一次 content 事件吐出，前端不会卡住。
+        """
+        produced = False
+        for raw in resp.iter_lines():
+            line = (raw or "").strip()
+            if not line:
+                continue
+            if not line.startswith("data:"):
+                # 非 SSE：可能是整段 JSON（无 data: 前缀）
+                if line.startswith("{"):
+                    try:
+                        payload = json.loads(line)
+                    except ValueError:
+                        continue
+                    for event in _events_from_chunk(payload):
+                        produced = True
+                        yield event
+                continue
+            data = line[5:].strip()
+            if data in ("[DONE]", "DONE"):
+                break
+            try:
+                payload = json.loads(data)
+            except ValueError:
+                continue
+            for event in _events_from_chunk(payload):
+                produced = True
+                yield event
+            if payload.get("choices") and (payload["choices"][0].get("finish_reason")):
+                break
+        if not produced:
+            raise AiUpstreamError("AI 上游没有返回任何内容")
+
+
+def _events_from_chunk(payload: Dict[str, object]) -> Iterator[Dict[str, str]]:
+    """从单个 SSE chunk 里抽出思考增量与正文增量。"""
+    choices = payload.get("choices") or []
+    if not isinstance(choices, list) or not choices:
+        return
+    first = choices[0] if isinstance(choices[0], dict) else {}
+    delta = first.get("delta")
+    if not isinstance(delta, dict):
+        # 非流式格式兜底：message.content
+        message = first.get("message")
+        delta = message if isinstance(message, dict) else {}
+    thought = delta.get("reasoning_content") or delta.get("reasoning") or ""
+    content = delta.get("content") or ""
+    if isinstance(thought, str) and thought:
+        yield {"type": "reasoning", "text": thought}
+    if isinstance(content, str) and content:
+        yield {"type": "content", "text": content}

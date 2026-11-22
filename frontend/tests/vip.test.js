@@ -68,7 +68,33 @@ test("app.js 暴露页面上下文快照供 AI 使用", () => {
   assert.match(appJs, /window\.__affinContext\s*=\s*buildAiContext/);
   assert.match(appJs, /【当前页面】/);
   assert.match(appJs, /【图表摘要】/);
-  assert.match(appJs, /【当前页面表格（已截断）】/);
+  assert.match(appJs, /【当前页面表格（已截断，时间从新到旧）】/);
   assert.match(appJs, /4000/, "上下文应有长度上限");
   assert.match(appJs, /tableDigest/, "应只采集可见表格");
+});
+
+test("AI 助手走流式接口，并实时展示思考过程与生成状态", () => {
+  assert.match(vipJs, /\/vip\/ai\/chat\/stream/, "应调用流式接口");
+  assert.match(vipJs, /text\/event-stream/);
+  assert.match(vipJs, /getReader\(\)/, "应用 ReadableStream 增量读取");
+  assert.match(vipJs, /data:\s*/, "应解析 SSE 的 data: 前缀");
+  assert.match(vipJs, /event\.type === "reasoning"/, "思考增量单独处理");
+  assert.match(vipJs, /event\.type === "content"/, "正文增量追加");
+  assert.match(vipJs, /思考中/, "应有思考中的状态提示");
+  assert.match(vipJs, /生成中/);
+  assert.match(vipJs, /ai-think/);
+  assert.match(appCss, /\.ai-think-body/, "思考区样式");
+  assert.match(appCss, /\.ai-status/);
+});
+
+test("页面上下文按当前视图采集、时间从新到旧", () => {
+  const appJs = readFileSync(new URL("../assets/app.js", import.meta.url), "utf8");
+  assert.match(appJs, /currentViewRoot/, "应限定在当前可见视图内采集");
+  assert.match(appJs, /collectSummaries/, "应采集快照/口径等关键数值块");
+  assert.match(appJs, /looksLikeDate/);
+  assert.match(appJs, /localeCompare\(aText\)|bText\.localeCompare/, "时间列应降序排序");
+  assert.match(appJs, /从新到旧/, "文本要标注排序口径");
+  assert.match(appJs, /view\.viewKey === "valuation-chart"/,
+    "图表摘要只在估值视图输出，避免把其它视图的残留数据混进来");
+  assert.match(appJs, /年龄|时间在列|dateCols >= 2/, "应识别时间在列的表格");
 });

@@ -1249,7 +1249,59 @@ import { initAccessView } from "./access-view.js";
     return Math.round((to / from - 1) * 10000) / 100;
   }
 
-  /** 当前可见表格的摘要：表头 + 每表前若干行，单元格用 | 分隔。 */
+  /** 摘要块选择器：各模块把"关键数值"放在这些容器里（含最新快照）。 */
+  var SUMMARY_SELECTORS = ".div-snapshot, .fin-meta, .compare-meta, .peer-sub, "
+    + ".peer-badges, .chart-sub, .fund-profile-head, .dca-summary, [id$=\"Meta\"]";
+
+  /** 当前可见的视图根节点（基金内部各 pane 由 hidden 控制，一并过滤）。 */
+  function currentViewRoot() {
+    var views = Array.prototype.slice.call(document.querySelectorAll("main.content .view"));
+    return views.filter(function (view) { return view.offsetParent !== null; })[0] || null;
+  }
+
+  /**
+   * 采集当前视图里的"关键数值"块（股息率快照、财报口径、对比摘要等）。
+   *
+   * 这些块往往就是页面上最显眼的数字，而它们并不在 <table> 里 ——
+   * 只扫表格会让模型看不到"当前股息率"这种最关键的最新值。
+   */
+  function collectSummaries(root, maxChars) {
+    if (!root) return "";
+    var kept = [];
+    var out = [];
+    Array.prototype.forEach.call(root.querySelectorAll(SUMMARY_SELECTORS), function (node) {
+      if (node.offsetParent === null) return;
+      var text = squeeze(node.textContent);
+      if (!text) return;
+      // 父容器已收录就跳过子容器，避免同一段文字重复占额度
+      var duplicated = kept.some(function (other) {
+        return other === node || other.contains(node) || node.contains(other);
+      });
+      if (duplicated) return;
+      kept.push(node);
+      if (text.length > 600) text = text.slice(0, 600) + "…";
+      out.push("· " + text);
+      if (out.join("\n").length > maxChars) return;
+    });
+    return out.join("\n").slice(0, maxChars);
+  }
+
+  /** 判断一个表头单元格是否像时间（列名或列值都可能）。 */
+  function looksLikeDate(text) {
+    return /^\d{4}(-\d{2}(-\d{2})?)?$/.test(text)
+      || /^\d{4}\s*(年|中报|年报|一季报|三季报|半年报)/.test(text)
+      || /^\d{4}[-/]\d{1,2}$/.test(text);
+  }
+
+  /**
+   * 表格摘要，**保证时间维度从新到旧**。
+   *
+   * 两种常见排布都处理：
+   *   - 时间在行（首列是报告期/日期）：按该列降序后再截取，避免只抓到最旧几行；
+   *   - 时间在列（财报那种"指标为行、报告期为列"）：列本身已是新→旧，
+   *     截断到前若干列即可。
+   * 每表最多 6 行、每行最多 10 个单元格，总长受限，防止把 32 期财报整张贴进提示词。
+   */
   function tableDigest(maxRowsPerTable, maxChars) {
     var blocks = [];
     var tables = Array.prototype.slice.call(document.querySelectorAll("table"))
@@ -1259,13 +1311,37 @@ import { initAccessView } from "./access-view.js";
       var head = Array.prototype.slice.call(table.querySelectorAll("thead th"))
         .map(function (th) { return squeeze(th.textContent); })
         .filter(Boolean);
-      var rows = Array.prototype.slice.call(table.querySelectorAll("tbody tr"))
-        .slice(0, maxRowsPerTable);
+      var dateCols = head.filter(looksLikeDate).length;
+      var rows = Array.prototype.slice.call(table.querySelectorAll("tbody tr"));
+      var note = "";
+      var colLimit = 10;
+
+      if (dateCols >= 2) {
+        // 时间在列：列顺序即时间顺序，保留最前面的（最新）若干列
+        colLimit = 8;
+        note = "（列按时间从新到旧，仅列最新 8 期）";
+      } else {
+        var timeIndex = head.findIndex(function (cell) {
+          return /日期|时间|年度|报告期|交易日|年份/.test(cell);
+        });
+        if (timeIndex >= 0) {
+          rows = rows.slice().sort(function (a, b) {
+            var aCells = a.querySelectorAll("td");
+            var bCells = b.querySelectorAll("td");
+            var aText = aCells[timeIndex] ? squeeze(aCells[timeIndex].textContent) : "";
+            var bText = bCells[timeIndex] ? squeeze(bCells[timeIndex].textContent) : "";
+            return bText.localeCompare(aText);   // 降序：最新在前
+          });
+          note = "（按" + head[timeIndex] + "从新到旧）";
+        }
+      }
+
       var lines = [];
-      if (head.length) lines.push(head.join(" | "));
-      rows.forEach(function (tr) {
+      if (head.length) lines.push(head.slice(0, colLimit).join(" | ") + note);
+      rows.slice(0, maxRowsPerTable).forEach(function (tr) {
         var cells = Array.prototype.slice.call(tr.querySelectorAll("td"))
           .map(function (td) { return squeeze(td.textContent); })
+          .slice(0, colLimit)
           .filter(Boolean);
         if (cells.length) lines.push(cells.join(" | "));
       });
@@ -1274,7 +1350,7 @@ import { initAccessView } from "./access-view.js";
     return blocks.join("\n").slice(0, maxChars);
   }
 
-  /** 图表摘要：来自已加载的 payload，不额外请求接口。 */
+  /** 图表摘要：只在估值绘图视图使用，避免把别处残留的 payload 混进当前页面上下文。 */
   function chartDigest() {
     var payload = state.payload;
     if (!payload || !payload.points || !payload.points.length) return "";
@@ -1320,14 +1396,19 @@ import { initAccessView } from "./access-view.js";
   /**
    * 给 AI 助手的页面上下文快照。
    *
-   * 只读当前页面**已经展示出来**的内容（已选标的、查询参数、图表摘要、可见表格），
-   * 不额外请求接口、不读本地存储，避免把用户没看的数据也一并送出。
-   * 返回文本控制在 4000 字符内，交给 vip.js 作为 system 消息发送。
+   * 三条硬约束（都是踩过坑后定下的）:
+   *   1. **只读当前视图**：切到股息率页时，不能把估值图视图残留的 payload 带进去，
+   *      否则模型拿到的是"另一个页面"的股价与估值带，答案会对不上页面；
+   *   2. **时间从新到旧**：历史表格一律按时间降序后再截断，避免只把最旧几行
+   *      喂给模型（曾出现"股息率明显滞后"的根因）；
+   *   3. **优先最新快照**：股息率/利差这类"当前值"在摘要卡片里，不在表格里，
+   *      必须单独采集，否则模型只能靠表格差值反推。
    *
    * @returns {{text: string, meta: object}} 上下文文本与简要元信息
    */
   function buildAiContext() {
     var view = currentView();
+    var root = currentViewRoot();
     var lines = [];
     var title = [view.module, view.viewName].filter(Boolean).join(" · ");
     lines.push("【当前页面】" + (title || "未知"));
@@ -1358,20 +1439,26 @@ import { initAccessView } from "./access-view.js";
     params.push("复权 " + adjustLabel);
     var metricLabel = state.activeMetric === "PRICE" ? "股价" : state.activeMetric;
     params.push("当前指标 " + metricLabel);
-    if (params.length) lines.push("【查询参数】" + params.join("，"));
+    lines.push("【查询参数】" + params.join("，"));
 
-    var digest = chartDigest();
-    if (digest) lines.push("【图表摘要】" + digest);
+    // 摘要卡片：股息率/利差/口径等最新值
+    var summaries = collectSummaries(root, 1200);
+    if (summaries) lines.push("【页面关键数值】\n" + summaries);
+
+    // 估值图的数据摘要只在估值视图给（其它视图的 state.payload 是历史残留）
+    if (view.viewKey === "valuation-chart") {
+      var digest = chartDigest();
+      if (digest) lines.push("【图表摘要】" + digest);
+    }
 
     var tables = tableDigest(6, 1800);
-    if (tables) lines.push("【当前页面表格（已截断）】\n" + tables);
+    if (tables) lines.push("【当前页面表格（已截断，时间从新到旧）】\n" + tables);
 
     var text = lines.join("\n");
     if (text.length > 4000) text = text.slice(0, 4000) + "\n…（已截断）";
     return { text: text, meta: { module: view.module, view: view.viewKey, chars: text.length } };
   }
 
-  // 供 vip.js 读取：两个模块互不 import，用 window 桥接，避免加载顺序耦合。
   window.__affinContext = buildAiContext;
 
   if (document.readyState === "loading") {

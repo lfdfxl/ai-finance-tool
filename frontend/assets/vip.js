@@ -88,6 +88,8 @@ function buildSystemMessage() {
     content:
       "你是「AI金融数据工具」页面内的分析助手。用户此刻正在查看下面这些由工具抓取的页面数据，"
       + "请优先基于这些数据回答；数据不足或与问题无关时如实说明，不要编造数值。\n"
+      + "数据按时间**从新到旧**排列，涉及「当前/最新」的判断请以最前面的数值为准；"
+      + "表格若被截断，不要假设截断部分不存在。\n"
       + "金额与比率按页面口径理解，回答不要给投资建议。\n\n"
       + ctx.text
   };
@@ -238,6 +240,83 @@ function renderMessages() {
 }
 
 // -------------------------------------------------------------------- 提问
+/** 新建一条"正在生成"的助手消息，返回可增量更新的引用。 */
+function beginAssistantMessage() {
+  const box = el("aiMessages");
+  const empty = box.querySelector(".ai-empty");
+  if (empty) box.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.className = "ai-msg ai-msg--assistant";
+
+  const think = document.createElement("details");
+  think.className = "ai-think";
+  think.hidden = true;
+  think.open = true;
+  const summary = document.createElement("summary");
+  summary.textContent = "思考过程";
+  const thinkBody = document.createElement("div");
+  thinkBody.className = "ai-think-body";
+  think.appendChild(summary);
+  think.appendChild(thinkBody);
+
+  const body = document.createElement("p");
+  body.className = "ai-stream-body";
+  const status = document.createElement("div");
+  status.className = "ai-status";
+  status.textContent = "正在连接模型…";
+
+  wrap.appendChild(think);
+  wrap.appendChild(body);
+  wrap.appendChild(status);
+  box.appendChild(wrap);
+  box.scrollTop = box.scrollHeight;
+  return { wrap: wrap, think: think, thinkBody: thinkBody, body: body, status: status,
+           text: "", thought: "", error: "" };
+}
+
+/** 读取 SSE 流；每个事件交给 onEvent 处理。 */
+function streamChat(body, onEvent) {
+  return fetch(API + "/vip/ai/chat/stream", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      Authorization: "Bearer " + state.token
+    },
+    body: JSON.stringify(body)
+  }).then(function (resp) {
+    if (resp.status === 401) {
+      clearSession();
+      throw new Error("登录已过期，请重新登录");
+    }
+    if (!resp.ok || !resp.body) {
+      return resp.json().catch(function () { return null; }).then(function (payload) {
+        throw new Error((payload && payload.message) || "请求失败（" + resp.status + "）");
+      });
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    function pump() {
+      return reader.read().then(function (result) {
+        if (result.done) return;
+        buffer += decoder.decode(result.value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf("\n\n")) >= 0) {
+          const chunk = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 2);
+          if (!chunk.startsWith("data:")) continue;
+          let event = null;
+          try { event = JSON.parse(chunk.slice(5).trim()); } catch (err) { event = null; }
+          if (event) onEvent(event);
+        }
+        return pump();
+      });
+    }
+    return pump();
+  });
+}
+
 function ask() {
   const input = el("aiInput");
   const text = (input.value || "").trim();
@@ -267,30 +346,67 @@ function ask() {
     messages.push({ role: m.role, content: m.content });
   });
 
-  vreq("/vip/ai/chat", { method: "POST", body: { model: model, messages: messages } })
-    .then(function (data) {
-      state.history.push({ role: "assistant", content: data.reply });
-      appendMsg("assistant", data.reply);
-      if (state.usage) {
-        state.usage.remaining = data.remaining;
-        state.usage.quotaUsed = (state.usage.quotaUsed || 0) + 1;
-        state.usage.todayUsed = data.todayUsed;
-        state.usage.todayRemaining = state.usage.quotaDaily < 0 ? -1 :
-          Math.max(0, state.usage.quotaDaily - data.todayUsed);
+  const view = beginAssistantMessage();
+  const box = el("aiMessages");
+
+  streamChat({ model: model, messages: messages }, function (event) {
+    if (event.type === "start") {
+      view.status.textContent = "模型已连接，正在处理…";
+    } else if (event.type === "reasoning") {
+      view.think.hidden = false;
+      view.thought += event.text;
+      view.thinkBody.textContent = view.thought;
+      view.status.textContent = "思考中…";
+    } else if (event.type === "content") {
+      view.text += event.text;
+      view.body.textContent = view.text;
+      view.status.textContent = "生成中…";
+    } else if (event.type === "done") {
+      // 前端拼的可能被截断（断网/提前关闭），以服务端汇总为准
+      if (event.reply && event.reply.length > view.text.length) {
+        view.text = event.reply;
+        view.body.textContent = view.text;
       }
+      if (event.reasoning && !view.thought) {
+        view.thought = event.reasoning;
+        view.think.hidden = false;
+        view.thinkBody.textContent = view.thought;
+      }
+      if (state.usage) {
+        state.usage.remaining = event.remaining;
+        state.usage.quotaUsed = (state.usage.quotaUsed || 0) + 1;
+        state.usage.todayUsed = event.todayUsed;
+        state.usage.todayRemaining = state.usage.quotaDaily < 0 ? -1 :
+          Math.max(0, state.usage.quotaDaily - event.todayUsed);
+      }
+      view.status.textContent = "已完成" + (event.latencyMs ? " · " + (event.latencyMs / 1000).toFixed(1) + "s" : "");
       renderUsage();
-    })
-    .catch(function (err) {
-      // 失败的提问不留在上下文里，避免下一轮把"没答上来的问题"重复发一遍
+    } else if (event.type === "error") {
+      view.error = event.message || "调用失败";
+      view.status.textContent = "调用失败：" + view.error;
+      view.status.classList.add("is-error");
+    }
+    box.scrollTop = box.scrollHeight;
+  }).catch(function (err) {
+    view.error = err.message || "调用失败";
+    view.status.textContent = "调用失败：" + view.error;
+    view.status.classList.add("is-error");
+  }).then(function () {
+    state.busy = false;
+    view.status.classList.toggle("is-error", Boolean(view.error));
+    if (view.text) {
+      state.history.push({ role: "assistant", content: view.text });
+    } else {
+      // 没有正文（纯失败）：把这轮提问从上下文里撤掉，避免下一轮重复发
       state.history.pop();
       renderMessages();
-      setText("aiError", err.message);
-      show(el("aiError"), true);
-    })
-    .then(function () {
-      state.busy = false;
-      renderUsage();
-    });
+      if (view.error) {
+        setText("aiError", view.error);
+        show(el("aiError"), true);
+      }
+    }
+    renderUsage();
+  });
 }
 
 // -------------------------------------------------------------------- 绑定

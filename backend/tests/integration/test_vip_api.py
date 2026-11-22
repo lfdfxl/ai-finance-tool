@@ -107,6 +107,22 @@ class FakeGateway:
     def list_models(self, base_url: str, api_key: str, timeout: float = 30) -> List[str]:
         return ["deepseek-chat", "deepseek-reasoner"]
 
+    def chat_stream(self, target, messages):
+        self.calls.append((target, messages))
+        if self.error:
+            raise AiUpstreamError(self.error)
+        yield {"type": "reasoning", "text": "先看估值位置。"}
+        yield {"type": "content", "text": "当前偏"}
+        yield {"type": "content", "text": "高。"}
+
+    def chat_stream(self, target, messages):
+        self.calls.append((target, messages))
+        if self.error:
+            raise AiUpstreamError(self.error)
+        yield {"type": "reasoning", "text": "先看估值位置。"}
+        yield {"type": "content", "text": "当前偏"}
+        yield {"type": "content", "text": "高。"}
+
 
 def _install_gateway(client: TestClient, gateway: FakeGateway) -> None:
     container = client.app.state.container  # type: ignore[attr-defined]
@@ -396,3 +412,183 @@ class TestVipAiCall:
             "username": "vip01", "password": "Vip@12345678",
         })
         assert r.status_code == 401
+
+
+class TestVipChatStream:
+    """流式调用：能实时拿到思考与正文，且记账口径与非流式一致。"""
+
+    def _events(self, text: str) -> List[dict]:
+        import json as _json
+
+        out = []
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                try:
+                    out.append(_json.loads(line[5:].strip()))
+                except ValueError:
+                    continue
+        return out
+
+    def test_requires_login(self, client: TestClient) -> None:
+        r = client.post("/api/v1/vip/ai/chat/stream",
+                        json={"messages": [{"role": "user", "content": "hi"}]})
+        assert r.status_code == 401
+
+    def test_stream_emits_reasoning_content_and_done(self, client: TestClient) -> None:
+        token = _admin_token(client)
+        key = _setup_model(client, token)
+        _create_vip(client, token, models=[key])
+        _install_gateway(client, FakeGateway())
+        vip_token = _vip_login(client)
+
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token), json={
+            "model": key, "messages": [{"role": "user", "content": "现在能买吗"}],
+        })
+        assert r.status_code == 200, r.text[:300]
+        assert "text/event-stream" in r.headers.get("content-type", "")
+        events = self._events(r.text)
+        kinds = [e["type"] for e in events]
+        assert kinds[0] == "start"
+        assert "reasoning" in kinds, "必须把思考过程单独推送，否则前端只能干等"
+        assert "content" in kinds
+        done = events[-1]
+        assert done["type"] == "done"
+        assert done["reply"] == "当前偏高。"
+        assert done["remaining"] == 9 and done["todayUsed"] == 1
+
+        usage = client.get("/api/v1/vip/usage", headers=_auth(vip_token)).json()["data"]
+        assert usage["quotaUsed"] == 1
+        assert usage["recentCalls"][0]["status"] == "OK"
+
+    def test_stream_error_refunds_and_emits_event(self, client: TestClient) -> None:
+        token = _admin_token(client)
+        key = _setup_model(client, token)
+        _create_vip(client, token, models=[key])
+        _install_gateway(client, FakeGateway(error="厂商限流"))
+        vip_token = _vip_login(client)
+
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token),
+                        json={"messages": [{"role": "user", "content": "hi"}]})
+        events = self._events(r.text)
+        assert events[-1]["type"] == "error"
+        assert "限流" in events[-1]["message"]
+
+        listed = client.get("/api/v1/admin/vip-users", headers=_auth(token)).json()["data"]
+        assert listed[0]["quotaUsed"] == 0, "流式失败同样要回退额度"
+        usage = client.get("/api/v1/vip/usage", headers=_auth(vip_token)).json()["data"]
+        assert usage["recentCalls"][0]["status"] == "ERROR"
+
+    def test_stream_business_error_as_event(self, client: TestClient) -> None:
+        """流已开始后才发现没有可用模型：以 error 事件下发而不是断流。"""
+        token = _admin_token(client)
+        _create_vip(client, token, models=[])
+        vip_token = _vip_login(client)
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token),
+                        json={"messages": [{"role": "user", "content": "hi"}]})
+        events = self._events(r.text)
+        assert events[-1]["type"] == "error"
+        assert "尚未" in events[-1]["message"]
+
+    def test_stream_rejects_unauthorized_model(self, client: TestClient) -> None:
+        token = _admin_token(client)
+        key = _setup_model(client, token)
+        _create_vip(client, token, models=[key])
+        _install_gateway(client, FakeGateway())
+        vip_token = _vip_login(client)
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token), json={
+            "model": "qwen-plus", "messages": [{"role": "user", "content": "hi"}],
+        })
+        events = self._events(r.text)
+        assert events[-1]["type"] == "error"
+        assert "授权范围" in events[-1]["message"]
+
+
+class TestVipChatStream:
+    """流式调用：能实时拿到思考与正文，且记账口径与非流式一致。"""
+
+    def _events(self, text: str) -> List[dict]:
+        import json as _json
+
+        out = []
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                try:
+                    out.append(_json.loads(line[5:].strip()))
+                except ValueError:
+                    continue
+        return out
+
+    def test_requires_login(self, client: TestClient) -> None:
+        r = client.post("/api/v1/vip/ai/chat/stream",
+                        json={"messages": [{"role": "user", "content": "hi"}]})
+        assert r.status_code == 401
+
+    def test_stream_emits_reasoning_content_and_done(self, client: TestClient) -> None:
+        token = _admin_token(client)
+        key = _setup_model(client, token)
+        _create_vip(client, token, models=[key])
+        _install_gateway(client, FakeGateway())
+        vip_token = _vip_login(client)
+
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token), json={
+            "model": key, "messages": [{"role": "user", "content": "现在能买吗"}],
+        })
+        assert r.status_code == 200, r.text[:300]
+        assert "text/event-stream" in r.headers.get("content-type", "")
+        events = self._events(r.text)
+        kinds = [e["type"] for e in events]
+        assert kinds[0] == "start"
+        assert "reasoning" in kinds, "必须把思考过程单独推送，否则前端只能干等"
+        assert "content" in kinds
+        done = events[-1]
+        assert done["type"] == "done"
+        assert done["reply"] == "当前偏高。"
+        assert done["remaining"] == 9 and done["todayUsed"] == 1
+
+        usage = client.get("/api/v1/vip/usage", headers=_auth(vip_token)).json()["data"]
+        assert usage["quotaUsed"] == 1
+        assert usage["recentCalls"][0]["status"] == "OK"
+
+    def test_stream_error_refunds_and_emits_event(self, client: TestClient) -> None:
+        token = _admin_token(client)
+        key = _setup_model(client, token)
+        _create_vip(client, token, models=[key])
+        _install_gateway(client, FakeGateway(error="厂商限流"))
+        vip_token = _vip_login(client)
+
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token),
+                        json={"messages": [{"role": "user", "content": "hi"}]})
+        events = self._events(r.text)
+        assert events[-1]["type"] == "error"
+        assert "限流" in events[-1]["message"]
+
+        listed = client.get("/api/v1/admin/vip-users", headers=_auth(token)).json()["data"]
+        assert listed[0]["quotaUsed"] == 0, "流式失败同样要回退额度"
+        usage = client.get("/api/v1/vip/usage", headers=_auth(vip_token)).json()["data"]
+        assert usage["recentCalls"][0]["status"] == "ERROR"
+
+    def test_stream_business_error_as_event(self, client: TestClient) -> None:
+        """流已开始后才发现没有可用模型：以 error 事件下发而不是断流。"""
+        token = _admin_token(client)
+        _create_vip(client, token, models=[])
+        vip_token = _vip_login(client)
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token),
+                        json={"messages": [{"role": "user", "content": "hi"}]})
+        events = self._events(r.text)
+        assert events[-1]["type"] == "error"
+        assert "尚未" in events[-1]["message"]
+
+    def test_stream_rejects_unauthorized_model(self, client: TestClient) -> None:
+        token = _admin_token(client)
+        key = _setup_model(client, token)
+        _create_vip(client, token, models=[key])
+        _install_gateway(client, FakeGateway())
+        vip_token = _vip_login(client)
+        r = client.post("/api/v1/vip/ai/chat/stream", headers=_auth(vip_token), json={
+            "model": "qwen-plus", "messages": [{"role": "user", "content": "hi"}],
+        })
+        events = self._events(r.text)
+        assert events[-1]["type"] == "error"
+        assert "授权范围" in events[-1]["message"]
