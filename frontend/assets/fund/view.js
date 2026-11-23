@@ -412,7 +412,8 @@ function renderFundHistory(items) {
       var item = items[Number(chip.getAttribute("data-index"))];
       if (item) selectFund(item);
     });
-    chip.addEventListener("keydown", function (e) {
+    chip.addEventListener("keydown", function (ev) {
+      var e = /** @type {KeyboardEvent} */ (ev);
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
       var item = items[Number(chip.getAttribute("data-index"))];

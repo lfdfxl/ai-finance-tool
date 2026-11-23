@@ -2077,6 +2077,39 @@ data: {"type":"error","message":"..."}                     // 业务错误（配
 
 ---
 
+## 16. 严格类型检查回归修复（2026-11-23）
+
+从 GitHub 同步 main + ai-analysis 双分支后（两个分支同指向 `faaac25`，落后 10 个提交），
+`tsc -p jsconfig.json` 由 0 error 变成 **302 error**——与 §15.10 同类问题：远程合入的
+AI 分析模块（admin/vip/access-view）只写了逻辑、没写 JSDoc 注解。
+
+**分布**：admin.js 170、vip.js 61、app.js 37、access-view.js 15、dividend.js 8、
+fund/compare/view.js 3、fund/view.js 2、fund/dca/view.js 2、finance.js 2、
+fund/dca/option.js 1、fund/dca/constants.js 1。
+按错误码：TS2339 151、TS7006 84、TS18047/18048 21、TS7053 11 等。
+
+**根因与修法**（沿用 §15.10 的方法，不用 `@ts-nocheck` / 放宽 `checkJs` / 字段标 `any` 蒙混）：
+1. **参数隐式 any（TS7006）**——回调签名缺注解。逐补 `@param {类型}`，键盘事件单独收窄为
+   `KeyboardEvent`（`keydown` 回调参数被推断成 `Event`，没有 `.key`）；
+2. **DOM 元素属性不存在（TS2339）**——`el()` 只返回 `HTMLElement`，调用方却取 `.value` / `.checked`。
+   补 `field()`（input/select）、`checkbox()`、`button()` 三个收窄助手；
+3. **state 被推断成 never/null**——字面量初始化 `user: null`、`users: []` 让 tsc 认定属性不存在。
+   用 `@typedef` 定义结构再 `/** @type {AdminState|VipState|...} */` 显式标注：
+   admin.js 12 个 typedef（AdminUser / ModulePermissionItem / ProviderItem / AdminState 等）、
+   vip.js 9 个（ChatMessage / ChatEvent / VipMe / VipState 等），字段与后端 DTO 一一对应；
+4. **数组索引可能为 undefined（TS2538/18048）**——`.find()` / `searchItems[0]` 加真值守卫；
+   阶段涨幅表的二维数组标注为 `Array<[string, string]>` 元组，消除下标索引告警；
+5. **字符串索引对象（TS7053）**——`{}` 改标注 `Record<string, unknown>` / `Record<string, boolean>`；
+6. **activeView 联合类型不全（TS2367/2322）**——补上 `finance` / `dividend` / `fund-compare`，
+   并显式窄化 `showFundView` 的三个分支（`isFund` 是布尔变量，tsc 不据此收窄联合类型）。
+
+**验证**：
+- tsc 302 → **0 error**；全程未改 `jsconfig.json`，未引入 `@ts-nocheck` / `@ts-ignore` / `@type {any}`
+- 后端 pytest **534 passed** / 0 failure、前端 node --test **213 passed**
+- 11 个文件共 +679 / −175 行，均为注解与等价改写，未改任何运行时逻辑
+
+---
+
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
 
 

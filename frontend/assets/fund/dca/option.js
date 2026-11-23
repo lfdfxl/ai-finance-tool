@@ -108,7 +108,7 @@ export function buildCurveOption(payload) {
  */
 export function buildBarOption(payload) {
   const labels = payload.plans.map((p) => p.label);
-  /** rich 样式名 -> 与左侧折线完全相同的方案色。 */
+  /** rich 样式名 -> 与左侧折线完全相同的方案色。 @type {Record<string, unknown>} */
   const labelStyles = {};
   payload.plans.forEach((_, i) => {
     labelStyles["plan" + i] = { color: PALETTE[i % PALETTE.length], fontWeight: 600 };

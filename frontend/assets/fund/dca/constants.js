@@ -66,6 +66,7 @@ export const QUICK_YEARS = Object.freeze([1, 2, 3, 4, 5, 6]);
  * @param {Date} [now] 注入当前时间，便于测试
  * @returns {{start: string, end: string}} YYYY-MM-DD
  */
+/** @param {number} years @param {Date} [now] */
 export function quickRange(years, now = new Date()) {
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   let start = new Date(end.getFullYear() - years, end.getMonth(), end.getDate());
@@ -73,6 +74,7 @@ export function quickRange(years, now = new Date()) {
   if (start.getMonth() !== end.getMonth()) {
     start = new Date(end.getFullYear() - years, end.getMonth(), 28);
   }
+  /** @param {Date} d */
   const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")
     + "-" + String(d.getDate()).padStart(2, "0");
   return { start: iso(start), end: iso(end) };

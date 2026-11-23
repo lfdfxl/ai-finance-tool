@@ -46,7 +46,7 @@ function show(v, suffix) {
   return v === null || v === undefined || v === "" ? "—" : esc(v) + (suffix || "");
 }
 
-/** @param {Record<string, unknown>} params @returns {Promise<unknown>} */
+/** @param {string} path @param {Record<string, unknown>} params @returns {Promise<unknown>} */
 function apiGet(path, params) {
   var qs = new URLSearchParams();
   for (var k in params) if (Object.prototype.hasOwnProperty.call(params, k)) {
@@ -202,6 +202,7 @@ function metricsTable(p) {
 
 /** @param {import("./validate.js").ComparePayload} p @returns {string} */
 function stageTable(p) {
+  /** @type {Array<[string, string]>} */
   var stages = [["1m", "近1月"], ["3m", "近3月"], ["6m", "近6月"], ["1y", "近1年"], ["3y", "近3年"]];
   var rows = p.metrics.map(function (m) {
     var cells = stages.map(function (s) {
@@ -308,7 +309,8 @@ export function initCompareView() {
   input.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closeList();
     if (e.key === "Enter" && state.searchItems.length) {
-      addFund(state.searchItems[0]);
+      var first = state.searchItems[0];
+      if (first) addFund(first);
       input.value = "";
       closeList();
     }

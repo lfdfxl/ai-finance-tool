@@ -42,6 +42,18 @@ import { initAccessView } from "./access-view.js";
 (function () {
   "use strict";
 
+  /**
+   * 带 AI 上下文钩子的 window 类型。
+   *
+   * 本文件通过 `window.__affinContext = buildAiContext` 向 VIP AI 助手暴露
+   * 页面快照（vip.js 跨脚本读取），lib.dom 的 Window 并不认识这个运行时钩子。
+   * 这里在 IIFE 内用同名局部绑定把类型补全，运行时值仍是全局 window 本身：
+   * 所有既有 window.xxx 用法照常工作，且钩子获得精确的函数签名。
+   *
+   * @type {Window & {__affinContext?: () => {text: string, meta: object}}}
+   */
+  var window = globalThis.window;
+
   /* ----------------------------------------------------------- 常量配置 */
 
   var API = "/api/v1";
@@ -560,6 +572,7 @@ import { initAccessView } from "./access-view.js";
    */
   function apiDelete(path, params) {
     var url = API + path;
+    /** @type {string[]} */
     var pairs = [];
     var query = params || {};
     Object.keys(query).forEach(function (k) {
@@ -618,7 +631,7 @@ import { initAccessView } from "./access-view.js";
         if (target && target.classList && target.classList.contains("history-del")) return;
         pickHistory(chip);
       });
-      chip.addEventListener("keydown", function (e) {
+      /** @type {HTMLElement} */ (chip).addEventListener("keydown", function (e) {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           pickHistory(chip);
@@ -1094,7 +1107,7 @@ import { initAccessView } from "./access-view.js";
   /**
    * 当前视图。
    *
-   * @type {"valuation-chart"|"peer-compare"|"fund-nav"|"fund-dca"}
+   * @type {"valuation-chart"|"finance"|"dividend"|"peer-compare"|"fund-nav"|"fund-compare"|"fund-dca"}
    */
   var activeView = "valuation-chart";
 
@@ -1231,19 +1244,35 @@ import { initAccessView } from "./access-view.js";
 
   /* --------------------------------------------- AI 助手 · 页面上下文快照 */
 
-  /** 压缩空白，避免表格里的换行把上下文撑爆。 */
+  /**
+   * 压缩空白，避免表格里的换行把上下文撑爆。
+   *
+   * @param {unknown} text 原始值（DOM 的 textContent 可能为 null）
+   * @returns {string} 压缩后的单行文本
+   */
   function squeeze(text) {
     return String(text === null || text === undefined ? "" : text).replace(/\s+/g, " ").trim();
   }
 
-  /** 十进制字符串转数字；空值/非数字返回 null。 */
+  /**
+   * 十进制字符串转数字；空值/非数字返回 null。
+   *
+   * @param {unknown} value 原始值
+   * @returns {number|null} 数值；空值或非法值返回 null
+   */
   function num(value) {
     if (value === null || value === undefined || value === "") return null;
     var n = Number(value);
     return isFinite(n) ? n : null;
   }
 
-  /** 变化百分比（保留两位小数）。 */
+  /**
+   * 变化百分比（保留两位小数）。
+   *
+   * @param {number|null} from 起始值
+   * @param {number|null} to 结束值
+   * @returns {number|null} 百分比；无法计算时返回 null
+   */
   function changePct(from, to) {
     if (from === null || to === null || from === 0) return null;
     return Math.round((to / from - 1) * 10000) / 100;
@@ -1264,10 +1293,16 @@ import { initAccessView } from "./access-view.js";
    *
    * 这些块往往就是页面上最显眼的数字，而它们并不在 <table> 里 ——
    * 只扫表格会让模型看不到"当前股息率"这种最关键的最新值。
+   *
+   * @param {Element|null} root 当前视图根节点（无可见视图时为 null）
+   * @param {number} maxChars 结果文本的长度上限
+   * @returns {string} 摘要文本
    */
   function collectSummaries(root, maxChars) {
     if (!root) return "";
+    /** @type {Element[]} 已收录的节点，用于去重父子容器 */
     var kept = [];
+    /** @type {string[]} */
     var out = [];
     Array.prototype.forEach.call(root.querySelectorAll(SUMMARY_SELECTORS), function (node) {
       if (node.offsetParent === null) return;
@@ -1286,7 +1321,12 @@ import { initAccessView } from "./access-view.js";
     return out.join("\n").slice(0, maxChars);
   }
 
-  /** 判断一个表头单元格是否像时间（列名或列值都可能）。 */
+  /**
+   * 判断一个表头单元格是否像时间（列名或列值都可能）。
+   *
+   * @param {string} text 表头单元格文本
+   * @returns {boolean} 是否像时间
+   */
   function looksLikeDate(text) {
     return /^\d{4}(-\d{2}(-\d{2})?)?$/.test(text)
       || /^\d{4}\s*(年|中报|年报|一季报|三季报|半年报)/.test(text)
@@ -1301,8 +1341,13 @@ import { initAccessView } from "./access-view.js";
    *   - 时间在列（财报那种"指标为行、报告期为列"）：列本身已是新→旧，
    *     截断到前若干列即可。
    * 每表最多 6 行、每行最多 10 个单元格，总长受限，防止把 32 期财报整张贴进提示词。
+   *
+   * @param {number} maxRowsPerTable 每张表最多保留的行数
+   * @param {number} maxChars 结果文本的长度上限
+   * @returns {string} 表格摘要文本
    */
   function tableDigest(maxRowsPerTable, maxChars) {
+    /** @type {string[]} */
     var blocks = [];
     var tables = Array.prototype.slice.call(document.querySelectorAll("table"))
       .filter(function (table) { return table.offsetParent !== null; });
@@ -1357,10 +1402,19 @@ import { initAccessView } from "./access-view.js";
     var points = payload.points;
     var first = points[0];
     var last = points[points.length - 1];
-    var parts = ["区间 " + first.date + " ~ " + last.date + "（" + points.length + " 个交易日）"];
-    [["price", "收盘价"], ["pe", "PE(TTM)"], ["pb", "PB(MRQ)"]].forEach(function (pair) {
-      var from = num(first[pair[0]]);
-      var to = num(last[pair[0]]);
+    // noUncheckedIndexedAccess: 下标结果可能是 undefined，先守卫再用。
+    // 用 const 固化收窄结果，回调里也保持非 undefined（var 在闭包中会放宽）。
+    if (!first || !last) return "";
+    const firstPoint = first;
+    const lastPoint = last;
+    var parts = ["区间 " + firstPoint.date + " ~ " + lastPoint.date + "（" + points.length + " 个交易日）"];
+    /** @type {Array<[import("./chart/types.js").MetricField, string]>} */
+    var metricPairs = [
+      ["price", "收盘价"], ["pe", "PE(TTM)"], ["pb", "PB(MRQ)"]
+    ];
+    metricPairs.forEach(function (pair) {
+      var from = num(firstPoint[pair[0]]);
+      var to = num(lastPoint[pair[0]]);
       var chg = changePct(from, to);
       if (to !== null) {
         parts.push(pair[1] + " " + from + " → " + to +
@@ -1368,6 +1422,7 @@ import { initAccessView } from "./access-view.js";
       }
     });
     var bands = payload.bands || {};
+    /** @type {import("./chart/types.js").MetricField} */
     var key = state.activeMetric === "PE" ? "pe" : (state.activeMetric === "PB" ? "pb" : "price");
     var band = bands[key];
     if (band && band.high) {
@@ -1430,8 +1485,8 @@ import { initAccessView } from "./access-view.js";
     }
 
     var params = [];
-    var startInput = document.getElementById("startDate");
-    var endInput = document.getElementById("endDate");
+    var startInput = /** @type {HTMLInputElement|null} */ (document.getElementById("startDate"));
+    var endInput = /** @type {HTMLInputElement|null} */ (document.getElementById("endDate"));
     if (startInput && startInput.value) params.push("起 " + startInput.value);
     if (endInput && endInput.value) params.push("止 " + endInput.value);
     var adjustLabel = state.adjust === "QFQ" ? "前复权"

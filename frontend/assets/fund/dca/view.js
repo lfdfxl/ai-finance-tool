@@ -81,7 +81,8 @@ function selectedFundCode() {
   return span ? (span.textContent || "").trim() : "";
 }
 
-/** 同步快捷年限按钮高亮；years=null 表示用户手动改了日期，全部取消高亮。 */
+/** 同步快捷年限按钮高亮；years=null 表示用户手动改了日期，全部取消高亮。
+ *  @param {number|null} years */
 function markQuickYears(years) {
   Array.from(el("dcaQuickYears").querySelectorAll("[data-dca-years]")).forEach(function (b) {
     b.classList.toggle("is-active", Number(b.getAttribute("data-dca-years")) === years);
@@ -112,7 +113,8 @@ function refreshBudgetPlans() {
   });
 }
 
-/** 点快捷年限：一键设好区间；已选基金时顺手跑一次回测，少点一次「开始回测」。 */
+/** 点快捷年限：一键设好区间；已选基金时顺手跑一次回测，少点一次「开始回测」。
+ *  @param {number} years */
 function applyQuickRange(years) {
   var r = quickRange(years);
   field("dcaStart").value = r.start;

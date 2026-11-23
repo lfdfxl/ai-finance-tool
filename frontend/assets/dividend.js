@@ -11,14 +11,23 @@ const API = "/api/v1";
 
 /** @typedef {{date: string, value: string|null}} DivPoint */
 /** @typedef {{key: string, label: string, unit: string, points: DivPoint[]}} DivLine */
+/** @typedef {{code: string, name: string, market: string, start: string, end: string, tradeDays: number,
+ *   tenor: string, tenorLabel: string, exDividendCount: number, latestExDate: string|null,
+ *   ttmDividendPerShare: string|null, priceSource: string, sources: Record<string, string>,
+ *   warnings: string[]}} DivMeta */
+/** @typedef {{date: string|null, dividendYield: string|null, price: string|null, treasury: string|null,
+ *   treasuryTenor: string, spread: string|null, yieldPercentile: string|null,
+ *   spreadPercentile: string|null, shiborOn: string|null, shibor1W: string|null}} DivSnapshot */
+/** @typedef {{yieldAverage: string|null, yieldMin: string|null, yieldMax: string|null,
+ *   spreadAverage: string|null, spreadMin: string|null, spreadMax: string|null}} DivSummary */
 /** @typedef {object} DivPayload
- * @property {object} meta
+ * @property {DivMeta} meta
  * @property {DivLine} price
  * @property {DivLine} dividendYield
  * @property {DivLine[]} rates
  * @property {DivLine} spread
- * @property {object} snapshot
- * @property {object} summary
+ * @property {DivSnapshot} snapshot
+ * @property {DivSummary} summary
  * @property {string} disclaimer
  */
 
@@ -52,7 +61,9 @@ function tone(v) {
   return x > 0 ? "is-up" : "is-down";
 }
 
-/** 把一条序列转成 [日期, 数值] 数组；null 保留为 null（断线，不补 0）。 */
+/** 把一条序列转成 [日期, 数值] 数组；null 保留为 null（断线，不补 0）。
+ *  @param {DivLine} line
+ */
 function toPairs(line) {
   return line.points.map(function (p) { return [p.date, num(p.value)]; });
 }
@@ -65,6 +76,7 @@ function toPairs(line) {
  */
 export function buildMainOption(payload, rateKey) {
   var rate = payload.rates.filter(function (r) { return r.key === rateKey; })[0] || null;
+  /** @type {any[]} */
   var series = [
     {
       name: "股息率", type: "line", yAxisIndex: 0, showSymbol: false, sampling: "lttb",
@@ -163,7 +175,7 @@ export function buildSpreadOption(payload) {
   };
 }
 
-/** 快照卡 */
+/** 快照卡 @param {DivPayload} p */
 function renderSnapshot(p) {
   var s = p.snapshot;
   var items = [
@@ -180,7 +192,7 @@ function renderSnapshot(p) {
   }).join("");
 }
 
-/** 利率对比表：各期限利率 vs 当前股息率 */
+/** 利率对比表：各期限利率 vs 当前股息率 @param {DivPayload} p */
 function renderTable(p) {
   var rows = p.rates.map(function (r) {
     var last = r.points[r.points.length - 1];
@@ -196,6 +208,7 @@ function renderTable(p) {
     + rows + "</tbody></table>";
 }
 
+/** @param {DivPayload} p */
 function renderMeta(p) {
   var m = p.meta;
   var lines = [
@@ -221,6 +234,7 @@ function normalize(raw) {
   });
 }
 
+/** @param {DivPayload} p */
 function render(p) {
   el("dividendEmpty").hidden = true;
   el("dividendResult").hidden = false;

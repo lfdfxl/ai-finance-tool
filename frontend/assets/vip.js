@@ -13,6 +13,84 @@ const API = "/api/v1";
 const TOKEN_KEY = "affin.vipToken";
 const CONTEXT_KEY = "affin.aiUseContext";
 
+/** 一条对话消息（对应后端 VipChatMessage）。
+ * @typedef {object} ChatMessage
+ * @property {"system"|"user"|"assistant"} role 角色
+ * @property {string} content 正文
+ */
+
+/** 下拉里的一个模型项（对应后端 VipModelItem）。
+ * @typedef {object} VipModelItem
+ * @property {string} modelKey 模型键
+ * @property {string} name 展示名
+ * @property {boolean} [enabled] 是否启用
+ * @property {string} [providerName] 厂商显示名
+ */
+
+/** 用量快照（对应后端 VipUsage）。
+ * @typedef {object} VipUsage
+ * @property {number} [quotaTotal] 累计配额
+ * @property {number} quotaDaily 每日配额（-1 为不限）
+ * @property {number} [quotaUsed] 已用次数
+ * @property {number} [remaining] 累计剩余（-1 为不限）
+ * @property {number} [todayUsed] 今日已用
+ * @property {number} [todayRemaining] 今日剩余
+ * @property {VipModelItem[]} [models] 可用模型
+ */
+
+/** /vip/auth/me 的 data 段。
+ * @typedef {object} VipMe
+ * @property {VipUsage} usage 用量
+ * @property {boolean} [configured] 是否已配置模型服务
+ */
+
+/** window.__affinContext() 的返回值（由 app.js 生成）。
+ * @typedef {object} PageContext
+ * @property {string} text 上下文文本
+ * @property {object} meta 简要元信息
+ */
+
+/** 流式接口逐条推送的事件。
+ * @typedef {object} ChatEvent
+ * @property {"start"|"reasoning"|"content"|"done"|"error"} type 事件类型
+ * @property {string} [text] 增量文本
+ * @property {string} [reply] 服务端汇总正文（done）
+ * @property {string} [reasoning] 服务端汇总思考（done）
+ * @property {number} [remaining] 累计剩余（done）
+ * @property {number} [todayUsed] 今日已用（done）
+ * @property {number} [latencyMs] 耗时毫秒（done）
+ * @property {string} [message] 错误信息（error）
+ */
+
+/** 发送给流式接口的请求体。
+ * @typedef {object} ChatRequest
+ * @property {string} model 模型键
+ * @property {ChatMessage[]} messages 对话消息
+ */
+
+/** beginAssistantMessage 返回的可增量更新引用。
+ * @typedef {object} AssistantView
+ * @property {HTMLElement} wrap 整条消息容器
+ * @property {HTMLElement} think 思考区 details
+ * @property {HTMLElement} thinkBody 思考正文
+ * @property {HTMLElement} body 回答正文
+ * @property {HTMLElement} status 状态行
+ * @property {string} text 已收到的正文
+ * @property {string} thought 已收到的思考
+ * @property {string} error 错误信息
+ */
+
+/** 模块状态。
+ * @typedef {object} VipState
+ * @property {string} token VIP 令牌
+ * @property {VipMe|null} user 当前用户
+ * @property {VipUsage|null} usage 用量快照
+ * @property {boolean} configured 是否已配置模型服务
+ * @property {ChatMessage[]} history 对话上下文
+ * @property {boolean} busy 是否正在生成
+ */
+
+/** @type {VipState} */
 const state = {
   token: sessionStorage.getItem(TOKEN_KEY) || "",
   user: null,
@@ -22,27 +100,80 @@ const state = {
   busy: false
 };
 
+/**
+ * 按 id 取元素，取不到返回 null（调用方按需判空）。
+ *
+ * @param {string} id 元素 id
+ * @returns {HTMLElement|null} 对应元素
+ */
 function el(id) {
   return document.getElementById(id);
 }
 
+/**
+ * 取带 .value 的表单控件（input / select / textarea 三者都有 .value）。
+ *
+ * @param {string} id 元素 id
+ * @returns {HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement} 控件
+ */
+function field(id) {
+  return /** @type {HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement} */ (el(id));
+}
+
+/**
+ * @param {string} id 元素 id
+ * @returns {HTMLInputElement} 复选框
+ */
+function checkbox(id) {
+  return /** @type {HTMLInputElement} */ (el(id));
+}
+
+/**
+ * @param {string} id 元素 id
+ * @returns {HTMLButtonElement} 按钮
+ */
+function button(id) {
+  return /** @type {HTMLButtonElement} */ (el(id));
+}
+
+/**
+ * @param {HTMLElement|null} node 元素
+ * @param {boolean} visible 是否显示
+ */
 function show(node, visible) {
   if (node) node.hidden = !visible;
 }
 
+/**
+ * @param {string} id 元素 id
+ * @param {string} text 文案
+ */
 function setText(id, text) {
   const node = el(id);
   if (node) node.textContent = text;
 }
 
+/**
+ * @param {string} path 接口路径
+ * @param {{method?: string, headers?: Record<string,string>, body?: string|Record<string,unknown>}} [options] 请求选项
+ * @returns {Promise<any>} data 段
+ */
 function vreq(path, options) {
-  const init = Object.assign({ headers: {} }, options || {});
-  init.headers = Object.assign({ Accept: "application/json" }, init.headers || {});
-  if (state.token) init.headers.Authorization = "Bearer " + state.token;
-  if (init.body && typeof init.body !== "string") {
-    init.headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify(init.body);
+  /** @type {{method?: string, headers: Record<string,string>, body?: string}} */
+  const init = { headers: { Accept: "application/json" } };
+  if (options) {
+    if (options.method) init.method = options.method;
+    if (options.headers) Object.assign(init.headers, options.headers);
+    if (options.body !== undefined) {
+      if (typeof options.body === "string") {
+        init.body = options.body;
+      } else {
+        init.headers["Content-Type"] = "application/json";
+        init.body = JSON.stringify(options.body);
+      }
+    }
   }
+  if (state.token) init.headers.Authorization = "Bearer " + state.token;
   return fetch(API + path, init).then(function (r) {
     return r.json().catch(function () { return null; }).then(function (body) {
       if (r.status === 401) {
@@ -62,9 +193,13 @@ function vreq(path, options) {
  *
  * 为什么由页面自己生成：只有页面知道"用户现在看的是哪只标的、什么区间、
  * 哪张表格"。这里不猜、不查接口，只拿页面已经渲染出来的内容。
+ *
+ * @returns {PageContext|null}
  */
 function pageContext() {
-  const provider = window.__affinContext;
+  const provider = /** @type {{__affinContext?: () => PageContext}} */ (
+    /** @type {unknown} */ (window)
+  ).__affinContext;
   if (typeof provider !== "function") return null;
   try {
     return provider();
@@ -74,11 +209,13 @@ function pageContext() {
 }
 
 function useContext() {
-  const box = el("aiUseContext");
+  const box = checkbox("aiUseContext");
   return box ? box.checked : true;
 }
 
-/** 拼出 system 消息；关闭开关或页面没有上下文时返回 null。 */
+/** 拼出 system 消息；关闭开关或页面没有上下文时返回 null。
+ * @returns {ChatMessage|null}
+ */
 function buildSystemMessage() {
   if (!useContext()) return null;
   const ctx = pageContext();
@@ -148,8 +285,8 @@ function clearSession() {
 }
 
 function submitLogin() {
-  const username = (el("aiUsername").value || "").trim();
-  const password = el("aiPassword").value || "";
+  const username = (field("aiUsername").value || "").trim();
+  const password = field("aiPassword").value || "";
   if (!username || !password) return;
   setText("aiLoginError", "");
   show(el("aiLoginError"), false);
@@ -166,7 +303,7 @@ function submitLogin() {
   }).then(function (data) {
     state.token = data.token;
     sessionStorage.setItem(TOKEN_KEY, data.token);
-    el("aiPassword").value = "";
+    field("aiPassword").value = "";
     return refreshMe();
   }).catch(function (err) {
     setText("aiLoginError", err.message);
@@ -189,6 +326,7 @@ function refreshMe() {
 
 // ------------------------------------------------------------------ 渲染
 function renderUsage() {
+  /** @type {Partial<VipUsage>} */
   const u = state.usage || {};
   const left = u.remaining === -1 ? "不限" : (u.remaining || 0) + " 次";
   const todayLeft = u.todayRemaining === -1 ? "不限" :
@@ -196,7 +334,7 @@ function renderUsage() {
   setText("aiUsage", "累计剩余 " + left + " · 今日剩余 " + todayLeft);
 
   const models = (u.models || []).filter(function (m) { return m.enabled !== false; });
-  const select = el("aiModel");
+  const select = field("aiModel");
   if (select) {
     const prev = select.value;
     select.innerHTML = models.map(function (m) {
@@ -206,13 +344,17 @@ function renderUsage() {
     if (prev && models.some(function (m) { return m.modelKey === prev; })) select.value = prev;
   }
   const canAsk = state.configured && models.length > 0;
-  const sendBtn = el("aiSend");
+  const sendBtn = button("aiSend");
   if (sendBtn) sendBtn.disabled = !canAsk || state.busy;
   setText("aiConfigHint", state.configured ? "" :
     "管理员尚未配置可用的 AI 模型，当前无法提问（不会消耗次数）。");
   show(el("aiConfigHint"), !state.configured);
 }
 
+/**
+ * @param {"system"|"user"|"assistant"} role 角色
+ * @param {string} text 正文
+ */
 function appendMsg(role, text) {
   const box = el("aiMessages");
   if (!box) return;
@@ -240,9 +382,11 @@ function renderMessages() {
 }
 
 // -------------------------------------------------------------------- 提问
-/** 新建一条"正在生成"的助手消息，返回可增量更新的引用。 */
+/** 新建一条"正在生成"的助手消息，返回可增量更新的引用。
+ * @returns {AssistantView}
+ */
 function beginAssistantMessage() {
-  const box = el("aiMessages");
+  const box = /** @type {HTMLElement} */ (el("aiMessages"));
   const empty = box.querySelector(".ai-empty");
   if (empty) box.innerHTML = "";
   const wrap = document.createElement("div");
@@ -274,7 +418,11 @@ function beginAssistantMessage() {
            text: "", thought: "", error: "" };
 }
 
-/** 读取 SSE 流；每个事件交给 onEvent 处理。 */
+/** 读取 SSE 流；每个事件交给 onEvent 处理。
+ * @param {ChatRequest} body 请求体
+ * @param {(event: ChatEvent) => void} onEvent 事件回调
+ * @returns {Promise<void>}
+ */
 function streamChat(body, onEvent) {
   return fetch(API + "/vip/ai/chat/stream", {
     method: "POST",
@@ -297,15 +445,18 @@ function streamChat(body, onEvent) {
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    /** @returns {Promise<void>} */
     function pump() {
-      return reader.read().then(function (result) {
+      return reader.read().then(/** @returns {void|Promise<void>} */ function (result) {
         if (result.done) return;
         buffer += decoder.decode(result.value, { stream: true });
+        /** @type {number} */
         let index;
         while ((index = buffer.indexOf("\n\n")) >= 0) {
           const chunk = buffer.slice(0, index).trim();
           buffer = buffer.slice(index + 2);
           if (!chunk.startsWith("data:")) continue;
+          /** @type {ChatEvent|null} */
           let event = null;
           try { event = JSON.parse(chunk.slice(5).trim()); } catch (err) { event = null; }
           if (event) onEvent(event);
@@ -318,10 +469,11 @@ function streamChat(body, onEvent) {
 }
 
 function ask() {
-  const input = el("aiInput");
+  const input = field("aiInput");
   const text = (input.value || "").trim();
   if (!text || state.busy) return;
-  const model = el("aiModel") ? el("aiModel").value : "";
+  const modelBox = field("aiModel");
+  const model = modelBox ? modelBox.value : "";
   state.busy = true;
   renderUsage();
   state.history.push({ role: "user", content: text });
@@ -332,6 +484,7 @@ function ask() {
 
   // 上下文每次提问重新生成：用户可能刚换了标的、切了区间或子视图
   const system = buildSystemMessage();
+  /** @type {ChatMessage[]} */
   const messages = [];
   if (system) messages.push(system);
   const history = state.history.slice(system ? -8 : -10);
@@ -347,18 +500,18 @@ function ask() {
   });
 
   const view = beginAssistantMessage();
-  const box = el("aiMessages");
+  const box = /** @type {HTMLElement} */ (el("aiMessages"));
 
   streamChat({ model: model, messages: messages }, function (event) {
     if (event.type === "start") {
       view.status.textContent = "模型已连接，正在处理…";
     } else if (event.type === "reasoning") {
       view.think.hidden = false;
-      view.thought += event.text;
+      view.thought += event.text || "";
       view.thinkBody.textContent = view.thought;
       view.status.textContent = "思考中…";
     } else if (event.type === "content") {
-      view.text += event.text;
+      view.text += event.text || "";
       view.body.textContent = view.text;
       view.status.textContent = "生成中…";
     } else if (event.type === "done") {
@@ -373,11 +526,11 @@ function ask() {
         view.thinkBody.textContent = view.thought;
       }
       if (state.usage) {
-        state.usage.remaining = event.remaining;
+        if (typeof event.remaining === "number") state.usage.remaining = event.remaining;
+        if (typeof event.todayUsed === "number") state.usage.todayUsed = event.todayUsed;
         state.usage.quotaUsed = (state.usage.quotaUsed || 0) + 1;
-        state.usage.todayUsed = event.todayUsed;
         state.usage.todayRemaining = state.usage.quotaDaily < 0 ? -1 :
-          Math.max(0, state.usage.quotaDaily - event.todayUsed);
+          Math.max(0, state.usage.quotaDaily - (event.todayUsed ?? state.usage.todayUsed ?? 0));
       }
       view.status.textContent = "已完成" + (event.latencyMs ? " · " + (event.latencyMs / 1000).toFixed(1) + "s" : "");
       renderUsage();
@@ -445,7 +598,7 @@ export function initVipAssistant() {
   if (!el("aiAssistantBtn")) return;
   bind();
   // 恢复"附带页面数据"开关（默认开），并随页面切换刷新估算字数
-  const box = el("aiUseContext");
+  const box = checkbox("aiUseContext");
   if (box) {
     box.checked = localStorage.getItem(CONTEXT_KEY) !== "0";
     box.addEventListener("change", function () {

@@ -131,8 +131,8 @@ export function buildFinanceOption(chart, periods) {
     });
   });
 
-  var barUnit = chart.bars.length ? chart.bars[0].unitLabel : "";
-  var lineUnit = chart.lines.length ? chart.lines[0].unitLabel : "";
+  var barUnit = chart.bars[0] ? chart.bars[0].unitLabel : "";
+  var lineUnit = chart.lines[0] ? chart.lines[0].unitLabel : "";
 
   /** @type {any[]} */
   var yAxis = [{

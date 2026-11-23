@@ -8,45 +8,57 @@
 
 const API = "/api/v1";
 
+/** @typedef {{moduleKey: string, allowed: boolean}} AccessModuleItem */
+/** @typedef {{featureKey: string, enabled: boolean}} AccessFeatureItem */
+/** @typedef {{modules: AccessModuleItem[], features: AccessFeatureItem[]}} AccessConfig */
+
 /** 页面菜单 key -> 后端模块 key / 功能开关 key */
+/** @type {Record<string, string>} */
 const VIEW_MODULE = Object.freeze({
   "valuation-chart": "valuation-chart", finance: "finance", dividend: "dividend",
   "peer-compare": "peer-compare", "fund-nav": "fund-nav",
   "fund-dca": "dca", "fund-compare": "fund-compare"
 });
+/** @type {Record<string, string>} */
 const MODULE_FEATURE = Object.freeze({
   "valuation-chart": "data_display", finance: "finance", dividend: "dividend",
   "peer-compare": "peer_compare", "fund-nav": "data_display",
   dca: "dca", "fund-compare": "fund_compare"
 });
 
+/** @param {AccessConfig} cfg */
 function applyVisibility(cfg) {
+  /** @type {Record<string, boolean>} */
   const moduleAllowed = {};
   (cfg.modules || []).forEach(function (m) { moduleAllowed[m.moduleKey] = m.allowed !== false; });
+  /** @type {Record<string, boolean>} */
   const featureEnabled = {};
   (cfg.features || []).forEach(function (f) { featureEnabled[f.featureKey] = f.enabled !== false; });
 
+  /** @param {string|null} key */
   function visible(key) {
+    if (!key) return true;
     const moduleKey = VIEW_MODULE[key];
     if (!moduleKey) return true;
+    const featureKey = MODULE_FEATURE[moduleKey];
     return moduleAllowed[moduleKey] !== false
-      && featureEnabled[MODULE_FEATURE[moduleKey]] !== false;
+      && (!featureKey || featureEnabled[featureKey] !== false);
   }
 
   Array.from(document.querySelectorAll("[data-view]")).forEach(function (btn) {
-    btn.hidden = !visible(btn.getAttribute("data-view"));
+    /** @type {HTMLElement} */ (btn).hidden = !visible(btn.getAttribute("data-view"));
   });
   Array.from(document.querySelectorAll("[data-fund-pane]")).forEach(function (pane) {
-    pane.hidden = !visible(pane.getAttribute("data-fund-pane"));
+    /** @type {HTMLElement} */ (pane).hidden = !visible(pane.getAttribute("data-fund-pane"));
   });
 
   // 当前激活菜单被停用则自动切到第一个仍可见的菜单，避免"菜单没了内容还在"
   const active = document.querySelector(".menu-item.is-active");
-  if (active && active.hidden) {
+  if (active && /** @type {HTMLElement} */ (active).hidden) {
     const first = Array.from(document.querySelectorAll(".menu-item")).find(function (b) {
-      return !b.hidden;
+      return !/** @type {HTMLElement} */ (b).hidden;
     });
-    if (first) first.click();
+    if (first) /** @type {HTMLElement} */ (first).click();
   }
 }
 

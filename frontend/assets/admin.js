@@ -9,6 +9,160 @@
 const API = "/api/v1";
 const TOKEN_KEY = "affin.adminToken";
 
+/* ------------------------------------------------------------------ 类型
+   字段与后端 app/dto/access.py、vip.py、ai.py 一一对应。 */
+/**
+ * 管理员 / 当前登录用户（对应 access.CurrentUser，登录时多带 token/expiresIn）。
+ * @typedef {object} AdminUser
+ * @property {number} id
+ * @property {string} username
+ * @property {"ADMIN"|"USER"} role
+ * @property {string} displayName
+ * @property {boolean} enabled
+ * @property {string} [token]
+ * @property {number} [expiresIn]
+ */
+
+/**
+ * 用户管理表格行（对应 access.UserItem）。
+ * @typedef {object} UserItem
+ * @property {number} id
+ * @property {string} username
+ * @property {"ADMIN"|"USER"} role
+ * @property {string} displayName
+ * @property {boolean} enabled
+ * @property {string} createdAt
+ */
+
+/**
+ * 模块权限项（对应 access.ModulePermissionItem）。
+ * @typedef {object} ModulePermissionItem
+ * @property {string} moduleKey
+ * @property {string} name
+ * @property {boolean} allowed
+ */
+
+/**
+ * 功能开关项（对应 access.FeatureFlagItem）。
+ * @typedef {object} FeatureFlagItem
+ * @property {string} featureKey
+ * @property {string} name
+ * @property {boolean} enabled
+ */
+
+/**
+ * VIP 用户表格行（对应 vip.VipUserItem）。
+ * @typedef {object} VipUserItem
+ * @property {number} id
+ * @property {string} username
+ * @property {string} displayName
+ * @property {boolean} enabled
+ * @property {number} quotaTotal
+ * @property {number} quotaDaily
+ * @property {number} quotaUsed
+ * @property {number} remaining
+ * @property {number} todayUsed
+ * @property {string[]} models
+ * @property {string} note
+ * @property {string} lastCallAt
+ * @property {string} createdAt
+ */
+
+/**
+ * 模型范围项（对应 vip.VipModelItem）。
+ * @typedef {object} VipModelItem
+ * @property {string} modelKey
+ * @property {string} name
+ * @property {boolean} enabled
+ * @property {boolean} granted
+ * @property {number} contextWindow
+ * @property {string} providerName
+ */
+
+/**
+ * VIP 调用明细（对应 vip.VipCallRecord）。
+ * @typedef {object} VipCallRecord
+ * @property {string} at
+ * @property {string} model
+ * @property {string} status
+ * @property {number} latencyMs
+ * @property {number} promptChars
+ * @property {number} replyChars
+ * @property {string} error
+ */
+
+/**
+ * 内置厂商选项（对应 ai.VendorOption）。
+ * @typedef {object} VendorOption
+ * @property {string} vendor
+ * @property {string} label
+ * @property {string} baseUrl
+ * @property {boolean} isLocal
+ * @property {string[]} sampleModels
+ * @property {string} hint
+ * @property {string} reasoningStyle
+ */
+
+/**
+ * 厂商配置项（对应 ai.ProviderItem）。
+ * @typedef {object} ProviderItem
+ * @property {number} id
+ * @property {string} vendor
+ * @property {string} vendorLabel
+ * @property {string} name
+ * @property {string} baseUrl
+ * @property {string} apiKeyHint
+ * @property {boolean} hasApiKey
+ * @property {boolean} enabled
+ * @property {boolean} isLocal
+ * @property {number} timeoutSeconds
+ * @property {number} modelCount
+ * @property {string} createdAt
+ */
+
+/**
+ * 模型配置项（对应 ai.ModelItem）。
+ * @typedef {object} ModelItem
+ * @property {string} modelKey
+ * @property {string} name
+ * @property {number} providerId
+ * @property {string} providerName
+ * @property {string} upstreamModel
+ * @property {number} contextWindow
+ * @property {"off"|"low"|"medium"|"high"} reasoning
+ * @property {string} temperature
+ * @property {number} maxTokens
+ * @property {boolean} isDefault
+ * @property {boolean} enabled
+ */
+
+/**
+ * 管理页面板状态。
+ * @typedef {object} AdminState
+ * @property {string} token 管理员令牌
+ * @property {AdminUser|null} user 当前登录用户
+ * @property {string} tab 当前面板
+ * @property {UserItem[]} users 用户列表
+ * @property {ModulePermissionItem[]} modules 模块权限
+ * @property {FeatureFlagItem[]} features 功能开关
+ * @property {VipUserItem[]} vipUsers VIP 用户
+ * @property {boolean} vipEditing 是否正在编辑 VIP 配额/模型
+ * @property {number} vipEditId 正在编辑的 VIP id
+ * @property {VipModelItem[]} vipCatalog 模型范围目录
+ */
+
+/**
+ * 模型配置面板状态。
+ * @typedef {object} AiState
+ * @property {VendorOption[]} vendors 内置厂商
+ * @property {ProviderItem[]} providers 已配置厂商
+ * @property {ModelItem[]} models 当前厂商的模型
+ * @property {number} editing 正在编辑的厂商 id（0 表示新增）
+ * @property {number} current 当前查看模型的厂商 id
+ * @property {string[]} remote 最近一次拉取到的远端模型名
+ */
+
+/** @type {AdminState} */
 var state = {
   token: sessionStorage.getItem(TOKEN_KEY) || "",
   user: null,
@@ -22,15 +176,46 @@ var state = {
   vipCatalog: []
 };
 
+/**
+ * 按 id 取元素，取不到直接抛（fail fast）。
+ * @param {string} id 元素 id
+ * @returns {HTMLElement} 对应元素
+ */
 function el(id) {
   var node = document.getElementById(id);
   if (!node) throw new Error("页面缺少必需的 DOM 元素：#" + id);
   return node;
 }
+/**
+ * 取表单控件（input / select 通用，都有 .value）。
+ * @param {string} id 元素 id
+ * @returns {HTMLInputElement|HTMLSelectElement} 控件
+ */
+function field(id) {
+  return /** @type {HTMLInputElement|HTMLSelectElement} */ (el(id));
+}
+/**
+ * 取 input 控件（额外有 .checked / .placeholder）。
+ * @param {string} id 元素 id
+ * @returns {HTMLInputElement} 控件
+ */
+function input(id) {
+  return /** @type {HTMLInputElement} */ (el(id));
+}
+/**
+ * 取按钮控件（有 .disabled）。
+ * @param {string} id 元素 id
+ * @returns {HTMLButtonElement} 按钮
+ */
+function button(id) {
+  return /** @type {HTMLButtonElement} */ (el(id));
+}
+/** @param {unknown} v 原始值 @returns {string} 转义后的文本 */
 function esc(v) {
   return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+/** @param {string} msg 提示文案 */
 function toast(msg) {
   var box = document.createElement("div");
   box.className = "alert alert--info";
@@ -44,9 +229,14 @@ function toast(msg) {
   window.setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 3200);
 }
 
-/** 统一请求：自动带管理员令牌。401 时回到登录态。 */
+/** 统一请求：自动带管理员令牌。401 时回到登录态。
+ *
+ * @param {string} path 接口路径
+ * @param {Record<string, any>} [options] fetch 选项（动态构造的请求体）
+ * @returns {Promise<any>} 响应 data 段（由各调用点按 DTO 使用）
+ */
 function request(path, options) {
-  var init = Object.assign({ headers: {} }, options || {});
+  var init = Object.assign({ headers: /** @type {Record<string, string>} */ ({}) }, options || {});
   init.headers = Object.assign({ Accept: "application/json" }, init.headers || {});
   if (state.token) init.headers.Authorization = "Bearer " + state.token;
   if (init.body && typeof init.body !== "string") {
@@ -65,6 +255,7 @@ function request(path, options) {
     });
 }
 
+/** @param {string} id 错误容器 id @param {string} msg 文案 */
 function setError(id, msg) {
   var box = el(id);
   box.textContent = msg || "";
@@ -83,13 +274,14 @@ function showLogin() {
 function showAdmin() {
   el("loginView").hidden = true;
   el("adminView").hidden = false;
-  el("adminIdentity").textContent = "当前登录：" + (state.user && state.user.displayName
-    ? state.user.displayName : state.user.username) + "（管理员）";
+  var u = state.user;
+  var name = u ? (u.displayName ? u.displayName : u.username) : "";
+  el("adminIdentity").textContent = "当前登录：" + name + "（管理员）";
 }
 
 function submitLogin() {
-  var username = el("adminUser").value.trim();
-  var password = el("adminPassword").value;
+  var username = field("adminUser").value.trim();
+  var password = field("adminPassword").value;
   if (!username || !password) return;
   setError("loginError", "");
   request("/auth/login", {
@@ -101,7 +293,7 @@ function submitLogin() {
     }
     state.token = data.token;
     sessionStorage.setItem(TOKEN_KEY, data.token);
-    el("adminPassword").value = "";
+    field("adminPassword").value = "";
     state.user = data;
     showAdmin();
     switchTab(state.tab);
@@ -119,6 +311,7 @@ function logout() {
 }
 
 // ------------------------------------------------------------------ 面板
+/** @param {string} tab 目标面板 */
 function switchTab(tab) {
   state.tab = tab;
   Array.from(el("adminView").querySelectorAll("[data-admin-tab]")).forEach(function (b) {
@@ -141,11 +334,13 @@ function switchTab(tab) {
 // -------------------------------------------------------------- 用户管理
 function loadUsers() {
   request("/admin/users").then(function (users) {
-    state.users = users;
+    /** @type {UserItem[]} */
+    var list = users;
+    state.users = list;
     var html = '<table class="admin-table"><thead><tr>'
       + "<th>ID</th><th>账号</th><th>显示名称</th><th>角色</th><th>状态</th><th>操作</th>"
       + "</tr></thead><tbody>";
-    users.forEach(function (u) {
+    list.forEach(function (u) {
       html += "<tr><td>" + u.id + "</td><td>" + esc(u.username) + "</td><td>"
         + esc(u.displayName || "—") + "</td><td>"
         + (u.role === "ADMIN" ? "管理员" : "普通用户") + "</td><td>"
@@ -160,19 +355,21 @@ function loadUsers() {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {number} id 用户 id @param {Record<string, unknown>} payload 更新字段 */
 function patchUser(id, payload) {
   request("/admin/users/" + id, { method: "PATCH", body: payload })
     .then(loadUsers).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {Event} e 点击事件 */
 function handleUserClick(e) {
-  var t = e.target;
+  var t = /** @type {HTMLElement} */ (e.target);
   var toggle = t.getAttribute("data-user-toggle");
   var pwd = t.getAttribute("data-user-pwd");
   var del = t.getAttribute("data-user-del");
   if (toggle) {
     var u = state.users.find(function (x) { return String(x.id) === toggle; });
-    patchUser(Number(toggle), { enabled: !u.enabled });
+    if (u) patchUser(Number(toggle), { enabled: !u.enabled });
   } else if (pwd) {
     var next = window.prompt("新密码（至少 8 位）：", "");
     if (next) patchUser(Number(pwd), { password: next });
@@ -186,27 +383,29 @@ function handleUserClick(e) {
 
 function createUser() {
   var body = {
-    username: el("newUsername").value.trim(),
-    password: el("newPassword").value,
-    displayName: el("newDisplayName").value.trim(),
-    role: el("newRole").value
+    username: field("newUsername").value.trim(),
+    password: field("newPassword").value,
+    displayName: field("newDisplayName").value.trim(),
+    role: field("newRole").value
   };
   request("/admin/users", { method: "POST", body: body }).then(function () {
     el("adminUserForm").hidden = true;
-    el("newUsername").value = "";
-    el("newPassword").value = "";
-    el("newDisplayName").value = "";
+    field("newUsername").value = "";
+    field("newPassword").value = "";
+    field("newDisplayName").value = "";
     loadUsers();
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
 // ------------------------------------------------------------ 模块权限
 function loadModules() {
-  var role = el("adminModuleRole").value;
+  var role = field("adminModuleRole").value;
   request("/admin/module-permissions?role=" + encodeURIComponent(role)).then(function (data) {
-    state.modules = data.items;
+    /** @type {ModulePermissionItem[]} */
+    var items = data.items;
+    state.modules = items;
     var html = '<table class="admin-table"><thead><tr><th>模块名称</th><th>普通用户可访问</th></tr></thead><tbody>';
-    data.items.forEach(function (item, i) {
+    items.forEach(function (item, i) {
       html += "<tr><td>" + esc(item.name || item.moduleKey) + "</td><td>"
         + '<input type="checkbox" data-module-index="' + i + '"'
         + (item.allowed ? " checked" : "") + " /></td></tr>";
@@ -218,20 +417,22 @@ function loadModules() {
 function saveModules() {
   var items = Array.from(el("adminModuleTable").querySelectorAll("[data-module-index]"))
     .map(function (box) {
+      var m = state.modules[Number(box.getAttribute("data-module-index"))];
       return {
-        moduleKey: state.modules[Number(box.getAttribute("data-module-index"))].moduleKey,
-        allowed: box.checked
+        moduleKey: m ? m.moduleKey : "",
+        allowed: /** @type {HTMLInputElement} */ (box).checked
       };
     });
   request("/admin/module-permissions", {
     method: "PUT",
-    body: { role: el("adminModuleRole").value, items: items }
+    body: { role: field("adminModuleRole").value, items: items }
   }).then(function () {
     toast("模块权限已保存，普通用户页面下次刷新生效");
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
 // ------------------------------------------------------------ VIP 用户
+/** @type {number|null} */
 var vipTimer = null;
 
 function startVipAutoRefresh() {
@@ -245,15 +446,19 @@ function stopVipAutoRefresh() {
   if (vipTimer) { window.clearInterval(vipTimer); vipTimer = null; }
 }
 
-/** -1 表示不限，统一显示成「不限」而不是甩个负数给管理员看。 */
+/** -1 表示不限，统一显示成「不限」而不是甩个负数给管理员看。
+ * @param {number} used 已用次数 @param {number} total 总配额 */
 function quotaCell(used, total) {
   return total < 0 ? "不限（已用 " + used + "）" : total + " 次（已用 " + used + "）";
 }
 
+/** @param {boolean} [silent] 静默失败（自动刷新时不弹错误） */
 function loadVipUsers(silent) {
   return request("/admin/vip-users").then(function (users) {
-    state.vipUsers = users;
-    if (!users.length) {
+    /** @type {VipUserItem[]} */
+    var list = users;
+    state.vipUsers = list;
+    if (!list.length) {
       el("vipUserTable").innerHTML = '<p class="admin-empty">暂无 VIP 账号，点右上角「+ 新建 VIP」创建。</p>';
       return;
     }
@@ -261,7 +466,7 @@ function loadVipUsers(silent) {
       + "<th>账号</th><th>显示名称</th><th>状态</th><th>累计额度</th><th>今日</th>"
       + "<th>剩余</th><th>可用模型</th><th>最近调用</th><th>操作</th>"
       + "</tr></thead><tbody>";
-    users.forEach(function (u) {
+    list.forEach(function (u) {
       html += "<tr><td>" + esc(u.username) + "</td><td>" + esc(u.displayName || "—") + "</td><td>"
         + (u.enabled ? "启用" : "停用") + "</td><td>" + quotaCell(u.quotaUsed, u.quotaTotal)
         + "</td><td>" + u.todayUsed + " / " + (u.quotaDaily < 0 ? "不限" : u.quotaDaily)
@@ -283,30 +488,32 @@ function loadVipUsers(silent) {
   });
 }
 
+/** @param {string|number} id VIP 用户 id @returns {VipUserItem|undefined} */
 function findVip(id) {
   return state.vipUsers.find(function (x) { return String(x.id) === String(id); });
 }
 
 function createVip() {
-  var total = Number(el("vipNewQuotaTotal").value || 0);
-  var daily = Number(el("vipNewQuotaDaily").value || 0);
+  var total = Number(field("vipNewQuotaTotal").value || 0);
+  var daily = Number(field("vipNewQuotaDaily").value || 0);
   var body = {
-    username: el("vipNewUsername").value.trim(),
-    password: el("vipNewPassword").value,
-    displayName: el("vipNewDisplayName").value.trim(),
+    username: field("vipNewUsername").value.trim(),
+    password: field("vipNewPassword").value,
+    displayName: field("vipNewDisplayName").value.trim(),
     quotaTotal: total === 0 ? 200 : total,
     quotaDaily: daily === 0 ? 50 : daily,
-    note: el("vipNewNote").value.trim()
+    note: field("vipNewNote").value.trim()
   };
   request("/admin/vip-users", { method: "POST", body: body }).then(function () {
     el("vipUserForm").hidden = true;
     ["vipNewUsername", "vipNewPassword", "vipNewDisplayName", "vipNewQuotaTotal",
-      "vipNewQuotaDaily", "vipNewNote"].forEach(function (id) { el(id).value = ""; });
+      "vipNewQuotaDaily", "vipNewNote"].forEach(function (id) { field(id).value = ""; });
     toast("VIP 账号已创建");
     loadVipUsers();
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {string|number} id VIP 用户 id */
 function openVipQuota(id) {
   var u = findVip(id);
   if (!u) return;
@@ -315,18 +522,18 @@ function openVipQuota(id) {
   el("vipModelEditor").hidden = true;
   el("vipQuotaEditor").hidden = false;
   el("vipQuotaWho").textContent = "修改配额：" + u.username;
-  el("vipQuotaTotal").value = String(u.quotaTotal);
-  el("vipQuotaDaily").value = String(u.quotaDaily);
-  el("vipQuotaReset").checked = false;
+  field("vipQuotaTotal").value = String(u.quotaTotal);
+  field("vipQuotaDaily").value = String(u.quotaDaily);
+  input("vipQuotaReset").checked = false;
 }
 
 function saveVipQuota() {
   request("/admin/vip-users/" + state.vipEditId + "/quota", {
     method: "PUT",
     body: {
-      quotaTotal: Number(el("vipQuotaTotal").value || 0),
-      quotaDaily: Number(el("vipQuotaDaily").value || 0),
-      resetUsed: el("vipQuotaReset").checked
+      quotaTotal: Number(field("vipQuotaTotal").value || 0),
+      quotaDaily: Number(field("vipQuotaDaily").value || 0),
+      resetUsed: input("vipQuotaReset").checked
     }
   }).then(function () {
     el("vipQuotaEditor").hidden = true;
@@ -336,17 +543,20 @@ function saveVipQuota() {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {string|number} id VIP 用户 id */
 function openVipModels(id) {
-  var u = findVip(id);
+  const u = findVip(id);
   if (!u) return;
   state.vipEditing = true;
   state.vipEditId = Number(id);
   el("vipQuotaEditor").hidden = true;
   request("/admin/vip-models?vipUserId=" + encodeURIComponent(id)).then(function (items) {
-    state.vipCatalog = items;
+    /** @type {VipModelItem[]} */
+    var catalog = items;
+    state.vipCatalog = catalog;
     el("vipModelEditor").hidden = false;
     el("vipModelWho").textContent = "模型范围：" + u.username;
-    el("vipModelBox").innerHTML = items.map(function (m, i) {
+    el("vipModelBox").innerHTML = catalog.map(function (m, i) {
       return '<label class="admin-model-item"><input type="checkbox" data-vip-model="' + i + '"'
         + (m.granted ? " checked" : "") + (m.enabled ? "" : " disabled")
         + " />" + esc(m.name) + "（" + esc(m.modelKey) + "）"
@@ -357,8 +567,14 @@ function openVipModels(id) {
 
 function saveVipModels() {
   var keys = Array.from(el("vipModelBox").querySelectorAll("[data-vip-model]"))
-    .filter(function (box) { return box.checked && !box.disabled; })
-    .map(function (box) { return state.vipCatalog[Number(box.getAttribute("data-vip-model"))].modelKey; });
+    .filter(function (box) {
+      var b = /** @type {HTMLInputElement} */ (box);
+      return b.checked && !b.disabled;
+    })
+    .map(function (box) {
+      var m = state.vipCatalog[Number(box.getAttribute("data-vip-model"))];
+      return m ? m.modelKey : "";
+    });
   request("/admin/vip-users/" + state.vipEditId + "/models", {
     method: "PUT", body: { models: keys }
   }).then(function () {
@@ -369,14 +585,17 @@ function saveVipModels() {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {string|number} id VIP 用户 id */
 function showVipUsage(id) {
   request("/admin/vip-users/" + id + "/usage").then(function (u) {
     var box = el("vipUsageDetail");
+    var vip = findVip(id);
     var head = '<div class="admin-toolbar"><strong>调用明细：'
-      + esc((findVip(id) || {}).username || "") + '</strong>'
+      + esc(vip ? vip.username : "") + '</strong>'
       + '<button class="chip" data-vip-usage-close="1" type="button">收起</button></div>'
       + '<p class="admin-section-desc">累计 ' + u.quotaUsed + " 次，今日 " + u.todayUsed
       + " 次，剩余 " + (u.remaining < 0 ? "不限" : u.remaining + " 次") + "</p>";
+    /** @type {VipCallRecord[]} */
     var rows = u.recentCalls || [];
     if (!rows.length) {
       box.innerHTML = head + '<p class="admin-empty">还没有调用记录。</p>';
@@ -394,8 +613,9 @@ function showVipUsage(id) {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {Event} e 点击事件 */
 function handleVipClick(e) {
-  var t = e.target;
+  var t = /** @type {HTMLElement} */ (e.target);
   var quota = t.getAttribute("data-vip-quota");
   var models = t.getAttribute("data-vip-models");
   var usage = t.getAttribute("data-vip-usage");
@@ -407,6 +627,7 @@ function handleVipClick(e) {
   if (usage) { showVipUsage(usage); return; }
   if (toggle) {
     var u = findVip(toggle);
+    if (!u) return;
     request("/admin/vip-users/" + toggle, { method: "PATCH", body: { enabled: !u.enabled } })
       .then(loadVipUsers).catch(function (err) { setError("adminPanelError", err.message); });
     return;
@@ -430,14 +651,17 @@ function handleVipClick(e) {
 }
 
 // ------------------------------------------------------------ 模型配置
-var aiState = { vendors: [], providers: [], models: [], editing: 0, current: 0 };
+/** @type {AiState} */
+var aiState = { vendors: [], providers: [], models: [], editing: 0, current: 0, remote: [] };
 
 function loadVendors() {
   if (aiState.vendors.length) return Promise.resolve(aiState.vendors);
   return request("/admin/ai-vendors").then(function (list) {
-    aiState.vendors = list;
+    /** @type {VendorOption[]} */
+    var vendors = list;
+    aiState.vendors = vendors;
     var select = el("aiVendorSelect");
-    select.innerHTML = list.map(function (v) {
+    select.innerHTML = vendors.map(function (v) {
       return '<option value="' + v.vendor + '">' + esc(v.label) + "</option>";
     }).join("");
     return list;
@@ -450,14 +674,17 @@ function loadAiPanel() {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {string} vendor 厂商标识 @returns {VendorOption|null} */
 function vendorOf(vendor) {
   return aiState.vendors.find(function (v) { return v.vendor === vendor; }) || null;
 }
 
 function renderAiProviders() {
   request("/admin/ai-providers").then(function (list) {
-    aiState.providers = list;
-    if (!list.length) {
+    /** @type {ProviderItem[]} */
+    var providers = list;
+    aiState.providers = providers;
+    if (!providers.length) {
       el("aiProviderTable").innerHTML =
         '<p class="admin-empty">还没有配置任何厂商。点右上角「+ 新增厂商」，选一个内置厂商填 Key 即可。</p>';
       el("aiModelSection").hidden = true;
@@ -466,7 +693,7 @@ function renderAiProviders() {
     var html = '<table class="admin-table"><thead><tr>'
       + "<th>配置名称</th><th>厂商</th><th>BaseURL</th><th>密钥</th><th>模型数</th><th>状态</th><th>操作</th>"
       + "</tr></thead><tbody>";
-    list.forEach(function (p) {
+    providers.forEach(function (p) {
       html += "<tr><td>" + esc(p.name) + "</td><td>" + esc(p.vendorLabel || p.vendor)
         + "</td><td class=\"admin-url\">" + esc(p.baseUrl) + "</td><td>"
         + (p.hasApiKey ? esc(p.apiKeyHint) : (p.isLocal ? "本地免密钥" : "未设置")) + "</td><td>"
@@ -480,47 +707,52 @@ function renderAiProviders() {
         + "</td></tr>";
     });
     el("aiProviderTable").innerHTML = html + "</tbody></table>";
-    if (!aiState.current && list.length) openModels(list[0].id);
+    if (!aiState.current && providers.length) {
+      var first = providers[0];
+      if (first) openModels(first.id);
+    }
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {ProviderItem|null} provider 要编辑的厂商，null 表示新增 */
 function openProviderForm(provider) {
   aiState.editing = provider ? provider.id : 0;
   el("aiProviderForm").hidden = false;
   el("aiTestResult").hidden = true;
   if (provider) {
-    el("aiVendorSelect").value = provider.vendor;
-    el("aiName").value = provider.name;
-    el("aiBaseUrl").value = provider.baseUrl;
-    el("aiApiKey").value = "";
-    el("aiApiKey").placeholder = provider.hasApiKey
+    field("aiVendorSelect").value = provider.vendor;
+    field("aiName").value = provider.name;
+    field("aiBaseUrl").value = provider.baseUrl;
+    input("aiApiKey").value = "";
+    input("aiApiKey").placeholder = provider.hasApiKey
       ? "已保存 " + provider.apiKeyHint + "，留空不修改" : "填写 API Key";
-    el("aiTimeout").value = String(provider.timeoutSeconds);
-    el("aiIsLocal").checked = !!provider.isLocal;
+    field("aiTimeout").value = String(provider.timeoutSeconds);
+    input("aiIsLocal").checked = !!provider.isLocal;
   } else {
-    el("aiName").value = "";
-    el("aiApiKey").value = "";
-    el("aiApiKey").placeholder = "留空表示不修改已存密钥";
-    el("aiTimeout").value = "60";
+    field("aiName").value = "";
+    input("aiApiKey").value = "";
+    input("aiApiKey").placeholder = "留空表示不修改已存密钥";
+    field("aiTimeout").value = "60";
     vendorChanged(true);
   }
   showVendorHint();
 }
 
+/** @param {boolean} [force] 是否强制套用厂商默认值 */
 function vendorChanged(force) {
-  var v = vendorOf(el("aiVendorSelect").value);
+  var v = vendorOf(field("aiVendorSelect").value);
   if (!v) return;
-  if (force || !el("aiBaseUrl").value.trim()) el("aiBaseUrl").value = v.baseUrl || "";
-  el("aiIsLocal").checked = !!v.isLocal;
+  if (force || !field("aiBaseUrl").value.trim()) field("aiBaseUrl").value = v.baseUrl || "";
+  input("aiIsLocal").checked = !!v.isLocal;
   // 名称仍是某个厂商的默认名（用户没自定义）时，跟着切换；否则保留用户输入
-  var current = el("aiName").value.trim();
+  var current = field("aiName").value.trim();
   var isAuto = !current || aiState.vendors.some(function (x) { return x.label === current; });
-  if (isAuto) el("aiName").value = v.label;
+  if (isAuto) field("aiName").value = v.label;
   showVendorHint();
 }
 
 function showVendorHint() {
-  var v = vendorOf(el("aiVendorSelect").value);
+  var v = vendorOf(field("aiVendorSelect").value);
   el("aiVendorHint").textContent = v ? v.hint || "" : "";
   var samples = v && v.sampleModels && v.sampleModels.length
     ? "　常见模型：" + v.sampleModels.join("、") : "";
@@ -528,14 +760,15 @@ function showVendorHint() {
 }
 
 function saveProvider() {
+  /** @type {{vendor: string, name: string, baseUrl: string, timeoutSeconds: number, isLocal: boolean, apiKey?: string}} */
   var payload = {
-    vendor: el("aiVendorSelect").value,
-    name: el("aiName").value.trim(),
-    baseUrl: el("aiBaseUrl").value.trim(),
-    timeoutSeconds: Number(el("aiTimeout").value || 60),
-    isLocal: el("aiIsLocal").checked
+    vendor: field("aiVendorSelect").value,
+    name: field("aiName").value.trim(),
+    baseUrl: field("aiBaseUrl").value.trim(),
+    timeoutSeconds: Number(field("aiTimeout").value || 60),
+    isLocal: input("aiIsLocal").checked
   };
-  var key = el("aiApiKey").value;
+  var key = input("aiApiKey").value;
   var req;
   if (aiState.editing) {
     if (key) payload.apiKey = key;
@@ -553,10 +786,11 @@ function saveProvider() {
 }
 
 function testCurrentProvider() {
+  /** @type {{baseUrl: string, apiKey: string, isLocal: boolean, providerId?: number}} */
   var body = {
-    baseUrl: el("aiBaseUrl").value.trim(),
-    apiKey: el("aiApiKey").value,
-    isLocal: el("aiIsLocal").checked
+    baseUrl: field("aiBaseUrl").value.trim(),
+    apiKey: input("aiApiKey").value,
+    isLocal: input("aiIsLocal").checked
   };
   if (aiState.editing) body.providerId = aiState.editing;
   var box = el("aiTestResult");
@@ -573,8 +807,9 @@ function testCurrentProvider() {
   });
 }
 
+/** @param {Event} e 点击事件 */
 function handleProviderClick(e) {
-  var t = e.target;
+  var t = /** @type {HTMLElement} */ (e.target);
   var models = t.getAttribute("data-ai-models");
   var edit = t.getAttribute("data-ai-edit");
   var test = t.getAttribute("data-ai-test");
@@ -598,6 +833,7 @@ function handleProviderClick(e) {
   }
   if (toggle) {
     var target = aiState.providers.find(function (x) { return String(x.id) === toggle; });
+    if (!target) return;
     request("/admin/ai-providers/" + toggle, { method: "PATCH", body: { enabled: !target.enabled } })
       .then(renderAiProviders).catch(function (err) { setError("adminPanelError", err.message); });
     return;
@@ -614,6 +850,7 @@ function handleProviderClick(e) {
 }
 
 // -------------------------------------------------------------- 模型管理
+/** @param {string|number} providerId 厂商 id */
 function openModels(providerId) {
   aiState.current = Number(providerId);
   var provider = aiState.providers.find(function (p) { return p.id === aiState.current; });
@@ -625,15 +862,17 @@ function openModels(providerId) {
   el("aiChatLog").innerHTML = '<p class="admin-empty">发一条消息，确认模型能正常回复。</p>';
   el("aiChatMeta").textContent =
     "用已保存的配置真实调用一次（同一链路：思考强度、上下文裁剪、超时），不扣 VIP 配额";
-  el("aiChatText").value = "";
+  field("aiChatText").value = "";
   loadModels();
 }
 
 function loadModels() {
   if (!aiState.current) return;
   request("/admin/ai-models?providerId=" + aiState.current).then(function (list) {
-    aiState.models = list;
-    if (!list.length) {
+    /** @type {ModelItem[]} */
+    var models = list;
+    aiState.models = models;
+    if (!models.length) {
       el("aiModelTable").innerHTML = '<p class="admin-empty">该厂商还没有模型。'
         + "点「从厂商拉取模型」或「+ 手动添加」。</p>";
       renderChatModelOptions();
@@ -642,7 +881,7 @@ function loadModels() {
     var html = '<table class="admin-table"><thead><tr>'
       + "<th>模型</th><th>显示名</th><th>上下文（token）</th><th>思考强度</th>"
       + "<th>最大输出（0=不传）</th><th>默认</th><th>状态</th><th>操作</th></tr></thead><tbody>";
-    list.forEach(function (m) {
+    models.forEach(function (m) {
       html += "<tr><td>" + esc(m.upstreamModel) + "</td><td>" + esc(m.name) + "</td><td>"
         + '<input class="admin-cell-input" type="number" min="1024" step="1024" value="'
         + m.contextWindow + '" data-am-ctx="' + esc(m.modelKey) + '" /></td><td>'
@@ -667,7 +906,7 @@ function loadModels() {
 
 /** 测试对话的模型下拉：只列当前厂商下已启用的模型。 */
 function renderChatModelOptions() {
-  var select = el("aiChatModel");
+  var select = field("aiChatModel");
   if (!select) return;
   var prev = select.value;
   var usable = aiState.models.filter(function (m) { return m.enabled; });
@@ -675,10 +914,11 @@ function renderChatModelOptions() {
     return '<option value="' + esc(m.modelKey) + '">' + esc(m.upstreamModel) + "</option>";
   }).join("");
   if (prev && usable.some(function (m) { return m.modelKey === prev; })) select.value = prev;
-  var btn = el("aiChatSend");
+  var btn = button("aiChatSend");
   if (btn) btn.disabled = !usable.length;
 }
 
+/** @param {string} role 角色 @param {string} text 文本 */
 function appendChatBubble(role, text) {
   var log = el("aiChatLog");
   if (log.querySelector(".admin-empty")) log.innerHTML = "";
@@ -692,13 +932,13 @@ function appendChatBubble(role, text) {
 }
 
 function sendAiChat() {
-  var text = el("aiChatText").value.trim();
-  var modelKey = el("aiChatModel").value;
+  var text = field("aiChatText").value.trim();
+  var modelKey = field("aiChatModel").value;
   if (!text || !modelKey) return;
   appendChatBubble("user", text);
-  el("aiChatText").value = "";
+  field("aiChatText").value = "";
   el("aiChatMeta").textContent = "调用中…";
-  el("aiChatSend").disabled = true;
+  button("aiChatSend").disabled = true;
   request("/admin/ai-test-chat", {
     method: "POST", body: { modelKey: modelKey, messages: [{ role: "user", content: text }] }
   }).then(function (data) {
@@ -708,19 +948,21 @@ function sendAiChat() {
     appendChatBubble("error", "调用失败：" + err.message);
     el("aiChatMeta").textContent = "调用失败";
   }).then(function () {
-    var btn = el("aiChatSend");
+    var btn = button("aiChatSend");
     if (btn) btn.disabled = false;
   });
 }
 
+/** @param {string} key 模型 key @param {Record<string, unknown>} payload 更新字段 */
 function patchModel(key, payload) {
   return request("/admin/ai-models/" + encodeURIComponent(key), { method: "PATCH", body: payload })
     .then(function () { toast("模型参数已保存"); loadModels(); })
     .catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {Event} e change 事件 */
 function handleModelChange(e) {
-  var t = e.target;
+  var t = /** @type {HTMLInputElement} */ (e.target);
   var ctx = t.getAttribute("data-am-ctx");
   var reason = t.getAttribute("data-am-reason");
   var max = t.getAttribute("data-am-max");
@@ -731,12 +973,14 @@ function handleModelChange(e) {
   else if (def) patchModel(def, { isDefault: t.checked });
 }
 
+/** @param {Event} e 点击事件 */
 function handleModelClick(e) {
-  var t = e.target;
+  var t = /** @type {HTMLElement} */ (e.target);
   var toggle = t.getAttribute("data-am-toggle");
   var del = t.getAttribute("data-am-del");
   if (toggle) {
     var m = aiState.models.find(function (x) { return x.modelKey === toggle; });
+    if (!m) return;
     patchModel(toggle, { enabled: !m.enabled });
   } else if (del) {
     if (window.confirm("删除模型 " + del + "？相关 VIP 授权会一并移除。")) {
@@ -753,19 +997,22 @@ function fetchRemoteModels() {
   box.hidden = false;
   box.textContent = "正在从厂商拉取模型列表…";
   request("/admin/ai-providers/" + aiState.current + "/remote-models").then(function (list) {
-    if (!list.length) { box.textContent = "厂商没有返回模型，请手动添加。"; return; }
+    /** @type {string[]} */
+    var names = list;
+    if (!names.length) { box.textContent = "厂商没有返回模型，请手动添加。"; return; }
+    /** @type {Record<string, boolean>} */
     var existing = {};
     aiState.models.forEach(function (m) { existing[m.upstreamModel] = true; });
     box.innerHTML = '<div class="admin-remote-head"><strong>可导入模型（'
-      + list.length + " 个）</strong>"
+      + names.length + " 个）</strong>"
       + '<button class="chip" id="aiImportBatch" type="button">导入勾选的模型</button></div>'
-      + '<div class="admin-remote-list">' + list.map(function (name, i) {
+      + '<div class="admin-remote-list">' + names.map(function (name, i) {
         var has = existing[name];
         return '<label class="admin-model-item"><input type="checkbox" data-remote="' + i + '"'
           + (has ? " disabled" : "") + " />" + esc(name)
           + (has ? ' <span class="admin-dim">（已存在）</span>' : "") + "</label>";
       }).join("") + "</div>";
-    aiState.remote = list;
+    aiState.remote = names;
   }).catch(function (err) {
     box.textContent = "拉取失败：" + err.message;
   });
@@ -773,7 +1020,10 @@ function fetchRemoteModels() {
 
 function importRemoteModels() {
   var names = Array.from(el("aiRemoteBox").querySelectorAll("[data-remote]"))
-    .filter(function (b) { return b.checked && !b.disabled; })
+    .filter(function (b) {
+      var box = /** @type {HTMLInputElement} */ (b);
+      return box.checked && !box.disabled;
+    })
     .map(function (b) { return aiState.remote[Number(b.getAttribute("data-remote"))]; });
   if (!names.length) { toast("请先勾选要导入的模型"); return; }
   request("/admin/ai-models/batch", {
@@ -788,20 +1038,21 @@ function importRemoteModels() {
 }
 
 function saveModel() {
+  /** @type {{providerId: number, upstreamModel: string, displayName: string, contextWindow: number, reasoning: string, maxTokens: number, temperature?: number}} */
   var body = {
     providerId: aiState.current,
-    upstreamModel: el("aiModelUpstream").value.trim(),
-    displayName: el("aiModelName").value.trim(),
-    contextWindow: Number(el("aiModelContext").value || 131072),
-    reasoning: el("aiModelReasoning").value,
-    maxTokens: Number(el("aiModelMaxTokens").value || 0)
+    upstreamModel: field("aiModelUpstream").value.trim(),
+    displayName: field("aiModelName").value.trim(),
+    contextWindow: Number(field("aiModelContext").value || 131072),
+    reasoning: field("aiModelReasoning").value,
+    maxTokens: Number(field("aiModelMaxTokens").value || 0)
   };
-  var temp = el("aiModelTemp").value;
+  var temp = field("aiModelTemp").value;
   if (temp !== "") body.temperature = Number(temp);
   request("/admin/ai-models", { method: "POST", body: body }).then(function () {
     el("aiModelForm").hidden = true;
-    el("aiModelUpstream").value = "";
-    el("aiModelName").value = "";
+    field("aiModelUpstream").value = "";
+    field("aiModelName").value = "";
     toast("模型已添加");
     loadModels();
     renderAiProviders();
@@ -811,9 +1062,11 @@ function saveModel() {
 // ------------------------------------------------------------ 功能启停
 function loadFeatures() {
   request("/admin/feature-flags").then(function (flags) {
-    state.features = flags;
+    /** @type {FeatureFlagItem[]} */
+    var list = flags;
+    state.features = list;
     var html = '<table class="admin-table"><thead><tr><th>功能名称</th><th>启用</th></tr></thead><tbody>';
-    flags.forEach(function (f) {
+    list.forEach(function (f) {
       html += "<tr><td>" + esc(f.name) + "</td><td>"
         + '<input type="checkbox" data-feature="' + esc(f.featureKey) + '"'
         + (f.enabled ? " checked" : "") + " /></td></tr>";
@@ -822,15 +1075,17 @@ function loadFeatures() {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+/** @param {Event} e change 事件 */
 function toggleFeature(e) {
-  var key = e.target.getAttribute("data-feature");
+  var t = /** @type {HTMLInputElement} */ (e.target);
+  var key = t.getAttribute("data-feature");
   if (!key) return;
   request("/admin/feature-flags/" + encodeURIComponent(key), {
-    method: "PUT", body: { enabled: e.target.checked }
+    method: "PUT", body: { enabled: t.checked }
   }).then(function () {
     toast("功能开关已更新");
   }).catch(function (err) {
-    e.target.checked = !e.target.checked;
+    t.checked = !t.checked;
     setError("adminPanelError", err.message);
   });
 }
@@ -863,8 +1118,11 @@ function showServiceStatus() {
     });
 }
 
+/** @param {string} action 动作（restart / stop / start） */
 function controlService(action) {
-  var label = { restart: "重启", stop: "停止", start: "启动" }[action];
+  /** @type {Record<string, string>} */
+  var labels = { restart: "重启", stop: "停止", start: "启动" };
+  var label = labels[action] || "";
   var tip = action === "stop"
     ? "确认停止后端服务？两个页面都将无法访问，需手动运行 start.bat 恢复。"
     : "确认" + label + "后端服务？两个页面会短暂中断并自动恢复，请稍候刷新。";
@@ -886,7 +1144,10 @@ function bind() {
   el("loginForm").addEventListener("submit", function (e) { e.preventDefault(); submitLogin(); });
   el("adminLogout").addEventListener("click", logout);
   Array.from(el("adminView").querySelectorAll("[data-admin-tab]")).forEach(function (b) {
-    b.addEventListener("click", function () { switchTab(b.getAttribute("data-admin-tab")); });
+    b.addEventListener("click", function () {
+      var tab = b.getAttribute("data-admin-tab");
+      if (tab) switchTab(tab);
+    });
   });
   el("adminUserAdd").addEventListener("click", function () { el("adminUserForm").hidden = false; });
   el("newUserCancel").addEventListener("click", function () { el("adminUserForm").hidden = true; });
@@ -909,7 +1170,8 @@ function bind() {
     state.vipEditing = false;
   });
   el("vipUsageDetail").addEventListener("click", function (e) {
-    if (e.target.getAttribute("data-vip-usage-close")) el("vipUsageDetail").hidden = true;
+    var t = /** @type {HTMLElement} */ (e.target);
+    if (t.getAttribute("data-vip-usage-close")) el("vipUsageDetail").hidden = true;
   });
   // ---- 模型配置面板
   el("aiProviderAdd").addEventListener("click", function () { openProviderForm(null); });
@@ -928,7 +1190,8 @@ function bind() {
   el("aiModelSave").addEventListener("click", saveModel);
   el("aiModelCancel").addEventListener("click", function () { el("aiModelForm").hidden = true; });
   el("aiRemoteBox").addEventListener("click", function (e) {
-    if (e.target.id === "aiImportBatch") importRemoteModels();
+    var t = /** @type {HTMLElement} */ (e.target);
+    if (t.id === "aiImportBatch") importRemoteModels();
   });
   el("aiChatSend").addEventListener("click", sendAiChat);
   el("aiChatText").addEventListener("keydown", function (e) {
