@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import date, timedelta
 from decimal import Decimal
@@ -27,6 +28,14 @@ from fastapi.testclient import TestClient
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
+
+# 并发度：宿主机逻辑核心（含超线程）的 2/3，不写死。
+# 必须在这里设置环境变量：conftest 顶层代码早于 pytest_configure，
+# 而 xdist 是在 pytest_configure 里读取 PYTEST_XDIST_AUTO_NUM_WORKERS 决定
+# ``-n auto`` 的实际 worker 数。setdefault 保证用户显式设置的优先级更高。
+from tests._parallel import worker_count  # noqa: E402
+
+os.environ.setdefault("PYTEST_XDIST_AUTO_NUM_WORKERS", str(worker_count()))
 
 from app.config import Settings, get_settings  # noqa: E402
 from app.datasource.base import MetricRow, ProviderResult, StockHit  # noqa: E402

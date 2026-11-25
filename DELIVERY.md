@@ -2163,10 +2163,14 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 **瓶颈**：后端串行 **102s**，前端仅 **1.8s** —— 要提速只需动后端。
 
-**做法**：`pytest-xdist`，`pytest.ini` 默认加 `-n 6 --dist loadfile`。
+**做法**：`pytest-xdist`，`pytest.ini` 默认加 `-n auto --dist loadfile`。
 
-- 用 **6 个进程**而不是线程：Python 有 GIL，CPU 型用例开线程没有收益，xdist 本身就是进程级。
-- `--dist loadfile` 而非默认 `load`：同一文件的用例留在同一 worker，保证文件内执行顺序与模块级状态不变；实测也比 `load` 更快（26s vs 33s），减少了跨 worker 重复建 app 与跑迁移。
+- **worker 数不写死**：由 `tests/_parallel.py` 计算「宿主机逻辑核心（含超线程）× 2/3，向下取整，最少 1」，
+  经 `PYTEST_XDIST_AUTO_NUM_WORKERS` 传给 `-n auto`。本机 12 逻辑核 → 8 worker；
+  换机器自动跟着变，单核也至少 1 个。
+- 用 **进程**而不是线程：Python 有 GIL，CPU 型用例开线程没有收益，xdist 本身就是进程级。
+- `--dist loadfile` 而非默认 `load`：同一文件的用例留在同一 worker，保证文件内执行顺序与模块级状态不变；
+  实测也比 `load` 更快（26s vs 33s），减少了跨 worker 重复建 app 与跑迁移。
 
 **提速结果**
 
@@ -2174,22 +2178,24 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 |---|---|---|
 | 后端串行（基线） | 102.4s | 534 |
 | 后端 `-n 6` 默认分发 | 32.8s | 534 |
-| 后端 `-n 6 --dist loadfile`（采用） | **25.6 ~ 26.9s** | 534 |
+| 后端 `-n auto`（= 2/3 逻辑核，8 worker）+ loadfile | **25.6 ~ 25.7s** | 534 → **538** |
 | 前端全量 | 1.8s | 223 |
 
-后端约 **3.8 倍**加速，整轮测试从约 104s 降到约 28s。
+后端约 **4 倍**加速，整轮测试从约 104s 降到约 27s。538 = 原 534 + 新增 4 条并发度计算单测。
 
 **质量怎么保证的**
 
-- 不能只看进度点全绿：用 `--junit-xml` 统计 `testcase` 总数，必须与 `pytest --collect-only` 的 **534 tests collected** 完全相等，且 `failures=0`、`errors=0`；
-- 连跑两次并行（25.6s / 26.9s）结果一致，排除偶发顺序依赖；
-- 并行前提已逐条核对：独立临时库、无真实端口、无真实网络。三条任一不成立，加 `-n` 只会制造随机失败。
+- 不能只看进度点全绿：用 `--junit-xml` 统计 `testcase` 总数，必须与 `pytest --collect-only` 的总数完全相等，
+  且 `failures=0`、`errors=0`；
+- 连跑两次并行（25.7s / 25.7s）结果一致，排除偶发顺序依赖；
+- 并行前提已逐条核对：独立临时库、无真实端口、无真实网络。三条任一不成立，加 `-n` 只会制造随机失败；
+- worker 数计算本身有单测覆盖：12 核→8、16 核→10、8 核→5、6 核→4、1 核→1，并验证 1..256 核均不超 2/3。
 
 **使用方式**
 
-- 默认即并行，无需额外参数；
-- 调试单个文件用 `-n 0` 覆盖为串行：`pytest -n 0 tests/unit/test_dca.py`；
-- CI 或换机器可按核数改 `-n auto`。
+- 默认即按本机 2/3 逻辑核并行，无需任何参数；
+- 临时固定 worker 数：`PYTEST_XDIST_AUTO_NUM_WORKERS=4 pytest`；
+- 调试单个文件用 `-n 0` 覆盖为串行：`pytest -n 0 tests/unit/test_dca.py`。
 
 ---
 
