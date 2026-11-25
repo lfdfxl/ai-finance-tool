@@ -100,6 +100,78 @@ def _split_statements(sql: str) -> Iterable[str]:
             yield stmt
 
 
+#: 非 SQLite 后端首次初始化时写入的默认功能开关（与 014/015 迁移保持一致）
+DEFAULT_FEATURE_FLAGS = [
+    ("data_display", "现有数据展示页面", True),
+    ("finance", "财报数据", True),
+    ("dividend", "股息率 / 利差", True),
+    ("peer_compare", "同业对比", True),
+    ("dca", "模拟定投", True),
+    ("fund_compare", "基金对比", True),
+    ("ai_app", "AI 应用（VIP）", True),
+]
+
+#: 非 SQLite 后端首次初始化时写入的默认 VIP 模型
+DEFAULT_VIP_MODELS = [
+    ("deepseek-chat", "DeepSeek 对话模型"),
+    ("qwen-plus", "通义千问 Plus"),
+    ("glm-4-flash", "智谱 GLM-4-Flash"),
+]
+
+
+def _init_non_sqlite(engine: Engine) -> int:
+    """在 MySQL / PostgreSQL 上初始化 schema。
+
+    现有 16 个 ``.sql`` 迁移是 SQLite 方言（AUTOINCREMENT / INSERT OR REPLACE /
+    ALTER 限制），无法直接复用。对远端库采用：
+    ① 以 ORM 模型为唯一权威，``Base.metadata.create_all`` 建出当前完整结构；
+    ② 写入与 SQLite 迁移一致的种子数据（功能开关、默认模型）；
+    ③ 把既有版本号记入 ``schema_migrations``，便于切库时对照。
+
+    Args:
+        engine: 目标库引擎。
+
+    Returns:
+        标称已应用的迁移文件数量（与 SQLite 路径的计数语义一致）。
+    """
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.domain.models import Base, FeatureFlagRow, VipModelRow, utcnow
+
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as session:
+        existing_flags = {row[0] for row in session.execute(select(FeatureFlagRow.feature_key))}
+        for key, name, enabled in DEFAULT_FEATURE_FLAGS:
+            if key not in existing_flags:
+                session.add(FeatureFlagRow(
+                    feature_key=key, name=name, enabled=enabled, updated_at=utcnow(),
+                ))
+        existing_models = {row[0] for row in session.execute(select(VipModelRow.model_key))}
+        for key, name in DEFAULT_VIP_MODELS:
+            if key not in existing_models:
+                session.add(VipModelRow(
+                    model_key=key, name=name, provider="openai-compatible",
+                    provider_id=0, upstream_model=key,
+                ))
+        session.commit()
+
+    files = _iter_migration_files()
+    with engine.begin() as conn:
+        conn.execute(text(_BOOTSTRAP))
+        for path in files:
+            existing = conn.execute(
+                text("SELECT 1 FROM schema_migrations WHERE version = :v"), {"v": path.stem}
+            ).first()
+            if existing is None:
+                conn.execute(
+                    text("INSERT INTO schema_migrations (version) VALUES (:v)"), {"v": path.stem}
+                )
+    logger.info("非 SQLite 后端初始化完成：%d 张表 + 默认种子", len(Base.metadata.tables))
+    return len(files)
+
+
 def run_migrations(database_url: str | None = None, status_only: bool = False) -> int:
     """执行迁移。
 
@@ -119,8 +191,14 @@ def run_migrations(database_url: str | None = None, status_only: bool = False) -
         settings = settings.model_copy(update={"database_url": database_url})
     engine = build_engine(settings)
 
-    applied = _applied_versions(engine)
     files = _iter_migration_files()
+    if not settings.database_url.startswith("sqlite"):
+        if status_only:
+            print(f"[非 SQLite] {settings.masked_database_url}：ORM 建表 + 种子初始化")
+            return 0
+        return _init_non_sqlite(engine)
+
+    applied = _applied_versions(engine)
 
     if status_only:
         for path in files:

@@ -1,0 +1,64 @@
+"""多数据库支持：ORM 建表在 MySQL / PostgreSQL 方言下的可用性，以及种子初始化。
+
+本机没有 MySQL/PG 实例，这里做两件不依赖网络的事：
+1. 用真实方言编译器把每张表编译成 DDL，确保没有 SQLite 专有语法残留；
+2. 在临时 SQLite 上跑 ``_init_non_sqlite``，验证建表 + 种子 + 幂等逻辑本身正确
+   （该函数只走 SQLAlchemy ORM，不依赖具体方言）。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.dialects import mysql, postgresql
+from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateIndex, CreateTable
+
+from app.domain.models import Base, FeatureFlagRow, VipModelRow
+from migrations.migrate import _init_non_sqlite, _iter_migration_files
+
+
+def test_all_tables_compile_for_mysql() -> None:
+    dialect = mysql.dialect()
+    for table in Base.metadata.sorted_tables:
+        sql = str(CreateTable(table).compile(dialect=dialect))
+        assert "CREATE TABLE" in sql
+        assert "AUTOINCREMENT" not in sql.upper(), f"{table.name} 残留 SQLite AUTOINCREMENT"
+        for index in table.indexes:
+            assert "CREATE INDEX" in str(CreateIndex(index).compile(dialect=dialect))
+
+
+def test_all_tables_compile_for_postgresql() -> None:
+    dialect = postgresql.dialect()
+    for table in Base.metadata.sorted_tables:
+        sql = str(CreateTable(table).compile(dialect=dialect))
+        assert "CREATE TABLE" in sql
+        assert "AUTOINCREMENT" not in sql.upper()
+        for index in table.indexes:
+            assert "CREATE INDEX" in str(CreateIndex(index).compile(dialect=dialect))
+
+
+def test_remote_schema_init_seeds_defaults(tmp_path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'remote.db'}")
+    applied = _init_non_sqlite(engine)
+    assert applied == len(_iter_migration_files()) >= 16
+
+    with Session(engine) as session:
+        flags = [row[0] for row in session.execute(select(FeatureFlagRow.feature_key))]
+        models = [row[0] for row in session.execute(select(VipModelRow.model_key))]
+    assert set(flags) == {
+        "data_display", "finance", "dividend", "peer_compare",
+        "dca", "fund_compare", "ai_app",
+    }
+    assert set(models) == {"deepseek-chat", "qwen-plus", "glm-4-flash"}
+    engine.dispose()
+
+
+def test_remote_schema_init_is_idempotent(tmp_path) -> None:
+    engine = create_engine(f"sqlite:///{tmp_path / 'remote2.db'}")
+    _init_non_sqlite(engine)
+    _init_non_sqlite(engine)
+
+    with Session(engine) as session:
+        assert len(session.execute(select(FeatureFlagRow)).all()) == 7
+        assert len(session.execute(select(VipModelRow)).all()) == 3
+    engine.dispose()

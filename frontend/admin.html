@@ -39,10 +39,10 @@
         <nav class="menu" aria-label="管理功能菜单">
           <p class="menu-title">管理功能</p>
           <button class="menu-item is-active" data-admin-tab="users" type="button">
-            <span class="menu-dot"></span>用户管理
+            <span class="menu-dot"></span>管理员管理
           </button>
           <button class="menu-item" data-admin-tab="vip" type="button">
-            <span class="menu-dot"></span>VIP 用户
+            <span class="menu-dot"></span>VIP 用户管理
           </button>
           <button class="menu-item" data-admin-tab="ai" type="button">
             <span class="menu-dot"></span>模型配置
@@ -52,6 +52,9 @@
           </button>
           <button class="menu-item" data-admin-tab="features" type="button">
             <span class="menu-dot"></span>功能启停
+          </button>
+          <button class="menu-item" data-admin-tab="database" type="button">
+            <span class="menu-dot"></span>数据库连接
           </button>
           <button class="menu-item" data-admin-tab="service" type="button">
             <span class="menu-dot"></span>服务启停
@@ -67,7 +70,7 @@
         <section id="adminTabUsers" class="view admin-tab">
           <div class="card admin-section">
             <div class="admin-toolbar">
-              <h2 class="admin-section-title">用户管理</h2>
+              <h2 class="admin-section-title">管理员管理</h2>
               <button id="adminUserAdd" class="btn-primary" type="button">+ 新建用户</button>
             </div>
             <p class="admin-section-desc">账号可登录本管理后台；普通用户无需账号即可查看已授权的展示模块。</p>
@@ -86,7 +89,7 @@
         <section id="adminTabVip" class="view admin-tab" hidden>
           <div class="card admin-section">
             <div class="admin-toolbar">
-              <h2 class="admin-section-title">VIP 用户（AI 应用调用方）</h2>
+              <h2 class="admin-section-title">VIP 用户管理（AI 应用调用方）</h2>
               <div class="admin-toolbar-actions">
                 <span id="vipAutoHint" class="admin-live-hint">统计每 5 秒自动刷新</span>
                 <button id="vipRefresh" class="chip" type="button">立即刷新</button>
@@ -279,6 +282,53 @@
             </div>
             <p id="serviceHint" class="svc-hint">提示：权限/功能配置保存后点「重启服务」，稍候刷新本页，再通过下方链接打开普通页面验证。停止服务后需手动运行 start.bat 恢复。</p>
             <p class="svc-hint"><a href="http://127.0.0.1:8848/" target="_blank" rel="noopener">↗ 打开普通用户页面（8848）进行验证</a></p>
+          </div>
+        </section>
+
+        <section id="adminTabDatabase" class="view admin-tab" hidden>
+          <div class="card admin-section">
+            <div class="admin-toolbar">
+              <h2 class="admin-section-title">数据库连接</h2>
+              <span id="dbRestartHint" class="admin-live-hint" hidden>有改动待重启生效</span>
+            </div>
+            <p class="admin-section-desc">
+              默认使用 SQLite 本地文件；可切换 MySQL / PostgreSQL，通过地址 + 用户名 + 密码连接远端库。
+              连接参数只写入本机 <code>backend/.env</code>，不入库、不上传 GitHub、不对普通用户开放；密码只写不回显。
+              <b>保存后需重启服务生效。</b>
+            </p>
+            <div class="admin-db-grid">
+              <label class="admin-db-field">数据库类型
+                <select id="dbBackend">
+                  <option value="sqlite">SQLite（本地文件）</option>
+                  <option value="mysql">MySQL</option>
+                  <option value="postgresql">PostgreSQL</option>
+                </select>
+              </label>
+              <label class="admin-db-field" id="dbSqliteField">SQLite 文件路径
+                <input id="dbSqlitePath" type="text" placeholder="./data/affin.db" autocomplete="off" />
+              </label>
+              <label class="admin-db-field" id="dbHostField">地址
+                <input id="dbHost" type="text" placeholder="192.168.1.10" autocomplete="off" />
+              </label>
+              <label class="admin-db-field" id="dbPortField">端口
+                <input id="dbPort" type="number" min="0" max="65535" placeholder="3306 / 5432" />
+              </label>
+              <label class="admin-db-field" id="dbNameField">库名
+                <input id="dbName" type="text" placeholder="affin" autocomplete="off" />
+              </label>
+              <label class="admin-db-field" id="dbUserField">用户名
+                <input id="dbUser" type="text" autocomplete="off" />
+              </label>
+              <label class="admin-db-field" id="dbPasswordField">密码
+                <input id="dbPassword" type="password" autocomplete="new-password" placeholder="留空表示不修改" />
+              </label>
+            </div>
+            <p id="dbCurrent" class="admin-section-desc"></p>
+            <p id="dbMsg" class="admin-live-hint" hidden></p>
+            <div class="svc-actions">
+              <button id="dbTestBtn" class="chip" type="button">测试连接</button>
+              <button id="dbSaveBtn" class="btn-primary" type="button">保存配置</button>
+            </div>
           </div>
         </section>
 

@@ -341,7 +341,7 @@ class FundProfileRow(Base):
     fund_code: Mapped[str] = mapped_column(
         String(16), ForeignKey("funds.code", ondelete="CASCADE"), primary_key=True
     )
-    payload: Mapped[str] = mapped_column(String, nullable=False)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 

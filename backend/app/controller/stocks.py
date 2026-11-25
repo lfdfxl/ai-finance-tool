@@ -130,6 +130,7 @@ def peer_compare(
     ),
     access: None = Depends(require_module("peer-compare", "peer_compare")),
     container: Container = Depends(get_container),
+    session: Session = Depends(get_session),
     request_id: str = Depends(get_request_id),
 ) -> Dict[str, Any]:
     """多股同业对比。
@@ -157,7 +158,7 @@ def peer_compare(
             f"对比参数不合法：{clean_validation_message(exc)}", detail=repr(exc)
         ) from exc
 
-    data = container.peer_service.compare(query)
+    data = container.peer_service.compare(query, session)
     return _ok(data.model_dump(), request_id)
 
 

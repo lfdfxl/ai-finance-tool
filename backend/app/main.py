@@ -28,6 +28,7 @@ from app.config import PROJECT_ROOT, get_settings
 from app.controller import access as access_controller
 from app.controller import access_public as access_public_controller
 from app.controller import ai_admin as ai_admin_controller
+from app.controller import db_admin as db_admin_controller
 from app.controller import funds as funds_controller
 from app.controller import history as history_controller
 from app.controller import service_control as service_control_controller
@@ -137,6 +138,7 @@ def create_app() -> FastAPI:
         app.include_router(access_controller.router)
         app.include_router(vip_admin_controller.router)
         app.include_router(ai_admin_controller.router)
+        app.include_router(db_admin_controller.router)
         app.include_router(service_control_controller.router)
 
     app.include_router(stocks_controller.router)

@@ -2199,6 +2199,74 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 ---
 
+## 19. 缓存盘查、多数据库支持与连接管理（2026-11-25）
+
+### 19.1 缓存盘查：哪些上游数据还没落库
+
+逐条核对数据源与表后，结论是**只有同业对比是纯内存缓存**，其余早已落库：
+
+| 上游数据 | 落库位置 | 说明 |
+|---|---|---|
+| 股价 / PE / PB 日线 | `daily_metrics` / `price_daily` | 按标的 + 区间增量补齐 |
+| 估值分位（P80/P50/P20） | `valuation_bands_cache` | 与区间口径绑定 |
+| 数据覆盖度 | `metrics_coverage` | 判断是否需要回源 |
+| 财报指标 | `finance_indicator_cache` | 按报告期 |
+| 分红事件 | `dividend_events` | 长期积累 + 回源 upsert |
+| 国债收益率 / SHIBOR | `market_cache` | 长 TTL + 增量更新（`dividend_service._rates`） |
+| 基金净值 / 覆盖度 | `fund_nav` / `fund_nav_coverage` | — |
+| 基金档案 | `fund_profiles` | — |
+| 指数日线 | `index_daily` | — |
+| 证券 / 基金搜索 | `stocks` / `funds`（`source=local-cache`） | 先查本地再回源 |
+| 搜索历史 | `search_histories` / `fund_search_histories` | — |
+
+**唯一缺口**：同业对比的行情（60s）、财报（6h）、行业归属（6h）、板块成分（1h）
+只存在于 `datasource/peer.py` 的进程内 `TTLCache`——重启即丢、两个实例各一份、
+重复对比同一组股票会重复打上游。
+
+**做法**：不另建表，复用 `market_cache`（本来就是「市场级 / 慢变数据通用 JSON 缓存」）。
+`PeerService.compare(query, session)` 增加二级缓存：
+- 一级：进程内 60s（保持原样，最快）；
+- 二级：`market_cache`，key `peer-compare:{codes}`，TTL 5 分钟，存整份对比结果；
+- 命中即返回并标记 `fromCache=true`；写缓存失败只记日志，不影响主流程。
+
+### 19.2 MySQL / PostgreSQL 支持
+
+- 驱动：`pymysql`（MySQL）、`psycopg[binary]`（PostgreSQL），已写入 `requirements.txt`。
+- 连接参数：`DB_BACKEND` / `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD`；
+  `Settings` 在启动时拼出 `database_url`（密码按 URL userinfo 规则编码），下游代码零改动。
+- 连接池：远端库额外启用 `pool_size=5`、`max_overflow=10`、`pool_recycle=1800`、`pool_pre_ping`。
+- 建表：现有 16 个 `.sql` 迁移是 SQLite 方言（`AUTOINCREMENT` / `INSERT OR REPLACE`），
+  远端库改为 **ORM 模型为权威**：`Base.metadata.create_all` + 同步写入默认功能开关（7 条）
+  与默认 VIP 模型（3 条），并把版本号记入 `schema_migrations`。该路径幂等。
+- 验证：本机无 MySQL/PG 实例，用**真实方言编译器**把全部表编译成 DDL 做静态校验，
+  并在临时库上跑种子初始化；发布前需在目标实例做一次实连冒烟。
+
+### 19.3 数据库连接管理（管理端口）
+
+- 新面板「数据库连接」：类型（SQLite / MySQL / PostgreSQL）、地址、端口、库名、用户名、密码。
+- 接口：`GET /admin/db-config`、`POST /admin/db-test`（试连 5 秒超时）、`PUT /admin/db-config`。
+- 只挂在 8849；public 端口路径直接 404（已加测试）。
+- 保存写入 `backend/.env`：**只替换 DB_* 与 DATABASE_URL，其余键与注释原样保留**，
+  临时文件 + 原子替换，密码双引号包裹。
+- 安全：密码只写不回显（接口只给 `hasPassword`）、异常信息抹掉密码、`.env` 已在 `.gitignore`；
+  保存后 `restartRequired=true`，重启服务生效。
+- MySQL/PG 密码留空保存时沿用 `.env` 里的旧密码，避免界面不回显导致误清空。
+
+### 19.4 管理界面改名
+
+`用户管理` → `管理员管理`，`VIP 用户` → `VIP 用户管理`（菜单与面板标题）。
+
+### 19.5 验证
+
+- 后端 **568 passed / 0 failed**（新增 30 条：URL 构造与编码、配置解析、.env 读写、
+  接口鉴权/脱敏/public 404、多库 DDL 编译、种子幂等、同业缓存命中）。
+- 前端 **223 passed / 0 failed**（菜单项数量断言由 6 更新为 7）。
+- 修复两个只有多库场景才暴露的问题：
+  ① `fund_profiles.payload` 用了无长度 `String`，MySQL 编译直接报错，改 `Text`；
+  ② `quote_plus` 会把密码空格编成 `+`（userinfo 中不表示空格），改用 `quote(safe="")`。
+
+---
+
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
 
 

@@ -395,3 +395,67 @@ class TestToDecimal:
     )
     def test_parse(self, raw, expected):
         assert to_decimal(raw) == expected
+
+
+class TestDbCache:
+    """同业对比结果落库：跨实例命中，且不再打上游。"""
+
+    def test_second_service_hits_db_cache(self, tmp_path):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        from app.domain.models import Base, MarketCache
+
+        engine = create_engine(f"sqlite:///{tmp_path / 'peer-cache.db'}")
+        Base.metadata.create_all(engine)
+        with Session(engine) as session:
+            first = _service(_basic_fake()).compare(
+                PeerCompareQuery(codes="600001,600002,600004"), session
+            )
+            assert first.fromCache is False
+            rows = session.query(MarketCache).filter(
+                MarketCache.cache_key.like("peer-compare:%")
+            ).all()
+            assert len(rows) == 1, "对比结果应写入 market_cache"
+
+            # 新实例内存缓存为空；清空行情数据后若仍返回结果，说明命中了 DB 缓存
+            fake = _basic_fake()
+            fake.quotes = {}
+            second = _service(fake).compare(
+                PeerCompareQuery(codes="600001,600002,600004"), session
+            )
+            assert second.fromCache is True
+            assert [s.code for s in second.stocks] == ["600001", "600002", "600004"]
+        engine.dispose()
+
+
+class TestDbCache:
+    """同业对比结果落库：跨实例命中，且不再打上游。"""
+
+    def test_second_service_hits_db_cache(self, tmp_path):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        from app.domain.models import Base, MarketCache
+
+        engine = create_engine(f"sqlite:///{tmp_path / 'peer-cache.db'}")
+        Base.metadata.create_all(engine)
+        with Session(engine) as session:
+            first = _service(_basic_fake()).compare(
+                PeerCompareQuery(codes="600001,600002,600004"), session
+            )
+            assert first.fromCache is False
+            rows = session.query(MarketCache).filter(
+                MarketCache.cache_key.like("peer-compare:%")
+            ).all()
+            assert len(rows) == 1, "对比结果应写入 market_cache"
+
+            # 新实例内存缓存为空；清空行情数据后若仍返回结果，说明命中了 DB 缓存
+            fake = _basic_fake()
+            fake.quotes = {}
+            second = _service(fake).compare(
+                PeerCompareQuery(codes="600001,600002,600004"), session
+            )
+            assert second.fromCache is True
+            assert [s.code for s in second.stocks] == ["600001", "600002", "600004"]
+        engine.dispose()

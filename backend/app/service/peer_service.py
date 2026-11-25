@@ -28,6 +28,8 @@ from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from sqlalchemy.orm import Session
+
 from app.datasource.base import ProviderUnavailableError
 from app.datasource.peer import (
     FinancialReport,
@@ -51,6 +53,7 @@ from app.dto.peer import (
     MetricSpec,
 )
 from app.errors import DataSourceUnavailableError, InvalidParamError
+from app.repository.market_cache_repo import MarketCacheRepository
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +68,14 @@ _COVERAGE_WARN = 0.6
 
 #: 缓存 TTL（秒）：盘中 60 秒足够新，又能挡住重复点击
 _CACHE_TTL = 60.0
+
+#: 数据库二级缓存的键前缀。复用 market_cache 表，不另建表：
+#: 这张表本来就是「市场级 / 慢变数据的通用 JSON 缓存」。
+_DB_CACHE_PREFIX = "peer-compare:"
+
+#: 数据库缓存 TTL（小时）：5 分钟。跨进程共享、重启后仍可命中，
+#: 用于挡住同一组合的重复查询，减少对上游行情/F10 的请求次数。
+_DB_CACHE_TTL_HOURS = 5.0 / 60.0
 
 _CODE_PREFIX_RE = re.compile(r"^(?:sh|sz|bj|SH|SZ|BJ)", re.IGNORECASE)
 
@@ -142,11 +153,14 @@ class PeerService:
 
     # ------------------------------------------------------------------ 入口
 
-    def compare(self, query: PeerCompareQuery) -> PeerCompareData:
+    def compare(
+        self, query: PeerCompareQuery, session: Optional[Session] = None
+    ) -> PeerCompareData:
         """执行同业对比。
 
         Args:
             query: 已校验的查询参数。
+            session: 数据库会话；传入时启用 market_cache 二级缓存。
 
         Returns:
             对比结果。
@@ -166,8 +180,26 @@ class PeerService:
         if cached is not None:
             return cached.model_copy(update={"fromCache": True})
 
+        # 二级缓存落库：market_cache（跨进程共享、重启后仍可命中）
+        cache_key = _DB_CACHE_PREFIX + ",".join(codes)
+        if session is not None:
+            raw = MarketCacheRepository(session).get(cache_key, _DB_CACHE_TTL_HOURS)
+            if isinstance(raw, dict):
+                try:
+                    data = PeerCompareData.model_validate(raw)
+                except ValueError:
+                    logger.warning("同业对比缓存反序列化失败，忽略该缓存")
+                else:
+                    self._cache.set(key, data)
+                    return data.model_copy(update={"fromCache": True})
+
         data = self._build(codes)
         self._cache.set(key, data)
+        if session is not None:
+            try:
+                MarketCacheRepository(session).put(cache_key, data.model_dump())
+            except Exception:  # noqa: BLE001 - 缓存写失败不影响主流程
+                logger.warning("同业对比结果写缓存失败", exc_info=True)
         return data
 
     # ------------------------------------------------------------------ 内部

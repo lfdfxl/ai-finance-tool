@@ -17,8 +17,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.util.db_url import build_database_url, detect_kind, mask_url
 
 # 后端包根目录（.../backend）
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +52,14 @@ class Settings(BaseSettings):
     )
 
     database_url: str = Field(default="sqlite:///./data/affin.db")
+    # 数据库连接管理：默认 SQLite；管理员可切到 MySQL / PostgreSQL。
+    # 这里只放连接参数，密码同样只存在服务端 .env，不入库、不下发前端。
+    db_backend: str = Field(default="sqlite")
+    db_host: str = Field(default="")
+    db_port: int = Field(default=0)
+    db_name: str = Field(default="")
+    db_user: str = Field(default="")
+    db_password: SecretStr = Field(default=SecretStr(""))
     data_provider_chain: str = Field(default="eastmoney,sample")
     gf_skills_apikey: SecretStr = Field(default=SecretStr(""))
     search_history_limit: int = Field(default=24, ge=1, le=200)
@@ -90,6 +100,45 @@ class Settings(BaseSettings):
         if level not in allowed:
             raise ValueError(f"LOG_LEVEL 必须是 {sorted(allowed)} 之一，收到 {v!r}")
         return level
+
+    @field_validator("db_backend")
+    @classmethod
+    def _check_db_backend(cls, v: str) -> str:
+        """只允许 sqlite / mysql / postgresql 三种后端。"""
+        backend = v.strip().lower()
+        if backend not in ("sqlite", "mysql", "postgresql"):
+            raise ValueError(f"DB_BACKEND 只能是 sqlite / mysql / postgresql，收到 {v!r}")
+        return backend
+
+    @model_validator(mode="after")
+    def _compose_database_url(self) -> "Settings":
+        """MySQL / PostgreSQL 时用连接参数拼出 ``database_url``。
+
+        密码与用户名做 URL 编码，避免 ``@ : / #`` 等字符破坏连接串。
+        SQLite 保持原样（仍可由 DATABASE_URL 直接指定文件路径）。
+        """
+        if self.db_backend == "sqlite":
+            return self
+        # 统一走 util.db_url 的构造逻辑（含 URL 编码规则），避免两处实现漂移
+        self.database_url = build_database_url(
+            self.db_backend,
+            host=self.db_host,
+            port=self.db_port,
+            name=self.db_name,
+            user=self.db_user,
+            password=self.db_password.get_secret_value(),
+        )
+        return self
+
+    @property
+    def db_kind(self) -> str:
+        """当前实际数据库类型（兼容只配 DATABASE_URL 的老部署）。"""
+        return detect_kind(self.database_url)
+
+    @property
+    def masked_database_url(self) -> str:
+        """脱敏后的连接串，用于日志与接口回显（隐藏密码）。"""
+        return mask_url(self.database_url)
 
     @property
     def provider_chain(self) -> List[str]:

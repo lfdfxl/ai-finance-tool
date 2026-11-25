@@ -541,3 +541,27 @@ worker 数计算本身也要有单测（12→8、16→10、8→5、6→4、1→1
 - 以后新增测试若依赖模块级单例或固定路径，会破坏并行前提，要改成 `tmp_path`/fixture；
 - 并行耗时受机器负载影响明显（同一份代码在浏览器开着 19 个进程时 43s，空闲时 25.7s），
   对比基线要在相近负载下测，别拿噪声当性能回归。
+
+### 14. SQLite 能跑的 DDL，MySQL 未必能（多数据库支持，2026-11-25）
+
+**现象**：`fund_profiles.payload` 用无长度的 `String`，SQLite 上一切正常；
+换成 MySQL 方言编译 `create_all` 直接报 `VARCHAR requires a length on dialect mysql`。
+
+**根因**：SQLite 对类型极宽容，`VARCHAR` 不带长度会退化成 TEXT；MySQL 必须给长度，
+PostgreSQL 虽能建但语义也不同。
+
+**修法**：JSON / 长文本列一律 `Text`；新增或改表后，用真实方言编译器对**全部表**跑一遍
+`CreateTable(...).compile(dialect=mysql.dialect())` 做静态校验（本项目已固化为单测）。
+另外 `AUTOINCREMENT`、`INSERT OR REPLACE` 都不可移植——远端库不重放 16 个 SQL 迁移，
+改以 ORM 模型为权威 `create_all` + 种子写入，版本号仅作对照。
+
+### 15. 连接串里的密码要用 `quote`，不是 `quote_plus`
+
+**现象**：管理员填的 MySQL 密码含空格时认证失败，但密码本身没输错。
+
+**根因**：`quote_plus` 把空格编成 `+`。URL 的 query 部分 `+` 表示空格，
+但 **userinfo（`user:pass@host`）部分不会**——`+` 就是字面加号，
+SQLAlchemy 解码后密码多出一个 `+`。
+
+**修法**：userinfo 一律 `quote(value, safe="")`（空格 → `%20`）；
+连接串构造收敛到 `app/util/db_url.py` 一个函数，配置层与连接测试层共用，避免两处实现漂移。

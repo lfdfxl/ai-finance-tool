@@ -2,7 +2,8 @@
    AI 分析分支：管理员专用页面(8849)逻辑。
 
    本页独立于普通用户展示页：必须先登录管理员账号才能看到管理功能。
-   包含：用户管理 / 模块访问权限 / 功能启停 / 服务快捷启停。
+   包含：管理员管理 / VIP 用户管理 / 模型配置 / 模块访问权限 / 功能启停 /
+        数据库连接 / 服务快捷启停。
    普通用户页(8848)不含本模块的任何入口，也不加载本文件。
    =========================================================================== */
 
@@ -163,6 +164,19 @@ const TOKEN_KEY = "affin.adminToken";
  */
 
 /** @type {AdminState} */
+/**
+ * 数据库连接配置（对应 db_admin.DbConfigRequest / describe 返回体）。
+ * @typedef {object} DbConfig
+ * @property {"sqlite"|"mysql"|"postgresql"} backend
+ * @property {string} host
+ * @property {number} port
+ * @property {string} name
+ * @property {string} user
+ * @property {boolean} hasPassword
+ * @property {string} databaseUrl
+ * @property {boolean} restartRequired
+ */
+
 var state = {
   token: sessionStorage.getItem(TOKEN_KEY) || "",
   user: null,
@@ -173,7 +187,9 @@ var state = {
   vipUsers: [],
   vipEditing: false,
   vipEditId: 0,
-  vipCatalog: []
+  vipCatalog: [],
+  /** @type {DbConfig|null} */
+  dbConfig: null
 };
 
 /**
@@ -317,7 +333,7 @@ function switchTab(tab) {
   Array.from(el("adminView").querySelectorAll("[data-admin-tab]")).forEach(function (b) {
     b.classList.toggle("is-active", b.getAttribute("data-admin-tab") === tab);
   });
-  ["users", "vip", "ai", "modules", "features", "service"].forEach(function (name) {
+  ["users", "vip", "ai", "modules", "features", "database", "service"].forEach(function (name) {
     var pane = el("adminTab" + name.charAt(0).toUpperCase() + name.slice(1));
     if (pane) pane.hidden = name !== tab;
   });
@@ -328,6 +344,7 @@ function switchTab(tab) {
   if (tab === "ai") loadAiPanel();
   if (tab === "modules") loadModules();
   if (tab === "features") loadFeatures();
+  if (tab === "database") loadDbConfig();
   if (tab === "service") showServiceStatus();
 }
 
@@ -1140,6 +1157,74 @@ function controlService(action) {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
+// ---------------------------------------------------------- 数据库连接
+/** 按后端类型显示/隐藏远端与 SQLite 字段 */
+function setDbFieldVisibility() {
+  var backend = field("dbBackend").value;
+  var remote = backend !== "sqlite";
+  ["dbHostField", "dbPortField", "dbNameField", "dbUserField", "dbPasswordField"].forEach(function (id) {
+    var node = document.getElementById(id);
+    if (node) node.hidden = !remote;
+  });
+  el("dbSqliteField").hidden = remote;
+  if (backend === "mysql") input("dbPort").placeholder = "3306";
+  if (backend === "postgresql") input("dbPort").placeholder = "5432";
+}
+
+function loadDbConfig() {
+  request("/admin/db-config").then(function (cfg) {
+    /** @type {DbConfig} */
+    var data = cfg;
+    state.dbConfig = data;
+    field("dbBackend").value = data.backend || "sqlite";
+    field("dbHost").value = data.host || "";
+    field("dbPort").value = data.port ? String(data.port) : "";
+    field("dbName").value = data.backend === "sqlite" ? "" : (data.name || "");
+    field("dbUser").value = data.user || "";
+    field("dbPassword").value = "";
+    field("dbSqlitePath").value = data.backend === "sqlite" ? (data.name || "") : "";
+    el("dbCurrent").textContent = "当前生效：" + (data.databaseUrl || "未知")
+      + (data.hasPassword ? "（密码已保存，不回显）" : "");
+    el("dbRestartHint").hidden = !data.restartRequired;
+    el("dbMsg").hidden = true;
+    setDbFieldVisibility();
+  }).catch(function (err) { setError("adminPanelError", err.message); });
+}
+
+/** 表单 -> 请求体；SQLite 时把文件路径放进 name */
+function dbPayload() {
+  var backend = field("dbBackend").value;
+  return {
+    backend: backend,
+    host: field("dbHost").value.trim(),
+    port: Number(field("dbPort").value || 0),
+    name: backend === "sqlite" ? field("dbSqlitePath").value.trim() : field("dbName").value.trim(),
+    user: field("dbUser").value.trim(),
+    password: field("dbPassword").value
+  };
+}
+
+function testDb() {
+  var msg = el("dbMsg");
+  msg.hidden = false;
+  msg.textContent = "测试中…";
+  request("/admin/db-test", { method: "POST", body: dbPayload() }).then(function (r) {
+    var result = /** @type {{ok:boolean,message:string,latencyMs:number}} */ (r);
+    msg.textContent = (result.ok ? "✅ " : "❌ ") + result.message + "（" + result.latencyMs + " ms）";
+  }).catch(function (err) { msg.textContent = "❌ " + err.message; });
+}
+
+function saveDb() {
+  var msg = el("dbMsg");
+  msg.hidden = false;
+  msg.textContent = "保存中…";
+  request("/admin/db-config", { method: "PUT", body: dbPayload() }).then(function (r) {
+    var result = /** @type {{envPath:string}} */ (r);
+    msg.textContent = "✅ 已写入 " + result.envPath + "，重启服务后生效。";
+    el("dbRestartHint").hidden = false;
+  }).catch(function (err) { msg.textContent = "❌ " + err.message; });
+}
+
 function bind() {
   el("loginForm").addEventListener("submit", function (e) { e.preventDefault(); submitLogin(); });
   el("adminLogout").addEventListener("click", logout);
@@ -1173,6 +1258,10 @@ function bind() {
     var t = /** @type {HTMLElement} */ (e.target);
     if (t.getAttribute("data-vip-usage-close")) el("vipUsageDetail").hidden = true;
   });
+  // ---- 数据库连接面板
+  el("dbBackend").addEventListener("change", setDbFieldVisibility);
+  el("dbTestBtn").addEventListener("click", testDb);
+  el("dbSaveBtn").addEventListener("click", saveDb);
   // ---- 模型配置面板
   el("aiProviderAdd").addEventListener("click", function () { openProviderForm(null); });
   el("aiVendorSelect").addEventListener("change", function () { vendorChanged(true); });

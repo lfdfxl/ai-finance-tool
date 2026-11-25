@@ -44,6 +44,10 @@ def build_engine(settings: Optional[Settings] = None) -> Engine:
     if is_sqlite:
         # check_same_thread=False: FastAPI 线程池中复用连接
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
+    else:
+        # 远端库（MySQL / PostgreSQL）：连接可能被服务端或防火墙按空闲时间回收，
+        # 定期回收并保持 pre_ping，避免取到死连接。
+        kwargs.update({"pool_size": 5, "max_overflow": 10, "pool_recycle": 1800})
 
     engine = create_engine(settings.database_url, **kwargs)
 

@@ -32,7 +32,7 @@ test("管理页 admin.html 提供登录视图与六个管理面板", () => {
   assert.match(adminHtml, /id="loginView"/);
   assert.match(adminHtml, /id="loginForm"/);
   assert.match(adminHtml, /id="adminView"[^>]*hidden/, "管理面板默认隐藏，登录后显示");
-  for (const tab of ["users", "vip", "ai", "modules", "features", "service"]) {
+  for (const tab of ["users", "vip", "ai", "modules", "features", "database", "service"]) {
     assert.ok(adminHtml.includes('data-admin-tab="' + tab + '"'), "缺少设置页签 " + tab);
   }
   for (const id of [
@@ -73,9 +73,9 @@ test("管理页采用左侧纵向菜单 + 右侧内容区（对齐股票/基金�
   assert.match(adminHtml, /id="adminView"[^>]*class="body admin-layout"/, "登录后用左右布局");
   assert.match(adminHtml, /<aside class="sidebar admin-sidebar">/, "左侧为纵向菜单区");
   assert.match(adminHtml, /<main class="content admin-content">/, "右侧为内容区");
-  // 六个管理入口是纵向 menu-item，不是横向 chip tab
+  // 七个管理入口是纵向 menu-item，不是横向 chip tab
   const menuItems = (adminHtml.match(/class="menu-item[^"]*" data-admin-tab=/g) || []).length;
-  assert.equal(menuItems, 6, "六个管理入口应为左侧菜单项");
+  assert.equal(menuItems, 7, "七个管理入口应为左侧菜单项");
   assert.ok(!/class="admin-tabs"/.test(adminHtml), "不应再有旧的横向页签容器");
 });
 
