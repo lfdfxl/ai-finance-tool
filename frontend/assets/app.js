@@ -1136,6 +1136,11 @@ import { initAccessView } from "./access-view.js";
     });
     el("stockMenu").hidden = isFund;
     el("fundMenu").hidden = !isFund;
+    // 移动端导航条与左侧菜单同源：窄屏只显示当前一级 Tab 对应的那组按钮
+    var mobileStockNav = document.getElementById("mobileStockNav");
+    var mobileFundNav = document.getElementById("mobileFundNav");
+    if (mobileStockNav) mobileStockNav.hidden = isFund;
+    if (mobileFundNav) mobileFundNav.hidden = !isFund;
 
     Array.from(document.querySelectorAll(".menu-item[data-view]")).forEach(function (item) {
       var isActive = item.getAttribute("data-view") === name;
@@ -1178,6 +1183,10 @@ import { initAccessView } from "./access-view.js";
     Array.from(document.querySelectorAll(".menu-item[data-view]")).forEach(function (item) {
       item.addEventListener("click", function () {
         switchView(String(item.getAttribute("data-view")));
+        // 窄屏切子视图后回到顶部，避免停在上一视图的空白区；桌面保持原滚动位置
+        if (window.matchMedia && window.matchMedia("(max-width: 960px)").matches) {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
       });
     });
   }

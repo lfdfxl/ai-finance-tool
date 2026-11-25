@@ -2110,6 +2110,89 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 ---
 
+## 17. 用户端移动适配（2026-11-25）
+
+**范围**：只改用户端 `index.html` / `app.css` / `app.js`；管理端 `admin.html` / `admin.css`
+按用户要求暂不动，等后续指令。
+
+**为什么要改**：原样式只有 `960 / 720` 两个断点，窄屏下左侧菜单直接 `display:none`，
+但「财报 / 股息率 / 同业对比 / 定投 / 基金对比」没有任何替代入口 —— 手机上等于丢了一半功能。
+
+**做法**
+
+| 层次 | 落点 | 说明 |
+|---|---|---|
+| 设备识别 | `index.html` 内联脚本 | UA + `maxTouchPoints` 给 `<html>` 加 `is-mobile` / `data-device`，只补宽度断点识别不了的场景（iPad 横屏 > 960 仍是触摸设备） |
+| 子视图导航 | `#mobileNav` | ≤960px 在顶栏下方吸顶、可横向滑动的胶囊条；按钮复用 `.menu-item[data-view]`，`switchView()` 双向同步选中态与股票/基金分组显隐 |
+| 顶栏 | `@media ≤960 / ≤480` | 收紧间距；≤480 只留 AF 图标，给 Tab 与 AI 按钮让位 |
+| 触控 | `@media ≤960` | 输入控件 42px 高、字号 16px（iOS 聚焦不再放大页面）；chip 34px；工具条控件各占一行 |
+| 图表 | `≤960 → 340px`、`≤720 → 310px`、`≤480 → 280px` | 多列图表网格 `fin-charts / peer-chart-grid / dca-chart-grid` 在 ≤720 全部单列 |
+| 表格 | 沿用 `overflow-x:auto` | 字号降一档、单元格内边距收紧；首列吸附保持不变 |
+| AI 抽屉 | `≤720` | 占满整屏，底部 `env(safe-area-inset-bottom)` 避让手势条 |
+| 刘海屏 | `viewport-fit=cover` + `env(safe-area-inset-*)` | 顶栏、内容区、抽屉三处避让 |
+| 搜索历史 | `≤960` | 由 3 行网格改为 1 行横向滑动，不再占用首屏高度 |
+
+**验证**
+
+- 前端 `node --test` **223 passed / 0 failed**（新增 `tests/mobile-layout.test.js` 10 条，锁住
+  viewport 能力、UA 标记、导航与视图一一对应、关键断点与 16px 防缩放规则）
+- CDP 强制设备视口实测（不是窗口缩放）：
+  - 390×844（iPhone，移动 UA）：`scrollWidth = clientWidth = 390`，零横向溢出；
+    隐私路径 —— 切「财报数据」、切「基金」Tab、打开 AI 抽屉（抽屉宽 390 = 全屏）全部正常，
+    `data-device=mobile`、输入框 16px
+  - 768×1024（平板）：零溢出，侧栏收起、胶囊导航生效
+  - 1440×900（桌面回归）：零溢出，**未出现移动端导航条**
+- 临时静态服务与无头浏览器验证后已停止，未改动任何系统设置
+
+**已知限制**
+
+- 管理端（8849）未适配，仍按桌面布局使用；
+- 图表 tooltip 走 ECharts 默认触控行为，未做手机专属的手势/浮层优化；
+- 手机横屏（`orientation: landscape`）仅把图表压到 240px，布局仍按宽度断点走。
+
+---
+
+## 18. 测试并行化（2026-11-25）
+
+**测试怎么写的**
+
+| 层 | 入口 | 组织方式 | 隔离手段 |
+|---|---|---|---|
+| 后端 | `backend/.venv/Scripts/python.exe -m pytest` | `tests/unit` + `tests/integration` 共 34 个文件、**534 个用例** | 每用例经 `make_settings` 在 `tmp_path` 下建独立 SQLite；`TestClient` 进程内调用不监听端口；httpx 全部 `MockTransport`，零真实网络 |
+| 前端 | `cd frontend && npm test` | `tests/**/*.test.js`、**223 个用例**，纯 Node `node:test` | 读文件做结构与纯函数断言，无外部依赖 |
+
+**瓶颈**：后端串行 **102s**，前端仅 **1.8s** —— 要提速只需动后端。
+
+**做法**：`pytest-xdist`，`pytest.ini` 默认加 `-n 6 --dist loadfile`。
+
+- 用 **6 个进程**而不是线程：Python 有 GIL，CPU 型用例开线程没有收益，xdist 本身就是进程级。
+- `--dist loadfile` 而非默认 `load`：同一文件的用例留在同一 worker，保证文件内执行顺序与模块级状态不变；实测也比 `load` 更快（26s vs 33s），减少了跨 worker 重复建 app 与跑迁移。
+
+**提速结果**
+
+| 场景 | 耗时 | 用例数 |
+|---|---|---|
+| 后端串行（基线） | 102.4s | 534 |
+| 后端 `-n 6` 默认分发 | 32.8s | 534 |
+| 后端 `-n 6 --dist loadfile`（采用） | **25.6 ~ 26.9s** | 534 |
+| 前端全量 | 1.8s | 223 |
+
+后端约 **3.8 倍**加速，整轮测试从约 104s 降到约 28s。
+
+**质量怎么保证的**
+
+- 不能只看进度点全绿：用 `--junit-xml` 统计 `testcase` 总数，必须与 `pytest --collect-only` 的 **534 tests collected** 完全相等，且 `failures=0`、`errors=0`；
+- 连跑两次并行（25.6s / 26.9s）结果一致，排除偶发顺序依赖；
+- 并行前提已逐条核对：独立临时库、无真实端口、无真实网络。三条任一不成立，加 `-n` 只会制造随机失败。
+
+**使用方式**
+
+- 默认即并行，无需额外参数；
+- 调试单个文件用 `-n 0` 覆盖为串行：`pytest -n 0 tests/unit/test_dca.py`；
+- CI 或换机器可按核数改 `-n auto`。
+
+---
+
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
 
 

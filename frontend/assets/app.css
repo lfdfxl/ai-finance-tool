@@ -1302,3 +1302,236 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 .ai-msg--assistant .ai-stream-body:empty { display: none; }
 .ai-status { margin-top: 4px; font-size: 11px; color: var(--text-3); }
 .ai-status.is-error { color: var(--up); }
+
+/* ===========================================================================
+   移动端适配（2026-11-25）
+   分层策略：
+     1. 媒体查询负责布局（960 / 720 / 480 三档）；
+     2. html.is-mobile 负责 UA 能识别、但宽度断点识别不了的情况
+        （iPad 横屏 > 960px 仍是触摸设备），只补输入字号与触摸细节。
+   只为「用户端」服务；admin.html / admin.css 不在此列。
+   =========================================================================== */
+
+/* 横屏时禁止移动端自动放大字号（iOS / Android 都会干这事） */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+/* 移动端子导航：桌面隐藏，由 ≤960px 断点打开 */
+.mobile-nav { display: none; }
+
+@media (max-width: 960px) {
+  /* ---- 移动端子导航条：吸在顶栏下方，可横向滑动 ---- */
+  .mobile-nav {
+    display: block;
+    position: sticky;
+    top: 56px;                 /* 与 .topbar 高度一致 */
+    z-index: 25;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .mobile-nav::-webkit-scrollbar { display: none; }
+
+  .mobile-nav-group {
+    display: flex;
+    gap: 6px;
+    width: max-content;
+    min-width: 100%;
+    padding: 8px 12px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .mobile-nav-group[hidden] { display: none; }
+
+  /* 按钮复用 .menu-item[data-view]，保证 app.js 的选中态同步对两边都生效 */
+  .mobile-nav .menu-item {
+    flex: none;
+    min-height: 36px;
+    padding: 7px 14px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .mobile-nav .menu-item .menu-dot { display: none; }
+  .mobile-nav .menu-item.is-active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  /* ---- 顶栏：收紧间距，避免品牌 + Tab + AI 按钮挤成两行 ---- */
+  .topbar {
+    gap: 10px;
+    padding: 0 12px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .brand { gap: 8px; }
+  .brand-text { font-size: 14px; }
+  .tab { padding: 7px 12px; }
+  .ai-entry { padding: 0 10px; height: 32px; font-size: 13px; }
+
+  /* ---- 搜索层与内容区：贴边留白减半，内容占满 ---- */
+  .stock-layer,
+  .fund-layer { padding: 10px 12px 12px; }
+  .layer-inner { max-width: none; }
+  .layer-inner .search,
+  .layer-inner .control-group--grow { flex: 1 1 100%; }
+  .content {
+    padding: 10px 12px 16px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    gap: 10px;
+  }
+  .toolbar { padding: 12px; }
+  .toolbar-row { gap: 10px; }
+  /* 工具条里的控件各占一行，避免日期 / 快捷区间 / 查询按钮挤成一团 */
+  .toolbar-row > .control-group,
+  .dca-global > .control-group { flex: 1 1 100%; min-width: 0; }
+  .search { min-width: 0; }
+
+  /* ---- 触控尺寸：输入控件至少 42px 高，字号 16px 防 iOS 聚焦放大 ---- */
+  .search-input,
+  .market-select,
+  .select,
+  .date-input { height: 42px; font-size: 16px; }
+  .dca-input,
+  .dca-plan select,
+  .dca-plan input { font-size: 16px; }
+  .dca-input { width: 100%; }
+  .btn-primary { height: 42px; }
+  .chip { height: 34px; padding: 0 14px; }
+  .date-range { width: 100%; }
+  .date-range .date-input { flex: 1; min-width: 0; }
+
+  /* ---- 搜索历史：手机只留 1 行，横向滑动，不再占 3 行高度 ---- */
+  .history { flex-direction: column; gap: 6px; }
+  .history-label { padding-top: 0; }
+  .history-items {
+    width: 100%;
+    grid-template-rows: auto;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+  }
+
+  /* ---- 图表：压低高度，让首屏能同时看到图表与关键数字 ---- */
+  .chart-box { height: 340px; }
+
+  /* ---- 表格：字号收一档，保留横向滚动与首列吸附 ---- */
+  .fin-table-wrap,
+  .peer-table-wrap,
+  .dca-table-wrap,
+  .compare-table-wrap { -webkit-overflow-scrolling: touch; }
+  .fin-table,
+  .peer-table,
+  .dca-table,
+  .compare-table { font-size: 11.5px; }
+  .fin-table th,
+  .fin-table td,
+  .peer-table th,
+  .peer-table td,
+  .dca-table th,
+  .dca-table td,
+  .compare-table th,
+  .compare-table td { padding: 6px 8px; }
+
+  /* 搜索下拉在手机上别占满整屏 */
+  .search-list { max-height: 260px; }
+}
+
+@media (max-width: 720px) {
+  /* ---- 多列布局一律改单列 ---- */
+  .fin-charts,
+  .peer-chart-grid,
+  .dca-chart-grid { grid-template-columns: 1fr; }
+  .fin-chart { height: 230px; }
+  .peer-chart { height: 290px; }
+  .peer-chart--wide { height: 260px; }
+  .dca-chart { height: 270px; }
+  .compare-chart { height: 270px; }
+  .chart-box { height: 310px; }
+
+  /* 指标切换按钮铺满一行，点击区域更大 */
+  .metric-buttons { display: flex; width: 100%; }
+  .metric-btn { flex: 1; padding: 9px 6px; }
+  .chart-head { gap: 10px; }
+
+  /* ---- 卡片内边距整体收紧 ---- */
+  .chart-panel,
+  .peer-result,
+  .fund-profile,
+  .dca-panel,
+  .fund-compare,
+  .fund-explain { padding: 12px; }
+
+  /* ---- AI 抽屉：手机上占满整屏，不留半截 ---- */
+  .ai-drawer {
+    width: 100%;
+    max-width: none;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+    border-left: none;
+  }
+  .ai-drawer-head { padding-top: env(safe-area-inset-top); }
+  .ai-msg { max-width: 100%; }
+  .ai-messages { padding: 8px; }
+
+  /* 弹窗在窄屏上边距留够，避免贴边 */
+  .modal-backdrop { padding: 14px; }
+  .modal-card { padding: 18px; }
+}
+
+@media (max-width: 480px) {
+  /* 360px 级别：只留品牌图标，给 Tab 和 AI 按钮让位 */
+  .brand-text { display: none; }
+  .topbar { gap: 8px; padding: 0 10px; }
+  .tab { padding: 6px 10px; font-size: 14px; }
+  .ai-entry { padding: 0 8px; font-size: 12px; }
+  .ai-entry-tag { font-size: 9px; padding: 2px 5px; }
+
+  .mobile-nav-group { padding: 6px 10px; }
+  .mobile-nav .menu-item { min-height: 34px; padding: 6px 12px; font-size: 12.5px; }
+
+  .content { padding: 8px 10px 14px; }
+  .stock-layer,
+  .fund-layer { padding: 8px 10px 10px; }
+
+  .chart-box { height: 280px; }
+  .chart-title h1 { font-size: 15px; }
+  .chart-panel { padding: 10px; }
+
+  .chip { height: 32px; padding: 0 11px; font-size: 12.5px; }
+  .quick-ranges { gap: 5px; }
+  #financePeriods { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+  .disclaimer { padding: 8px 10px; font-size: 11.5px; }
+  .fin-empty,
+  .peer-empty { padding: 36px 16px; }
+}
+
+/* 横屏手机高度有限：图表再压一档，避免一屏只看到图 */
+@media (max-width: 960px) and (orientation: landscape) {
+  .chart-box { height: 240px; }
+}
+
+/* ===========================================================================
+   UA 标记补充（html.is-mobile）：宽度断点覆盖不到的触摸设备
+   =========================================================================== */
+
+/* iOS 在输入框字号 < 16px 时会在聚焦瞬间放大页面，这里强制 16px */
+.is-mobile input:not([type="checkbox"]):not([type="radio"]),
+.is-mobile select,
+.is-mobile textarea { font-size: 16px; }
+
+/* 触摸设备没有真正的 hover：点完不要残留高亮样式 */
+@media (hover: none) {
+  .chip:hover { border-color: var(--border-strong); color: var(--text-2); }
+  .chip.is-active:hover { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .history-chip:hover { border-color: var(--border); color: var(--text-2); background: var(--surface-2); }
+}
+

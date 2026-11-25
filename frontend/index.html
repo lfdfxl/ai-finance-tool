@@ -2,9 +2,28 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- viewport-fit=cover 让页面铺到刘海屏边缘，再由 CSS 的 safe-area 内边距避让。 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <!-- 防止手机把长数字（股票代码、净值）识别成电话号码而加下划线。 -->
+  <meta name="format-detection" content="telephone=no, email=no, address=no" />
   <title>AI金融数据工具 · 股票估值 / 基金净值</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261122h" />
+  <script>
+    /* 按浏览器标识（UA + 触摸能力）标记设备类型，供 CSS 做移动端微调。
+       主适配仍走媒体查询；这里只补宽度断点识别不了的情况——
+       例如 iPad 横屏宽度 > 960px，但依然是触摸设备。 */
+    (function () {
+      var ua = navigator.userAgent || "";
+      var touch = ("ontouchstart" in window) || (navigator.maxTouchPoints || 0) > 0;
+      var uaMobile = /Android|iPhone|iPod|Mobile|HarmonyOS|MiuiBrowser|MicroMessenger/i.test(ua);
+      var iPad = /iPad/i.test(ua) || (/Macintosh/i.test(ua) && touch);
+      var mobile = uaMobile || iPad;
+      var root = document.documentElement;
+      root.classList.add(mobile ? "is-mobile" : "is-desktop");
+      root.setAttribute("data-device", mobile ? "mobile" : "desktop");
+    })();
+  </script>
+  <link rel="stylesheet" href="/assets/app.css?v=20261125a" />
 </head>
 <body>
   <!-- ===================================================================
@@ -114,6 +133,23 @@
         </section>
       </div>
     </section>
+
+    <!-- ============ 移动端子视图导航（≤960px 才显示） ============
+         窄屏下左侧菜单会收起，这里用一条可横向滑动的胶囊导航替代；
+         按钮复用 .menu-item[data-view]，app.js 的 switchView 会统一同步选中态。 -->
+    <nav class="mobile-nav" id="mobileNav" aria-label="移动端子视图切换">
+      <div class="mobile-nav-group" id="mobileStockNav">
+        <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">股价 / PE / PB</button>
+        <button class="menu-item" data-view="finance">财报数据</button>
+        <button class="menu-item" data-view="dividend">股息率 / 利差</button>
+        <button class="menu-item" data-view="peer-compare">同业对比</button>
+      </div>
+      <div class="mobile-nav-group" id="mobileFundNav" hidden>
+        <button class="menu-item is-active" data-view="fund-nav" aria-current="page">净值走势</button>
+        <button class="menu-item" data-view="fund-dca">模拟定投</button>
+        <button class="menu-item" data-view="fund-compare">基金对比</button>
+      </div>
+    </nav>
 
     <div class="body">
       <!-- 左侧菜单 -->
