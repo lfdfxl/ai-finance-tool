@@ -57,7 +57,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     settings = get_settings()
     setup_logging(settings.log_level)
-    logger.info("服务启动中 DATABASE_URL=%s", settings.database_url)
+    # 连接串含密码（明文或 URL 编码都能还原），日志只输出脱敏版本
+    logger.info("服务启动中 DATABASE_URL=%s", settings.masked_database_url)
 
     # 建表（幂等）：确保服务可独立启动，不依赖外部手工准备
     applied = run_migrations()

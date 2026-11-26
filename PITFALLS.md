@@ -565,3 +565,23 @@ SQLAlchemy 解码后密码多出一个 `+`。
 
 **修法**：userinfo 一律 `quote(value, safe="")`（空格 → `%20`）；
 连接串构造收敛到 `app/util/db_url.py` 一个函数，配置层与连接测试层共用，避免两处实现漂移。
+
+### 16. `DATETIME` 不是 PostgreSQL 类型（真实连库才暴露，2026-11-26）
+
+**现象**：MySQL 上 23 张表 + 种子全部正常；换到 PostgreSQL 18.6 直接报
+`type "datetime" does not exist`，卡在 `CREATE TABLE schema_migrations (applied_at DATETIME ...)`。
+
+**根因**：`migrations/migrate.py` 的 bootstrap DDL 是手写字符串，写死了 SQLite/MySQL 都认的
+`DATETIME`；PostgreSQL 只认 `TIMESTAMP`（`DATETIME` 是 MySQL 方言）。
+
+**修法**：按 `engine.dialect.name` 选类型（`postgresql → TIMESTAMP`，其余 `DATETIME`），
+并加单测用三种 dialect 的 engine 断言 DDL 文本。教训同第 14 条：**方言编译校验覆盖不到手写的
+原生 SQL 字符串**，这类语句只有真实连库才会炸。
+
+**附带修**：`run_migrations` 里临时引擎没 `dispose()`，切到 MySQL/PG 后连接一直挂着，
+`DROP DATABASE` 报 `database is being accessed by other users`；现在 `finally` 里统一释放。
+
+### 17. 启动日志别打印 `DATABASE_URL`
+
+URL 编码的密码（`Root%40Mysql2026`）可逆，和明文没区别。改用 `settings.masked_database_url`，
+只输出 `user:******@host`。

@@ -29,12 +29,32 @@ logger = logging.getLogger("migrations")
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent
 
-_BOOTSTRAP = """
+_BOOTSTRAP_TEMPLATE = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version    VARCHAR(64) PRIMARY KEY,
-    applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    applied_at {ts} NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
+
+#: 各后端的时间戳类型名；PostgreSQL 没有 DATETIME，必须用 TIMESTAMP
+_TIMESTAMP_TYPES = {"postgresql": "TIMESTAMP"}
+
+
+def _bootstrap_sql(engine: Engine) -> str:
+    """按方言返回 ``schema_migrations`` 建表语句。
+
+    Args:
+        engine: 目标库引擎。
+
+    Returns:
+        可直接执行的 DDL。
+
+    Note:
+        MySQL / SQLite 用 ``DATETIME``，PostgreSQL 只认 ``TIMESTAMP``——
+        写成 ``DATETIME`` 会直接报 ``type "datetime" does not exist``。
+    """
+    ts = _TIMESTAMP_TYPES.get(engine.dialect.name, "DATETIME")
+    return _BOOTSTRAP_TEMPLATE.format(ts=ts)
 
 
 def _iter_migration_files() -> List[Path]:
@@ -49,7 +69,7 @@ def _iter_migration_files() -> List[Path]:
 def _applied_versions(engine: Engine) -> set[str]:
     """读取已应用的版本集合。"""
     with engine.connect() as conn:
-        conn.execute(text(_BOOTSTRAP))
+        conn.execute(text(_bootstrap_sql(engine)))
         conn.commit()
         rows = conn.execute(text("SELECT version FROM schema_migrations")).fetchall()
     return {r[0] for r in rows}
@@ -159,7 +179,7 @@ def _init_non_sqlite(engine: Engine) -> int:
 
     files = _iter_migration_files()
     with engine.begin() as conn:
-        conn.execute(text(_BOOTSTRAP))
+        conn.execute(text(_bootstrap_sql(engine)))
         for path in files:
             existing = conn.execute(
                 text("SELECT 1 FROM schema_migrations WHERE version = :v"), {"v": path.stem}
@@ -191,31 +211,36 @@ def run_migrations(database_url: str | None = None, status_only: bool = False) -
         settings = settings.model_copy(update={"database_url": database_url})
     engine = build_engine(settings)
 
-    files = _iter_migration_files()
-    if not settings.database_url.startswith("sqlite"):
+    try:
+        files = _iter_migration_files()
+        if not settings.database_url.startswith("sqlite"):
+            if status_only:
+                print(f"[非 SQLite] {settings.masked_database_url}：ORM 建表 + 种子初始化")
+                return 0
+            return _init_non_sqlite(engine)
+
+        applied = _applied_versions(engine)
+
         if status_only:
-            print(f"[非 SQLite] {settings.masked_database_url}：ORM 建表 + 种子初始化")
+            for path in files:
+                mark = "已应用" if path.stem in applied else "待应用"
+                print(f"[{mark}] {path.name}")
             return 0
-        return _init_non_sqlite(engine)
 
-    applied = _applied_versions(engine)
-
-    if status_only:
+        count = 0
         for path in files:
-            mark = "已应用" if path.stem in applied else "待应用"
-            print(f"[{mark}] {path.name}")
-        return 0
-
-    count = 0
-    for path in files:
-        if path.stem in applied:
-            logger.debug("跳过已应用迁移 %s", path.name)
-            continue
-        _apply(engine, path)
-        count += 1
-    if count == 0:
-        logger.info("数据库已是最新，无需迁移")
-    return count
+            if path.stem in applied:
+                logger.debug("跳过已应用迁移 %s", path.name)
+                continue
+            _apply(engine, path)
+            count += 1
+        if count == 0:
+            logger.info("数据库已是最新，无需迁移")
+        return count
+    finally:
+        # 迁移用的引擎是一次性的：不释放会一直占着远端库连接，
+        # 切换到 MySQL/PG 时还可能阻塞 DROP DATABASE / 主库维护。
+        engine.dispose()
 
 
 def main(argv: List[str] | None = None) -> int:

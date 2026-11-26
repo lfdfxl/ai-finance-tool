@@ -2238,8 +2238,19 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 - 建表：现有 16 个 `.sql` 迁移是 SQLite 方言（`AUTOINCREMENT` / `INSERT OR REPLACE`），
   远端库改为 **ORM 模型为权威**：`Base.metadata.create_all` + 同步写入默认功能开关（7 条）
   与默认 VIP 模型（3 条），并把版本号记入 `schema_migrations`。该路径幂等。
-- 验证：本机无 MySQL/PG 实例，用**真实方言编译器**把全部表编译成 DDL 做静态校验，
-  并在临时库上跑种子初始化；发布前需在目标实例做一次实连冒烟。
+  `schema_migrations` 的时间戳列按方言选型（MySQL/SQLite `DATETIME`、PostgreSQL `TIMESTAMP`）。
+- 验证（2026-11-26，真实实例 **192.168.66.132**）：
+
+  | 项目 | MySQL 8.4.13 | PostgreSQL 18.6 |
+  |---|---|---|
+  | TCP 3306 / 5432 | 连通 34ms | 连通 15ms |
+  | 管理端「测试连接」 | 成功 81ms | 成功 51ms |
+  | 密码错误提示 | 1045 Access denied，密码未泄漏 | SCRAM 认证失败，密码未泄漏 |
+  | ORM 建表 | 23 张表 + schema_migrations | 23 张表 + schema_migrations |
+  | 种子（7 开关 + 3 模型） | 写入成功、重跑幂等 | 写入成功、重跑幂等 |
+  | 中文字段 CRUD | 插入/读取/更新/删除通过 | 插入/读取/更新/删除通过 |
+  | 应用端到端启动 | 迁移→容器→引导 admin，health/meta/access 全 200 | 同左，全 200 |
+
 
 ### 19.3 数据库连接管理（管理端口）
 
@@ -2258,12 +2269,15 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 ### 19.5 验证
 
-- 后端 **568 passed / 0 failed**（新增 30 条：URL 构造与编码、配置解析、.env 读写、
-  接口鉴权/脱敏/public 404、多库 DDL 编译、种子幂等、同业缓存命中）。
+- 后端 **569 passed / 0 failed**（新增 31 条：URL 构造与编码、配置解析、.env 读写、
+  接口鉴权/脱敏/public 404、多库 DDL 编译、种子幂等、同业缓存命中、引导建表方言）。
 - 前端 **223 passed / 0 failed**（菜单项数量断言由 6 更新为 7）。
-- 修复两个只有多库场景才暴露的问题：
+- 修复三个只有多库场景才暴露的问题：
   ① `fund_profiles.payload` 用了无长度 `String`，MySQL 编译直接报错，改 `Text`；
-  ② `quote_plus` 会把密码空格编成 `+`（userinfo 中不表示空格），改用 `quote(safe="")`。
+  ② `quote_plus` 会把密码空格编成 `+`（userinfo 中不表示空格），改用 `quote(safe="")`；
+  ③ `schema_migrations` 建表写死 `DATETIME`，PostgreSQL 报 `type "datetime" does not exist`，
+  改为按方言选 `TIMESTAMP`；同时给迁移用的临时引擎补 `dispose()`，避免占着远端连接。
+- 启动日志不再打印带密码的 `DATABASE_URL`，改打脱敏串。
 
 ---
 

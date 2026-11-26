@@ -62,3 +62,18 @@ def test_remote_schema_init_is_idempotent(tmp_path) -> None:
         assert len(session.execute(select(FeatureFlagRow)).all()) == 7
         assert len(session.execute(select(VipModelRow)).all()) == 3
     engine.dispose()
+
+
+def test_bootstrap_ddl_uses_dialect_timestamp_type() -> None:
+    """PostgreSQL 没有 DATETIME：建 schema_migrations 必须按方言换类型。"""
+    from migrations.migrate import _bootstrap_sql
+
+    pg_sql = _bootstrap_sql(create_engine("postgresql+psycopg://u:p@localhost:5432/db"))
+    assert "TIMESTAMP" in pg_sql and "DATETIME" not in pg_sql.upper()
+
+    mysql_sql = _bootstrap_sql(create_engine("mysql+pymysql://u:p@localhost:3306/db"))
+    assert "DATETIME" in mysql_sql
+
+    sqlite_sql = _bootstrap_sql(create_engine("sqlite://"))
+    assert "DATETIME" in sqlite_sql
+
