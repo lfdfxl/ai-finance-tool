@@ -18,11 +18,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from dotenv import dotenv_values
 from sqlalchemy import create_engine, text
 
 from app.config import BACKEND_ROOT, Settings, get_settings
 from app.dto.db_admin import DbConfigRequest
+from app.util.envfile import quote_env, write_env
 from app.util.db_url import (
     DEFAULT_PORTS,
     DEFAULT_SQLITE_PATH,
@@ -47,9 +47,8 @@ _ENV_LINE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")
 
 
 def _quote_env(value: str) -> str:
-    """给 .env 值加双引号：密码可能含空格 / # / 引号，统一引号包裹最稳。"""
-    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    """给 .env 值加双引号（实现见 ``app.util.envfile``，两处共用同一规则）。"""
+    return quote_env(value)
 
 
 class DbAdminService:
@@ -184,10 +183,9 @@ class DbAdminService:
 
     def _env_values(self) -> Dict[str, str]:
         """读取 .env 中的值（文件不存在返回空字典）。"""
-        if not self.env_path.is_file():
-            return {}
-        raw = dotenv_values(self.env_path)
-        return {k: (v or "") for k, v in raw.items()}
+        from app.util.envfile import read_env
+
+        return read_env(self.env_path)
 
     def _pending(self) -> Optional[Dict[str, Any]]:
         """.env 与当前进程配置不一致时，返回待生效的那份配置。"""
@@ -220,33 +218,11 @@ class DbAdminService:
         return None if same else pending
 
     def _write_env(self, updates: Dict[str, str]) -> None:
-        """把 updates 合并进 .env：替换同名键、保留其余行、原子写入。"""
-        lines = []
-        if self.env_path.is_file():
-            lines = self.env_path.read_text(encoding="utf-8").splitlines()
+        """把 updates 合并进 .env：替换同名键、保留其余行、原子写入。
 
-        result = []
-        seen = set()
-        for line in lines:
-            match = _ENV_LINE.match(line)
-            if match and match.group(1) in updates:
-                key = match.group(1)
-                if key not in seen:
-                    result.append(f"{key}={updates[key]}")
-                    seen.add(key)
-                # 重复键直接丢弃，避免后写入的旧值覆盖
-                continue
-            result.append(line)
-
-        for key in ENV_KEYS:
-            if key in updates and key not in seen:
-                result.append(f"{key}={updates[key]}")
-
-        body = "\n".join(result).rstrip("\n") + "\n"
-        self.env_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.env_path.with_name(self.env_path.name + ".tmp")
-        tmp.write_text(body, encoding="utf-8")
-        os.replace(tmp, self.env_path)
+        实现收敛到 ``app.util.envfile``，与配置导入共用同一套规则。
+        """
+        write_env(self.env_path, updates, order=ENV_KEYS)
 
     @staticmethod
     def _safe_error(exc: Exception, password: str) -> str:

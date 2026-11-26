@@ -56,6 +56,9 @@
           <button class="menu-item" data-admin-tab="database" type="button">
             <span class="menu-dot"></span>数据库连接
           </button>
+          <button class="menu-item" data-admin-tab="backup" type="button">
+            <span class="menu-dot"></span>备份恢复
+          </button>
           <button class="menu-item" data-admin-tab="service" type="button">
             <span class="menu-dot"></span>服务启停
           </button>
@@ -265,6 +268,128 @@
             </div>
             <p class="admin-section-desc">关闭后普通用户端入口隐藏，对应后端接口同时拒绝访问；管理员始终可用。</p>
             <div id="adminFeatureTable" class="admin-table-wrap"></div>
+          </div>
+        </section>
+
+        <section id="adminTabBackup" class="view admin-tab" hidden>
+          <div class="card admin-section">
+            <div class="admin-toolbar">
+              <h2 class="admin-section-title">应用配置导出 / 导入</h2>
+            </div>
+            <p class="admin-section-desc">
+              把账号、权限、功能开关、模型厂商与运行参数打包成一个 JSON 文件，重装或换机后导入即可恢复。
+              <b>文件包含 API Key 与密码</b>：建议填写导出密码做加密，或自行妥善保管。
+            </p>
+            <div class="admin-db-grid">
+              <label class="admin-db-field">导出密码（可留空）
+                <input id="cfgExportPass" type="password" autocomplete="new-password" placeholder="留空则明文导出" />
+              </label>
+              <label class="admin-db-field">导入文件
+                <input id="cfgImportFile" type="file" accept=".json,application/json" />
+              </label>
+              <label class="admin-db-field">导入密码（加密文件才需要）
+                <input id="cfgImportPass" type="password" autocomplete="new-password" />
+              </label>
+              <label class="admin-db-field">导入方式
+                <select id="cfgImportMode">
+                  <option value="merge">合并（只补缺，不动现有项）</option>
+                  <option value="replace">覆盖（同名项用文件值覆盖）</option>
+                </select>
+              </label>
+            </div>
+            <label class="admin-check"><input id="cfgIncludeSecrets" type="checkbox" checked /> 导出时包含接口密钥与密码</label>
+            <p id="cfgMsg" class="admin-live-hint" hidden></p>
+            <div id="cfgPreview" class="admin-section-desc"></div>
+            <div class="svc-actions">
+              <button id="cfgExportBtn" class="btn-primary" type="button">导出配置</button>
+              <button id="cfgPreviewBtn" class="chip" type="button">预览导入</button>
+              <button id="cfgImportBtn" class="chip" type="button">执行导入</button>
+            </div>
+            <p class="admin-section-desc">导入会写入 <code>backend/.env</code> 与数据库，<b>需重启服务生效</b>。</p>
+          </div>
+
+          <div class="card admin-section">
+            <div class="admin-toolbar">
+              <h2 class="admin-section-title">自动备份</h2>
+              <span id="backupNextRun" class="admin-live-hint"></span>
+            </div>
+            <p class="admin-section-desc">
+              按日 / 周 / 月自动备份配置与数据库，可存本机目录或远端 FTP / SFTP / TFTP / SMB。
+              调度器运行在管理端口进程内，不修改系统计划任务；备份包含密钥，请确保目标目录可控。
+            </p>
+            <label class="admin-check"><input id="backupEnabled" type="checkbox" /> 开启自动备份</label>
+            <div class="admin-db-grid">
+              <label class="admin-db-field">备份周期
+                <select id="backupFrequency">
+                  <option value="daily">每日</option>
+                  <option value="weekly">每周</option>
+                  <option value="monthly">每月</option>
+                </select>
+              </label>
+              <label class="admin-db-field">执行时刻
+                <input id="backupTime" type="time" value="02:00" />
+              </label>
+              <label class="admin-db-field" id="backupWeekdayField">每周几
+                <select id="backupWeekday">
+                  <option value="1">周一</option>
+                  <option value="2">周二</option>
+                  <option value="3">周三</option>
+                  <option value="4">周四</option>
+                  <option value="5">周五</option>
+                  <option value="6">周六</option>
+                  <option value="7">周日</option>
+                </select>
+              </label>
+              <label class="admin-db-field" id="backupDayField">每月几号
+                <input id="backupDay" type="number" min="1" max="28" value="1" />
+              </label>
+              <label class="admin-db-field">本地保留份数
+                <input id="backupRetention" type="number" min="1" max="365" value="7" />
+              </label>
+              <label class="admin-db-field">备份目标
+                <select id="backupTarget">
+                  <option value="local">本地目录</option>
+                  <option value="ftp">FTP / FTPS</option>
+                  <option value="sftp">SFTP</option>
+                  <option value="tftp">TFTP</option>
+                  <option value="smb">Samba / SMB</option>
+                </select>
+              </label>
+              <label class="admin-db-field">本地目录
+                <input id="backupLocalDir" type="text" placeholder="./backups" autocomplete="off" />
+              </label>
+              <label class="admin-db-field backup-remote">远端地址
+                <input id="backupHost" type="text" placeholder="192.168.1.10" autocomplete="off" />
+              </label>
+              <label class="admin-db-field backup-remote">端口
+                <input id="backupPort" type="number" min="0" max="65535" placeholder="留空用默认" />
+              </label>
+              <label class="admin-db-field backup-remote">用户名
+                <input id="backupUser" type="text" autocomplete="off" />
+              </label>
+              <label class="admin-db-field backup-remote">密码
+                <input id="backupPassword" type="password" autocomplete="new-password" placeholder="留空表示不修改" />
+              </label>
+              <label class="admin-db-field backup-remote">远端目录 / 共享名
+                <input id="backupPath" type="text" placeholder="FTP/SFTP: /backup；SMB: share\\backup" autocomplete="off" />
+              </label>
+              <label class="admin-db-field">备份内容
+                <select id="backupDbScope">
+                  <option value="config">配置 + 账号（体积小）</option>
+                  <option value="all">配置 + 全部业务数据</option>
+                </select>
+              </label>
+            </div>
+            <label class="admin-check"><input id="backupIncludeConfig" type="checkbox" checked /> 包含应用配置</label>
+            <label class="admin-check"><input id="backupIncludeDb" type="checkbox" checked /> 包含数据库</label>
+            <label class="admin-check backup-remote"><input id="backupSecure" type="checkbox" /> FTP 使用 FTPS 加密</label>
+            <p id="backupMsg" class="admin-live-hint" hidden></p>
+            <div class="svc-actions">
+              <button id="backupTestBtn" class="chip" type="button">测试目标</button>
+              <button id="backupSaveBtn" class="btn-primary" type="button">保存设置</button>
+              <button id="backupRunBtn" class="chip" type="button">立即备份</button>
+            </div>
+            <div id="backupRecords" class="admin-table-wrap"></div>
           </div>
         </section>
 

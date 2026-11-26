@@ -640,6 +640,74 @@ class IndexDaily(Base):
     close_price: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
 
 
+#: 备份配置（单行，id 恒为 1）与备份历史。详见 ``migrations/017_backup.sql``。
+class BackupSettingRow(Base):
+    """自动备份的开关、周期与目标位置（全表只保留一行）。
+
+    Attributes:
+        enabled: 是否开启自动备份。
+        frequency: ``daily`` / ``weekly`` / ``monthly``。
+        time_of_day: 触发时刻 ``HH:MM``（本地时区）。
+        weekday: 每周触发日 1-7（周一为 1），仅 weekly 生效。
+        day_of_month: 每月触发日 1-28，仅 monthly 生效（避开月末缺日）。
+        retention: 本地保留份数，超出后删除最旧的。
+        target_type: ``local`` / ``ftp`` / ``sftp`` / ``tftp`` / ``smb``。
+        remote_password_enc: 远程密码密文（与厂商密钥同一套 secretbox）。
+        include_config / include_db: 备份内容开关。
+        db_scope: ``config`` 只备份配置类表，``all`` 备份全部表。
+        last_run_at: 上次执行时间，调度器据此计算下次触发。
+    """
+
+    __tablename__ = "backup_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    frequency: Mapped[str] = mapped_column(String(16), nullable=False, default="daily")
+    time_of_day: Mapped[str] = mapped_column(String(5), nullable=False, default="02:00")
+    weekday: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    day_of_month: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    retention: Mapped[int] = mapped_column(Integer, nullable=False, default=7)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False, default="local")
+    local_dir: Mapped[str] = mapped_column(String(255), nullable=False, default="./backups")
+    remote_host: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    remote_port: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    remote_user: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    remote_password_enc: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    remote_path: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    remote_secure: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    include_config: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    include_db: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    db_scope: Mapped[str] = mapped_column(String(16), nullable=False, default="config")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_status: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    last_message: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+
+
+class BackupRecordRow(Base):
+    """一次备份的执行结果（手动或自动）。
+
+    Attributes:
+        file_name: 备份包文件名（``affin-backup-YYYYmmdd-HHMMSS.zip``）。
+        location: 实际落点（本地绝对路径或远端 URL/路径）。
+        status: ``running`` / ``ok`` / ``failed``。
+    """
+
+    __tablename__ = "backup_records"
+    __table_args__ = (Index("ix_backup_records_created", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    trigger_type: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False, default="local")
+    location: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    message: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+
+
 #: 便于测试与迁移脚本引用
 ALL_TABLES = (
     Stock,
@@ -665,6 +733,8 @@ ALL_TABLES = (
     VipModelRow,
     VipUserModelRow,
     VipAiCallRow,
+    BackupSettingRow,
+    BackupRecordRow,
 )
 
 __all__ = [
@@ -692,6 +762,8 @@ __all__ = [
     "VipModelRow",
     "VipUserModelRow",
     "VipAiCallRow",
+    "BackupSettingRow",
+    "BackupRecordRow",
     "ALL_TABLES",
     "utcnow",
     "func",

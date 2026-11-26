@@ -189,7 +189,11 @@ var state = {
   vipEditId: 0,
   vipCatalog: [],
   /** @type {DbConfig|null} */
-  dbConfig: null
+  dbConfig: null,
+  /** @type {any} 自动备份配置（含 nextRunAt 等派生字段） */
+  backup: null,
+  /** @type {any[]} 备份历史 */
+  backupRecords: []
 };
 
 /**
@@ -333,7 +337,7 @@ function switchTab(tab) {
   Array.from(el("adminView").querySelectorAll("[data-admin-tab]")).forEach(function (b) {
     b.classList.toggle("is-active", b.getAttribute("data-admin-tab") === tab);
   });
-  ["users", "vip", "ai", "modules", "features", "database", "service"].forEach(function (name) {
+  ["users", "vip", "ai", "modules", "features", "database", "backup", "service"].forEach(function (name) {
     var pane = el("adminTab" + name.charAt(0).toUpperCase() + name.slice(1));
     if (pane) pane.hidden = name !== tab;
   });
@@ -345,6 +349,7 @@ function switchTab(tab) {
   if (tab === "modules") loadModules();
   if (tab === "features") loadFeatures();
   if (tab === "database") loadDbConfig();
+  if (tab === "backup") loadBackupPanel();
   if (tab === "service") showServiceStatus();
 }
 
@@ -1225,6 +1230,316 @@ function saveDb() {
   }).catch(function (err) { msg.textContent = "❌ " + err.message; });
 }
 
+
+// ------------------------------------------------------------------ 备份恢复
+
+/** 备份面板：配置 + 历史一起拉。 */
+function loadBackupPanel() {
+  loadBackupSettings();
+  loadBackupRecords();
+}
+
+function loadBackupSettings() {
+  request("/admin/backup/settings").then(function (cfg) {
+    state.backup = cfg;
+    input("backupEnabled").checked = !!cfg.enabled;
+    field("backupFrequency").value = cfg.frequency || "daily";
+    field("backupTime").value = cfg.timeOfDay || "02:00";
+    field("backupWeekday").value = String(cfg.weekday || 1);
+    field("backupDay").value = String(cfg.dayOfMonth || 1);
+    field("backupRetention").value = String(cfg.retention || 7);
+    field("backupTarget").value = cfg.targetType || "local";
+    field("backupLocalDir").value = cfg.localDir || "./backups";
+    field("backupHost").value = cfg.remoteHost || "";
+    field("backupPort").value = cfg.remotePort ? String(cfg.remotePort) : "";
+    field("backupUser").value = cfg.remoteUser || "";
+    field("backupPassword").value = "";
+    field("backupPath").value = cfg.remotePath || "";
+    input("backupSecure").checked = !!cfg.remoteSecure;
+    input("backupIncludeConfig").checked = !!cfg.includeConfig;
+    input("backupIncludeDb").checked = !!cfg.includeDb;
+    field("backupDbScope").value = cfg.dbScope || "config";
+    updateBackupVisibility();
+    var hint = el("backupNextRun");
+    if (cfg.enabled && cfg.nextRunAt) {
+      hint.textContent = "下次执行：" + String(cfg.nextRunAt).replace("T", " ").slice(0, 16);
+    } else if (cfg.enabled) {
+      hint.textContent = "自动备份已开启";
+    } else {
+      hint.textContent = "自动备份未开启";
+    }
+    var msg = el("backupMsg");
+    if (cfg.lastStatus) {
+      msg.hidden = false;
+      msg.textContent = "上次备份：" + (cfg.lastRunAt || "").replace("T", " ").slice(0, 16)
+        + " " + (cfg.lastStatus === "ok" ? "成功" : "失败") + "｜" + (cfg.lastMessage || "");
+      msg.className = "admin-live-hint " + (cfg.lastStatus === "ok" ? "is-ok" : "is-bad");
+    } else {
+      msg.hidden = true;
+      msg.className = "admin-live-hint";
+    }
+  }).catch(function (err) { setError("adminPanelError", err.message); });
+}
+
+/** 本地/远端字段随目标类型显示，周/月字段随周期显示。 */
+function updateBackupVisibility() {
+  var target = field("backupTarget").value;
+  var remote = target !== "local";
+  Array.from(document.querySelectorAll(".backup-remote")).forEach(function (node) {
+    node.classList.toggle("is-hidden", !remote);
+  });
+  el("backupWeekdayField").classList.toggle("is-hidden", field("backupFrequency").value !== "weekly");
+  el("backupDayField").classList.toggle("is-hidden", field("backupFrequency").value !== "monthly");
+}
+
+/** 表单 -> 请求体 */
+function backupPayload() {
+  return {
+    enabled: input("backupEnabled").checked,
+    frequency: field("backupFrequency").value,
+    timeOfDay: field("backupTime").value || "02:00",
+    weekday: Number(field("backupWeekday").value || 1),
+    dayOfMonth: Number(field("backupDay").value || 1),
+    retention: Number(field("backupRetention").value || 7),
+    targetType: field("backupTarget").value,
+    localDir: field("backupLocalDir").value.trim() || "./backups",
+    remoteHost: field("backupHost").value.trim(),
+    remotePort: Number(field("backupPort").value || 0),
+    remoteUser: field("backupUser").value.trim(),
+    remotePassword: field("backupPassword").value,
+    remotePath: field("backupPath").value.trim(),
+    remoteSecure: input("backupSecure").checked,
+    includeConfig: input("backupIncludeConfig").checked,
+    includeDb: input("backupIncludeDb").checked,
+    dbScope: field("backupDbScope").value
+  };
+}
+
+function setBackupMsg(text, ok) {
+  var msg = el("backupMsg");
+  msg.hidden = false;
+  msg.textContent = text;
+  msg.className = "admin-live-hint " + (ok ? "is-ok" : "is-bad");
+}
+
+function testBackup() {
+  setBackupMsg("测试中…", true);
+  request("/admin/backup/test", { method: "POST", body: backupPayload() }).then(function (r) {
+    setBackupMsg((r.ok ? "✅ " : "❌ ") + r.message, !!r.ok);
+  }).catch(function (err) { setBackupMsg("❌ " + err.message, false); });
+}
+
+function saveBackup() {
+  setBackupMsg("保存中…", true);
+  request("/admin/backup/settings", { method: "PUT", body: backupPayload() }).then(function () {
+    setBackupMsg("✅ 已保存", true);
+    loadBackupSettings();
+  }).catch(function (err) { setBackupMsg("❌ " + err.message, false); });
+}
+
+function runBackup() {
+  var btn = button("backupRunBtn");
+  btn.disabled = true;
+  setBackupMsg("备份中…（数据量大时可能需要几十秒）", true);
+  request("/admin/backup/run", { method: "POST" }).then(function (rec) {
+    btn.disabled = false;
+    setBackupMsg((rec.status === "ok" ? "✅ " : "❌ ") + (rec.message || ""), rec.status === "ok");
+    loadBackupRecords();
+    loadBackupSettings();
+  }).catch(function (err) {
+    btn.disabled = false;
+    setBackupMsg("❌ " + err.message, false);
+  });
+}
+
+function fmtSize(bytes) {
+  var n = Number(bytes || 0);
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+  return n + " B";
+}
+
+function loadBackupRecords() {
+  request("/admin/backup/records?limit=20").then(function (data) {
+    state.backupRecords = data.records || [];
+    var html = '<table class="admin-table"><thead><tr><th>时间</th><th>触发</th><th>状态</th>'
+      + '<th>大小</th><th>目标</th><th>文件</th><th>操作</th></tr></thead><tbody>';
+    if (!state.backupRecords.length) {
+      html += '<tr><td colspan="7">暂无备份记录</td></tr>';
+    }
+    state.backupRecords.forEach(function (r) {
+      var size = fmtSize(r.sizeBytes);
+      var canDownload = r.targetType === "local" && r.status === "ok";
+      html += "<tr><td>" + esc(String(r.createdAt).replace("T", " ").slice(0, 19)) + "</td>"
+        + "<td>" + (r.trigger === "auto" ? "自动" : "手动") + "</td>"
+        + "<td>" + (r.status === "ok" ? "成功" : (r.status === "failed" ? "失败" : "进行中")) + "</td>"
+        + "<td>" + size + "</td><td>" + esc(r.targetType)
+        + '</td><td title="' + esc(r.location) + '">' + esc(r.fileName || "-") + "</td>"
+        + "<td>" + (canDownload ? '<button class="chip" data-backup-download="' + r.id + '">下载</button>' : "-")
+        + ' <button class="chip" data-backup-restore="' + r.id + '"'
+        + (r.status === "ok" ? "" : " disabled") + ">恢复配置</button></td></tr>";
+    });
+    html += "</tbody></table>";
+    el("backupRecords").innerHTML = html;
+    Array.from(el("backupRecords").querySelectorAll("[data-backup-download]")).forEach(function (b) {
+      b.addEventListener("click", function () {
+        downloadBackup(Number(b.getAttribute("data-backup-download")));
+      });
+    });
+    Array.from(el("backupRecords").querySelectorAll("[data-backup-restore]")).forEach(function (b) {
+      b.addEventListener("click", function () {
+        restoreBackup(Number(b.getAttribute("data-backup-restore")));
+      });
+    });
+  }).catch(function (err) { setError("adminPanelError", err.message); });
+}
+
+/** 带令牌取文件（普通 <a> 不会带 Authorization）。 */
+function fetchBackupBlob(recordId) {
+  return fetch(API + "/admin/backup/download/" + recordId, {
+    headers: { Authorization: "Bearer " + state.token }
+  }).then(function (r) {
+    if (!r.ok) throw new Error("下载失败（HTTP " + r.status + "）");
+    return r.blob();
+  });
+}
+
+function downloadBackup(recordId) {
+  var record = (state.backupRecords || []).filter(function (r) { return r.id === recordId; })[0];
+  fetchBackupBlob(recordId).then(function (blob) {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (record && record.fileName) || ("affin-backup-" + recordId + ".zip");
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  }).catch(function (err) { setBackupMsg("❌ " + err.message, false); });
+}
+
+function restoreBackup(recordId) {
+  if (!window.confirm("将用该备份包覆盖本机的账号、权限、模型与配置，且需重启服务生效。确定继续？")) return;
+  setBackupMsg("读取备份包…", true);
+  fetchBackupBlob(recordId).then(function (blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result)); };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }).then(function (dataUrl) {
+    var base64 = String(dataUrl).split(",")[1] || "";
+    setBackupMsg("恢复中…", true);
+    return request("/admin/backup/restore", {
+      method: "POST",
+      body: { contentBase64: base64, scope: "config", confirm: "RESTORE" }
+    });
+  }).then(function (r) {
+    setBackupMsg("✅ 已恢复配置：" + (r.config || 0) + " 个配置项，重启服务后生效", true);
+  }).catch(function (err) { setBackupMsg("❌ " + err.message, false); });
+}
+
+/** 触发浏览器下载 JSON */
+function saveJsonFile(name, data) {
+  var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name || "affin-config.json";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+}
+
+function exportConfig() {
+  var msg = el("cfgMsg");
+  msg.hidden = false;
+  msg.textContent = "生成中…";
+  msg.className = "admin-live-hint";
+  request("/admin/config/export", {
+    method: "POST",
+    body: {
+      passphrase: field("cfgExportPass").value,
+      includeSecrets: input("cfgIncludeSecrets").checked
+    }
+  }).then(function (r) {
+    saveJsonFile(r.fileName, r.config);
+    msg.textContent = "✅ 已导出 " + r.fileName;
+    msg.className = "admin-live-hint is-ok";
+  }).catch(function (err) {
+    msg.textContent = "❌ " + err.message;
+    msg.className = "admin-live-hint is-bad";
+  });
+}
+
+/** 读取导入文件并解析 JSON */
+function readConfigFile() {
+  var fileInput = input("cfgImportFile");
+  var file = fileInput.files && fileInput.files[0];
+  if (!file) return Promise.reject(new Error("请先选择配置文件"));
+  return file.text().then(function (text) {
+    try { return JSON.parse(text); } catch (e) { throw new Error("文件不是合法的 JSON"); }
+  });
+}
+
+function previewConfig() {
+  var msg = el("cfgMsg");
+  msg.hidden = false;
+  msg.textContent = "解析中…";
+  readConfigFile().then(function (cfg) {
+    return request("/admin/config/preview", {
+      method: "POST",
+      body: { config: cfg, passphrase: field("cfgImportPass").value }
+    });
+  }).then(function (data) {
+    msg.textContent = "文件来自 " + (data.exportedAt || "未知时间")
+      + (data.encrypted ? "（已加密）" : "（明文）");
+    msg.className = "admin-live-hint";
+    var html = "<p>将导入 " + data.settingsCount + " 项运行参数；数据库："
+      + esc(data.database.urlHint || data.database.backend || "-") + "</p>"
+      + '<table class="admin-table"><thead><tr><th>表</th><th>文件内</th><th>当前</th></tr></thead><tbody>';
+    data.tables.forEach(function (t) {
+      html += "<tr><td>" + esc(t.table) + "</td><td>" + t.incoming + "</td><td>" + t.existing + "</td></tr>";
+    });
+    html += "</tbody></table>";
+    if (data.warnings && data.warnings.length) {
+      html += "<p>⚠️ " + data.warnings.map(esc).join("；") + "</p>";
+    }
+    el("cfgPreview").innerHTML = html;
+  }).catch(function (err) {
+    msg.textContent = "❌ " + err.message;
+    msg.className = "admin-live-hint is-bad";
+  });
+}
+
+function importConfig() {
+  if (!window.confirm("导入会修改本机 .env 与数据库，需要重启服务生效。确定继续？")) return;
+  var msg = el("cfgMsg");
+  msg.hidden = false;
+  msg.textContent = "导入中…";
+  readConfigFile().then(function (cfg) {
+    return request("/admin/config/import", {
+      method: "POST",
+      body: {
+        config: cfg,
+        passphrase: field("cfgImportPass").value,
+        mode: field("cfgImportMode").value
+      }
+    });
+  }).then(function (r) {
+    var total = Object.keys(r.tables || {}).reduce(function (sum, key) {
+      var t = r.tables[key] || {};
+      return sum + (t.inserted || 0) + (t.updated || 0);
+    }, 0);
+    msg.textContent = "✅ 导入完成：写入/覆盖 " + total + " 行，更新 " + r.envKeys
+      + " 个环境变量；" + (r.restartRequired ? "重启服务后生效" : "");
+    msg.className = "admin-live-hint is-ok";
+  }).catch(function (err) {
+    msg.textContent = "❌ " + err.message;
+    msg.className = "admin-live-hint is-bad";
+  });
+}
+
 function bind() {
   el("loginForm").addEventListener("submit", function (e) { e.preventDefault(); submitLogin(); });
   el("adminLogout").addEventListener("click", logout);
@@ -1262,6 +1577,16 @@ function bind() {
   el("dbBackend").addEventListener("change", setDbFieldVisibility);
   el("dbTestBtn").addEventListener("click", testDb);
   el("dbSaveBtn").addEventListener("click", saveDb);
+
+  // ---- 备份恢复面板
+  el("backupFrequency").addEventListener("change", updateBackupVisibility);
+  el("backupTarget").addEventListener("change", updateBackupVisibility);
+  el("backupTestBtn").addEventListener("click", testBackup);
+  el("backupSaveBtn").addEventListener("click", saveBackup);
+  el("backupRunBtn").addEventListener("click", runBackup);
+  el("cfgExportBtn").addEventListener("click", exportConfig);
+  el("cfgPreviewBtn").addEventListener("click", previewConfig);
+  el("cfgImportBtn").addEventListener("click", importConfig);
   // ---- 模型配置面板
   el("aiProviderAdd").addEventListener("click", function () { openProviderForm(null); });
   el("aiVendorSelect").addEventListener("change", function () { vendorChanged(true); });

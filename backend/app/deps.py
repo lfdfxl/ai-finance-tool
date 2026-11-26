@@ -28,6 +28,8 @@ from app.service.access_service import AccessService
 from app.service.chart_service import ChartService
 from app.service.compare_service import FundCompareService
 from app.service.db_admin_service import DbAdminService
+from app.service.backup_service import BackupService
+from app.service.config_snapshot import ConfigSnapshotService
 from app.service.dca_service import DcaService
 from app.service.dividend_service import DividendService
 from app.service.finance_service import FinanceService
@@ -110,6 +112,9 @@ class Container:
         )
         # 数据库连接管理（只在管理端口暴露路由；服务本身不连库，只负责读/测/写配置）
         self.db_admin_service = DbAdminService()
+        # 配置导出/导入与自动备份（管理端口才挂路由；服务本身两种模式都可构造）
+        self.config_snapshot_service = ConfigSnapshotService(self.settings)
+        self.backup_service = BackupService(self.settings, self.db, self.config_snapshot_service)
 
     def close(self) -> None:
         """释放资源。"""

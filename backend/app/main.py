@@ -28,6 +28,7 @@ from app.config import PROJECT_ROOT, get_settings
 from app.controller import access as access_controller
 from app.controller import access_public as access_public_controller
 from app.controller import ai_admin as ai_admin_controller
+from app.controller import backup_admin as backup_admin_controller
 from app.controller import db_admin as db_admin_controller
 from app.controller import funds as funds_controller
 from app.controller import history as history_controller
@@ -38,6 +39,7 @@ from app.controller import vip_public as vip_public_controller
 from app.deps import Container
 from app.errors import ErrorCode, register_exception_handlers
 from app.logging_conf import RequestIdMiddleware, setup_logging
+from app.service.backup_scheduler import BackupScheduler
 from migrations.migrate import run_migrations
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 初始管理员：密码来自 .env，幂等创建；普通用户不需要登录即可看展示页
     with app.state.container.db.session() as session:
         app.state.container.access_service.ensure_bootstrap_admin(session)
+
+    # 自动备份只在管理端口跑：两个进程都跑会重复备份、互相覆盖记录
+    scheduler = None
+    if settings.access_mode == "admin":
+        scheduler = BackupScheduler(app.state.container.backup_service)
+        await scheduler.start()
+        app.state.backup_scheduler = scheduler
     logger.info(
         "数据源链=%s 历史保留=%d",
         [p.name for p in app.state.container.registry.providers()],
@@ -76,6 +85,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if scheduler is not None:
+            await scheduler.stop()
         logger.info("服务关闭，释放资源")
         app.state.container.close()
 
@@ -140,6 +151,7 @@ def create_app() -> FastAPI:
         app.include_router(vip_admin_controller.router)
         app.include_router(ai_admin_controller.router)
         app.include_router(db_admin_controller.router)
+        app.include_router(backup_admin_controller.router)
         app.include_router(service_control_controller.router)
 
     app.include_router(stocks_controller.router)

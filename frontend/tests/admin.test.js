@@ -75,7 +75,7 @@ test("管理页采用左侧纵向菜单 + 右侧内容区（对齐股票/基金�
   assert.match(adminHtml, /<main class="content admin-content">/, "右侧为内容区");
   // 七个管理入口是纵向 menu-item，不是横向 chip tab
   const menuItems = (adminHtml.match(/class="menu-item[^"]*" data-admin-tab=/g) || []).length;
-  assert.equal(menuItems, 7, "七个管理入口应为左侧菜单项");
+  assert.equal(menuItems, 8, "八个管理入口应为左侧菜单项");
   assert.ok(!/class="admin-tabs"/.test(adminHtml), "不应再有旧的横向页签容器");
 });
 
