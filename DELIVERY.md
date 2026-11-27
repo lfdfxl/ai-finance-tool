@@ -2397,6 +2397,83 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 ---
 
+## 22. 多平台适配：Linux 启停脚本与守护程序（2026-11-27）
+
+### 22.1 背景
+
+此前仅有 Windows 一键脚本（`start.bat` → `scripts/start-service.ps1`）与基于计划任务的重启。
+在 Linux 上只能手工敲 `uvicorn`，且管理后台的「服务启停」按钮直接调 `powershell.exe`，
+在 Linux 下必然失效。
+
+### 22.2 实现
+
+新增 Linux 侧脚本，**行为与 Windows 版逐条对齐**，不是简化重写：
+
+| 文件 | 作用 |
+|---|---|
+| `scripts/service-common.sh` | 公共库：路径推导、`.env` 解析（不 source）、端口监听、进程身份、健康探针、PID 文件、Python 探测与 venv 重建 |
+| `scripts/start-service.sh` | 单实例启动，沿用四态判定（空闲 / 已健康 / 僵死 / 端口被占） |
+| `scripts/stop-service.sh` | 单实例停止，动手前复核命令行，PID 文件仅作线索 |
+| `scripts/serve.sh` | 前台 `exec uvicorn`，供 systemd 与看护脚本调用（信号直达 uvicorn） |
+| `scripts/daemon.sh` | 无 systemd 环境的看护：退避重启 + 优雅停止 |
+| `scripts/install-systemd.sh` | 生成并安装 systemd 单元（系统级 / `--user` / `--dry-run`） |
+| `deploy/systemd/*.service` | 单元模板，路径占位符由安装脚本替换 |
+| `start.sh` / `stop.sh` / `restart.sh` / `status.sh` | 顶层入口，与 `.bat` 对称 |
+
+关键的平台差异处理：
+
+| 关注点 | Windows | Linux |
+|---|---|---|
+| 端口监听者 | `Get-NetTCPConnection` → `netstat` | `ss -ltnp` → `lsof` → `/proc/net/tcp` inode 反查 |
+| 进程命令行 | `Win32_Process.CommandLine` | `/proc/<pid>/cmdline`，无 `/proc` 时回退 `ps -eo` |
+| 脱离父进程 | WMI 创建（父级是系统服务） | `setsid`（无则 `nohup` + `disown`）+ `start_new_session` |
+| 优雅停止 | 只能终止进程（无控制台投递 Ctrl+C） | `SIGTERM` → 等 4s → `SIGKILL` |
+| 解释器路径 | `.venv/Scripts/python.exe` | `.venv/bin/python` |
+| 开机自启 | 计划任务 | systemd 单元 |
+
+### 22.3 守护程序的两种形态
+
+1. **systemd（推荐）**：`Restart=always` + `RestartSec=3` + `KillSignal=SIGTERM`
+   + `StartLimitIntervalSec=120/Burst=10`（崩溃循环保护）+ `KillMode=mixed`
+   （避免子进程收不到信号拖到 `TimeoutStopSec`）。日志 `append` 到 `logs/*.log`，
+   与手动启动的落点一致。
+2. **`daemon.sh`（无 systemd）**：前台拉起 `serve.sh`，退出即重启，退避 3→6→12→30s，
+   稳定运行 60s 后重置；SIGTERM 时先停子进程再退出。
+
+### 22.4 管理后台的服务启停
+
+`app/controller/service_control.py` 按平台分流，Windows 分支完全保留原逻辑：
+
+- **Windows**：HTTP → PowerShell → WMI → `restart-task.ps1` → 计划任务重托管（不变）。
+- **Linux（脚本模式）**：`subprocess.Popen(..., start_new_session=True)` 调 `restart.sh`，
+  新会话保证 admin 自己被停掉不会带走重启流程；输出写 `logs/service-control.log`，
+  避免"按钮点了没反应但毫无线索"。
+- **Linux（systemd 模式）**：检测到 `INVOCATION_ID` / `JOURNAL_STREAM` 时改走
+  `systemctl restart affin-public affin-admin`（先系统级，失败再 `--user`）。
+  这是必须的：systemd 下手动 kill 会被 `Restart=always` 立刻拉回，脚本再启动就撞端口。
+
+### 22.5 验证
+
+- 10 个 shell 脚本 `bash -n` 全部通过；换行符确认为 LF。
+- 在 Git Bash（Windows）实测：配置解析正确读取 `.env`（HOST/PORT/DATA_PROVIDER_CHAIN）、
+  陈旧 PID 文件识别与清理、Python 探测、`import app.main` 预检、`nohup` 拉起、
+  健康检查通过（`数据库 up · 数据源 eastmoney`）。
+- 后端相关测试：`tests/integration/test_port_isolation.py` + `test_access_api.py` 共 11 项通过。
+
+### 22.6 已知限制（如实记录）
+
+1. **本机没有 Linux 环境，systemd 单元未做真机验证**。`systemd-analyze verify` 也未跑过；
+   首次部署请先 `install-systemd.sh --dry-run` 看生成的单元，再正式安装。
+2. Git Bash 缺 `/proc`、`ss`、`lsof`、`setsid`，因此"进程识别"与"脚本退出后服务存活"
+   这两条**未能在本机验证**；这两处正是 Linux 与 Windows 差异最大的地方，
+   属于实现依据明确但缺实测的部分。
+3. macOS 未验证。脚本避开了 GNU 特有选项（`ps -eo`、`sed -E` 均用 POSIX 写法），
+   但 Homebrew 环境下的 `ps`/`lsof` 行为未实测。
+4. systemd 与手动脚本**不能混用**：装了服务后用 `systemctl`，否则 `Restart=always`
+   会与 `stop.sh` 打架。README 已写明。
+
+---
+
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
 
 

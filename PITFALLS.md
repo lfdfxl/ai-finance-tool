@@ -696,3 +696,43 @@ npm run check      # = tsc -p jsconfig.json && node --test
 表现成一堆看似莫名其妙的 `never` 错误。看到 `never[]` 或
 `Property ... does not exist on type 'never'` 时，第一反应应该是
 "注解是不是没挂上"，而不是去改业务代码。
+
+### 24. 跨平台脚本：Windows 上写完，Linux 上不一定能跑（2026-11-27）
+
+做 Linux 适配时一次踩到的六个坑，都属"在本机看不出问题"的类型。
+
+**坑一：`.sh` 必须是 LF 换行。**
+Windows 上新建的脚本默认 CRLF，Linux 执行时会报
+`bash: $'\r': command not found`，或者更隐蔽地让 `if [ ... ]; then\r` 语法错。
+检测：`grep -q $'\r' file.sh`。写入时统一 `newline="\n"`。
+
+**坑二：可执行位要进 git。**
+Windows 没有 `chmod` 语义，`git add` 默认记成 100644，clone 到 Linux 后
+`./start.sh` 直接 Permission denied。必须 `git update-index --chmod=+x`，
+或让脚本内部用 `bash xxx.sh` 调用（本项目两种都做了）。
+
+**坑三：不能假设 `ss` / `lsof` 存在。**
+最小化镜像（alpine、slim、容器）常常两个都没有。三级回退：
+`ss` → `lsof` → 解析 `/proc/net/tcp` 的 inode 再反查 `/proc/*/fd`。
+
+**坑四：`&` 不足以让进程活过脚本。**
+Linux 下必须 `setsid`（或 `nohup` + `disown`）才能脱离会话，
+否则脚本退出时子进程收到 SIGHUP 一起走。本项目用
+`( cd ... && exec setsid env ... ) >>log 2>>err </dev/null &`。
+注意 `setsid` 若发现调用者已是进程组长会 fork，所以**不要依赖 `$!` 当 PID**，
+启动后应以「端口监听者」为准登记（与 Windows 版同一口径）。
+
+**坑五：systemd 托管时不要再用自定义 stop 脚本。**
+`Restart=always` 会在你 kill 掉进程后 3 秒拉回来，紧接着 `start.sh` 去绑定同一端口
+就报 Address already in use，看起来像"端口被别的程序占了"。
+判断方法：进程环境里有 `INVOCATION_ID` / `JOURNAL_STREAM` 就是 systemd 拉起的。
+本项目在 `service_control.py` 里据此改走 `systemctl`。
+
+**坑六：PID 文件的 JSON 字段类型会随写入方变化。**
+PowerShell 的 `ConvertTo-Json` 把 `"port": 8848` 写成**数字**，
+而 shell 侧手写 JSON 时容易写成字符串 `"port": "8848"`。
+Linux 脚本一开始只按字符串解析，结果在 Windows 留下的旧 PID 文件上读出空值。
+修法：两种写法都匹配（先试带引号，再试纯数字）。
+
+**另外一条不是坑但容易忽略**：端口"有监听"不等于"本服务健康"。
+判断健康必须要求响应体里 `code=OK`，只看 HTTP 200 会把别人的服务误判成自己的。

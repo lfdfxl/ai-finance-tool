@@ -1,0 +1,50 @@
+# =============================================================================
+#  AI 金融数据工具 —— public 实例（8848，普通用户只读页）
+#
+#  本文件是模板，不要直接复制到 /etc/systemd/system。
+#  请运行 scripts/install-systemd.sh 自动替换路径后安装：
+#      sudo ./scripts/install-systemd.sh
+#      ./scripts/install-systemd.sh --user        # 用户级，无需 root
+#
+#  占位符：
+#      @APP_ROOT@   项目根目录
+#      @RUN_USER@   运行账号
+#      @RUN_GROUP@  运行用户组
+# =============================================================================
+[Unit]
+Description=AI Finance Tool - public instance (8848)
+Documentation=file://@APP_ROOT@/README.md
+After=network-online.target
+Wants=network-online.target
+# 崩溃循环保护：2 分钟内最多重启 10 次，超过就停在 failed 状态等人工介入
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=@RUN_USER@
+Group=@RUN_GROUP@
+WorkingDirectory="@APP_ROOT@/backend"
+Environment=PYTHONUNBUFFERED=1
+Environment=ACCESS_MODE=public
+Environment=PYTHONPATH=@APP_ROOT@/backend
+ExecStart="@APP_ROOT@/scripts/serve.sh" --instance public
+
+# 异常退出自动拉起；正常 stop 不会触发（Restart 只对非 0 退出与信号生效）
+Restart=always
+RestartSec=3
+
+# 给首次建表/迁移留时间；停止时先 SIGTERM 让 uvicorn 走优雅关闭
+TimeoutStartSec=90
+TimeoutStopSec=20
+KillSignal=SIGTERM
+# mixed：只对主进程发 SIGTERM、对子进程发 SIGKILL，避免 uvicorn 派生的
+# 工作进程收不到信号而拖到 TimeoutStopSec
+KillMode=mixed
+
+# 日志走文件，与手动 start.sh 的落点保持一致，便于统一排查
+StandardOutput=append:@APP_ROOT@/logs/public.out.log
+StandardError=append:@APP_ROOT@/logs/public.err.log
+
+[Install]
+WantedBy=multi-user.target

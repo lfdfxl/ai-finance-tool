@@ -18,6 +18,7 @@
 - [界面预览](#界面预览)
 - [技术架构](#技术架构)
 - [快速开始](#快速开始)
+- [Linux 部署与守护](#linux-部署与守护)
 - [配置说明](#配置说明)
 - [项目结构](#项目结构)
 - [数据口径与合规](#数据口径与合规)
@@ -202,7 +203,7 @@
 ### 环境要求
 
 - **Python ≥ 3.11**（用到 `X | None` 语法与新版类型特性）
-- **Windows**（提供 `start.bat` 一键脚本；Linux / macOS 可手动 `uvicorn` 启动）
+- **Windows 10/11** 或 **Linux**（glibc 发行版；systemd 可选）
 - 无需 Node.js —— 前端是零构建的，Node 只在跑前端测试和类型检查时才需要
 
 ### 1. 安装
@@ -210,14 +211,22 @@
 ```bash
 cd ai-finance-tool/backend
 python -m venv .venv
-.venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
+
+# Windows
+.venv\Scripts\activate
+# Linux / macOS
+source .venv/bin/activate
+
 pip install -r requirements.txt
 ```
 
 ### 2. 配置
 
 ```bash
-copy .env.example .env          # Linux/macOS: cp .env.example .env
+# Windows
+copy .env.example .env
+# Linux / macOS
+cp .env.example .env
 ```
 
 **首次运行务必改这两项**，否则会看到示例数据：
@@ -229,7 +238,7 @@ ALLOW_SAMPLE_DATA=false          # 关闭示例数据兜底
 
 ### 3. 启动
 
-**方式一：一键脚本（推荐）**
+**Windows：一键脚本**
 
 ```bat
 start.bat              :: 同时启动 public(8848) + admin(8849)
@@ -238,17 +247,30 @@ start.bat restart      :: 先停再启
 stop.bat               :: 停止两个实例
 ```
 
-**方式二：手动启动（便于调试）**
+**Linux / macOS：一键脚本**（首次需赋执行位）
+
+```bash
+chmod +x start.sh stop.sh restart.sh status.sh scripts/*.sh
+
+./start.sh              # 同时启动两个实例
+./status.sh             # 只检测，不改动
+./restart.sh            # 先停再启
+./stop.sh               # 停止两个实例
+./start.sh --instance public          # 只启普通用户实例
+./start.sh --no-install --wait 90     # 禁止自动建 venv / 延长健康检查等待
+```
+
+**手动启动（便于调试，两个平台通用）**
 
 ```bash
 # 终端 1 —— 公共实例
-set ACCESS_MODE=public
-.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8848
+ACCESS_MODE=public .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8848
 
 # 终端 2 —— 管理实例
-set ACCESS_MODE=admin
-.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8849
+ACCESS_MODE=admin .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8849
 ```
+
+> Windows 下把 `ACCESS_MODE=public` 换成 `set ACCESS_MODE=public`，解释器路径换成 `.venv\Scripts\python.exe`。
 
 ### 4. 访问
 
@@ -260,6 +282,79 @@ set ACCESS_MODE=admin
 
 > 首次启动会自动建库、按顺序应用 `migrations/*.sql`，无需手工执行。
 > 数据库默认落在 `backend/data/affin.db`（SQLite + WAL）。
+
+---
+
+## Linux 部署与守护
+
+### 生产部署用 systemd（推荐）
+
+```bash
+sudo ./scripts/install-systemd.sh              # 系统级：开机自启 + 立即启动
+sudo ./scripts/install-systemd.sh --no-start   # 只装不启
+./scripts/install-systemd.sh --user            # 用户级（无需 root）
+./scripts/install-systemd.sh --dry-run         # 只打印将生成的单元，不落盘
+```
+
+安装脚本会把 `deploy/systemd/*.service` 模板里的路径占位符替换成本机实际路径，
+再 `systemctl daemon-reload` + `enable --now`。生成的服务：
+
+| 单元 | 端口 | 说明 |
+| --- | --- | --- |
+| `affin-public.service` | 8848 | 普通用户只读页 |
+| `affin-admin.service` | 8849 | 管理后台 + 备份调度器 |
+
+```bash
+systemctl status affin-public affin-admin
+sudo systemctl restart affin-public affin-admin
+journalctl -u affin-public -f
+```
+
+关键配置：`Restart=always` + `RestartSec=3`（崩溃自动拉起）、`KillSignal=SIGTERM`
+（走 uvicorn 优雅关闭）、`StartLimitBurst=10/120s`（崩溃循环保护）、
+`KillMode=mixed`（避免子进程收不到信号拖到超时）。
+
+> **装成 systemd 服务后不要再用 `./stop.sh`**：手动 kill 会被 `Restart=always`
+> 立刻拉回来，两边会打架。此时请用 `systemctl`。
+> 管理后台的「服务启停」按钮会自动识别 systemd 环境（检测 `INVOCATION_ID`），
+> 改走 `systemctl restart`，不会走错路径。
+
+### 没有 systemd 时用内置看护
+
+```bash
+./scripts/daemon.sh start  --instance public
+./scripts/daemon.sh status --instance public
+./scripts/daemon.sh stop   --instance public
+```
+
+守护进程会：前台拉起 `serve.sh`（`exec uvicorn`）、异常退出后重启（3s→6s→12s→30s 退避，
+稳定 60 秒后重置）、收到 SIGTERM 时先停子进程再退出。
+日志写到 `logs/daemon-<instance>.log`（服务自身输出也在这个文件里）。
+
+### 脚本一览
+
+| 脚本 | 作用 |
+| --- | --- |
+| `start.sh` / `stop.sh` / `restart.sh` / `status.sh` | 顶层入口，与 `.bat` 对称，默认操作两个实例 |
+| `scripts/start-service.sh` | 单实例启动，含四态判定（见下） |
+| `scripts/stop-service.sh` | 单实例停止，动手前复核进程身份 |
+| `scripts/serve.sh` | 前台 `exec uvicorn`，供 systemd / daemon 调用 |
+| `scripts/daemon.sh` | 无 systemd 环境的看护循环 |
+| `scripts/install-systemd.sh` | 生成并安装 systemd 单元 |
+| `scripts/service-common.sh` | 公共库：路径 / 配置 / 进程 / 端口 / 健康 / PID / Python 探测 |
+
+### 启动时的四态判定（两个平台一致）
+
+```
+端口空闲、无本服务进程            -> 正常启动
+端口被本服务占用 + 健康检查通过    -> 已在运行：不重复启动、不结束任何进程（幂等）
+端口被本服务占用 + 健康检查失败    -> 僵死实例：结束它后重新启动
+端口被「非本服务」进程占用         -> 拒绝启动，一个进程都不碰（退出码 2）
+```
+
+「本服务」的判定不靠进程名，而是要求命令行**同时**命中 `uvicorn` 与 `app.main`：
+单看端口会把别人的程序误判成服务，单看进程名会把任意 Python 进程当成服务。
+
 
 ---
 
@@ -338,8 +433,13 @@ ai-finance-tool/
 │   ├── jsconfig.json           # tsc 严格类型检查配置
 │   └── package.json            # 无运行时依赖，仅测试脚本
 ├── docs/screenshots/           # 文档截图
-├── scripts/                    # start-service.ps1 等启动脚本
-├── start.bat / stop.bat / restart.bat
+├── deploy/systemd/             # systemd 单元模板（affin-public / affin-admin）
+├── scripts/                    # 跨平台启停与守护脚本
+│   ├── *.ps1                   # Windows：启动 / 停止 / 计划任务重启
+│   ├── *.sh                    # Linux：启动 / 停止 / 前台运行 / 看护 / 安装服务
+│   └── check-secrets.py        # 提交前密钥扫描
+├── start.bat / stop.bat / restart.bat   # Windows 入口
+├── start.sh / stop.sh / restart.sh / status.sh   # Linux / macOS 入口
 ├── DELIVERY.md                 # 交付记录：每轮改动的根因与验证数据
 └── PITFALLS.md                 # 踩坑清单
 ```
