@@ -103,3 +103,31 @@
  */
 
 export {};
+
+/**
+ * 量能图上的一个交易日。
+ *
+ * @typedef {object} TurnoverPoint
+ * @property {string} date 交易日
+ * @property {number|null} amount 沪深两市成交额，亿元；任一市场缺数据时为空
+ * @property {number|null} volume 沪深两市成交量，亿手
+ * @property {number|null} overlayAmount 叠加个股成交额，亿元
+ */
+
+/**
+ * 量能序列接口的 data 段。
+ *
+ * @typedef {object} MarketTurnover
+ * @property {TurnoverPoint[]} points 按日期升序
+ * @property {string|null} overlayCode 叠加的个股代码
+ * @property {object} meta 取数元信息
+ * @property {string} meta.asOf 取数时间
+ * @property {number} meta.years 年数
+ * @property {string} meta.start 起始日
+ * @property {string} meta.end 结束日
+ * @property {string} meta.source 来源
+ * @property {string[]} meta.indexCodes 参与合计的指数
+ * @property {boolean} meta.fromCache 是否未回源
+ * @property {string[]} meta.warnings 告警
+ * @property {string} meta.disclaimer 免责声明
+ */

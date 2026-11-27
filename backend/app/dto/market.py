@@ -118,3 +118,40 @@ class MarketOverview(BaseModel):
     daily: DailySeries = Field(description="选中指数的近 N 日日线")
     summary: MarketSummary = Field(description="指数横向汇总")
     meta: MarketMeta = Field(description="来源与口径")
+
+
+class TurnoverPoint(BaseModel):
+    """量能图上的一个交易日。"""
+
+    date: str = Field(description="交易日 YYYY-MM-DD")
+    amount: Optional[float] = Field(
+        default=None, description="沪深两市成交额合计，亿元；任一市场缺数据时为空"
+    )
+    volume: Optional[float] = Field(
+        default=None, description="沪深两市成交量合计，亿手；任一市场缺数据时为空"
+    )
+    overlayAmount: Optional[float] = Field(
+        default=None, description="叠加个股的成交额，亿元；未叠加时为空"
+    )
+
+
+class TurnoverMeta(BaseModel):
+    """量能图的数据来源与缓存状态。"""
+
+    asOf: str = Field(description="本次取数时间")
+    years: int = Field(description="请求的年数")
+    start: str = Field(description="实际起始日")
+    end: str = Field(description="实际结束日")
+    source: str = Field(description="数据来源标识")
+    indexCodes: List[str] = Field(default_factory=list, description="参与合计的市场指数")
+    fromCache: bool = Field(default=True, description="本次是否有新增回源（false 表示补过数据）")
+    warnings: List[str] = Field(default_factory=list, description="降级或口径提示")
+    disclaimer: str = Field(description="免责声明")
+
+
+class MarketTurnover(BaseModel):
+    """``/market/turnover`` 的 data 段。"""
+
+    points: List[TurnoverPoint] = Field(default_factory=list, description="按日期升序")
+    overlayCode: Optional[str] = Field(default=None, description="叠加的个股代码")
+    meta: TurnoverMeta = Field(description="来源与口径")

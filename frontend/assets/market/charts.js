@@ -289,3 +289,162 @@ export function buildDailyOption(daily) {
     ]
   };
 }
+
+/**
+ * 叠加个股的折线颜色（青色，与主图的蓝/橙区分）。
+ */
+export const OVERLAY_COLOR = "#0e7490";
+
+/**
+ * 生成沪深两市量能图：成交额 + 成交量双折线，可选叠加个股成交额。
+ *
+ * 三条线三个轴：成交额与个股成交额量级差 2–3 个数量级（万亿 vs 十亿），
+ * 同轴会把个股压成贴地直线，所以个股单独挂第三根轴。
+ *
+ * @param {import("./types.js").TurnoverPoint[]} points 逐日序列
+ * @param {string} overlayLabel 叠加个股名称；空串表示不叠加
+ * @returns {Record<string, unknown>} ECharts option
+ */
+export function buildTurnoverOption(points, overlayLabel) {
+  const dates = points.map((p) => p.date);
+  const amounts = points.map((p) => (typeof p.amount === "number" ? p.amount : null));
+  const volumes = points.map((p) => (typeof p.volume === "number" ? p.volume : null));
+  const overlays = points.map((p) =>
+    typeof p.overlayAmount === "number" ? p.overlayAmount : null
+  );
+  const hasOverlay = Boolean(overlayLabel) && overlays.some((v) => v !== null);
+
+  /** @type {any[]} */
+  const series = [
+    {
+      name: "两市成交额",
+      type: "line",
+      data: amounts,
+      showSymbol: false,
+      connectNulls: false,
+      lineStyle: { width: 2, color: MARKET_COLOR.price },
+      itemStyle: { color: MARKET_COLOR.price },
+      yAxisIndex: 0,
+      z: 3
+    },
+    {
+      name: "两市成交量",
+      type: "line",
+      data: volumes,
+      showSymbol: false,
+      connectNulls: false,
+      lineStyle: { width: 1.6, color: MARKET_COLOR.avg },
+      itemStyle: { color: MARKET_COLOR.avg },
+      yAxisIndex: 1,
+      z: 2
+    }
+  ];
+  if (hasOverlay) {
+    series.push({
+      name: overlayLabel + "成交额",
+      type: "line",
+      data: overlays,
+      showSymbol: false,
+      connectNulls: false,
+      lineStyle: { width: 1.5, color: OVERLAY_COLOR, type: "dashed" },
+      itemStyle: { color: OVERLAY_COLOR },
+      yAxisIndex: 2,
+      z: 1
+    });
+  }
+
+  /** @type {any[]} */
+  const yAxis = [
+    {
+      type: "value",
+      name: "成交额（亿）",
+      nameTextStyle: { color: UI_COLOR.text3, fontSize: 11, align: "left" },
+      position: "left",
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: UI_COLOR.text3,
+        fontSize: 11,
+        formatter: function (/** @type {any} */ value) {
+          return Number(value).toFixed(0);
+        }
+      },
+      splitLine: { lineStyle: { color: UI_COLOR.split } }
+    },
+    {
+      type: "value",
+      name: "成交量（亿手）",
+      nameTextStyle: { color: UI_COLOR.text3, fontSize: 11, align: "right" },
+      position: "right",
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: UI_COLOR.text3, fontSize: 11 },
+      splitLine: { show: false }
+    }
+  ];
+  if (hasOverlay) {
+    yAxis.push({
+      type: "value",
+      name: overlayLabel + "（亿）",
+      nameTextStyle: { color: OVERLAY_COLOR, fontSize: 10, align: "right" },
+      position: "right",
+      offset: 58,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: OVERLAY_COLOR, fontSize: 10 },
+      splitLine: { show: false }
+    });
+  }
+
+  return {
+    animation: false,
+    textStyle: { fontFamily: FONT },
+    grid: { left: 64, right: hasOverlay ? 128 : 72, top: 44, bottom: 36 },
+    legend: {
+      // 居中：左右两侧都要放轴名（成交额 / 成交量 / 个股成交额），
+      // 图例贴任一侧都会和轴名叠在一起
+      top: 2,
+      left: "center",
+      itemWidth: 14,
+      itemHeight: 8,
+      textStyle: { color: UI_COLOR.text2, fontSize: 11 }
+    },
+    tooltip: {
+      trigger: "axis",
+      backgroundColor: UI_COLOR.tooltipBg,
+      borderColor: UI_COLOR.axis,
+      textStyle: { color: UI_COLOR.text, fontSize: 12 },
+      formatter: function (/** @type {any} */ params) {
+        const list = Array.isArray(params) ? params : [params];
+        if (!list.length) return "";
+        const idx = list[0].dataIndex;
+        const point = points[idx];
+        if (!point) return "";
+        const lines = ["<b>" + point.date + "</b>"];
+        lines.push("两市成交额：" + fmt(point.amount, " 亿"));
+        lines.push("两市成交量：" + fmt(point.volume, " 亿手"));
+        if (hasOverlay) {
+          lines.push(overlayLabel + "成交额：" + fmt(point.overlayAmount, " 亿"));
+          if (typeof point.amount === "number" && typeof point.overlayAmount === "number" && point.amount > 0) {
+            lines.push(
+              "占两市：" + ((point.overlayAmount / point.amount) * 100).toFixed(3) + "%"
+            );
+          }
+        }
+        return lines.join("<br/>");
+      }
+    },
+    // 5 年 1200+ 个点，允许滚轮缩放查看细节
+    dataZoom: [{ type: "inside", throttle: 60 }],
+    xAxis: {
+      type: "category",
+      data: dates,
+      boundaryGap: false,
+      axisLine: { lineStyle: { color: UI_COLOR.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: UI_COLOR.text3, fontSize: 11, hideOverlap: true }
+    },
+    yAxis: yAxis,
+    series: series
+  };
+}

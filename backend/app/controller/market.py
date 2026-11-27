@@ -10,14 +10,21 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
+import re
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
 
 from app.datasource.market import DEFAULT_CODE, INDEXES, MarketDataSourceError
-from app.deps import Container, get_container, get_request_id
+from app.deps import Container, get_container, get_request_id, get_session
 from app.errors import DataSourceUnavailableError, InvalidParamError
-from app.service.market_service import MAX_DAYS, MIN_DAYS
+from app.service.market_service import (
+    MAX_DAYS,
+    MIN_DAYS,
+    TURNOVER_MAX_YEARS,
+    TURNOVER_MIN_YEARS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +32,9 @@ router = APIRouter(prefix="/api/v1", tags=["market"])
 
 #: 前端下拉框用：代码 + 名称（顺序与数据源声明一致）
 INDEX_OPTIONS = [{"code": code, "name": meta["name"]} for code, meta in INDEXES.items()]
+
+#: 叠加个股只接受 6 位 A 股代码（港股/美股暂无同口径的量能数据）
+_A_SHARE_CODE = re.compile(r"^\d{6}$")
 
 
 @router.get(
@@ -66,6 +76,55 @@ def market_overview(
         logger.warning("大盘数据不可用 code=%s err=%s", code, exc)
         raise DataSourceUnavailableError(
             "大盘行情暂时不可用，请稍后重试", detail=str(exc)[:200]
+        ) from exc
+
+    return {"code": "OK", "message": "success", "data": data.model_dump(), "requestId": request_id}
+
+
+@router.get(
+    "/market/turnover",
+    summary="沪深两市逐日成交量 / 成交额",
+    description=(
+        "返回沪深两市逐日成交量与成交额（可叠加一只个股的成交额），用于观察市场量能。\n\n"
+        "- 沪市取上证指数、深市取深证综指（覆盖全市场，不是成分股）；\n"
+        "- 逐日数据落库在 daily_ohlcv，按“缺哪年补哪年”增量更新，已覆盖时零回源；\n"
+        "- `amount` 在任一市场缺数据时为 null（不拿半天数据冒充全天）；\n"
+        "- 叠加上限一只 A 股（6 位代码），个股成交额走副轴。"
+    ),
+)
+def market_turnover(
+    years: int = Query(3, ge=TURNOVER_MIN_YEARS, le=TURNOVER_MAX_YEARS, description="回看年数"),
+    overlay: Optional[str] = Query(
+        None, description="叠加的 A 股代码（6 位数字），不传则不叠加"
+    ),
+    request_id: str = Depends(get_request_id),
+    session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
+) -> Dict[str, Any]:
+    """返回量能序列。
+
+    Args:
+        years: 回看年数（1–5）。
+        overlay: 叠加的个股代码。
+        request_id: 请求链路 id。
+        session: 数据库会话（本地缓存）。
+        container: 依赖容器。
+
+    Raises:
+        InvalidParamError: 个股代码格式不对。
+        DataSourceUnavailableError: 数据源不可用且本地无缓存（503）。
+    """
+    if overlay is not None:
+        overlay = overlay.strip()
+    if overlay and not _A_SHARE_CODE.match(overlay):
+        raise InvalidParamError("叠加个股需要 6 位 A 股代码")
+
+    try:
+        data = container.market_service.turnover(session, years, overlay or None)
+    except MarketDataSourceError as exc:
+        logger.warning("量能数据不可用 years=%s overlay=%s err=%s", years, overlay, exc)
+        raise DataSourceUnavailableError(
+            "成交量 / 成交额暂时不可用，请稍后重试", detail=str(exc)[:200]
         ) from exc
 
     return {"code": "OK", "message": "success", "data": data.model_dump(), "requestId": request_id}

@@ -314,6 +314,37 @@
             <p class="market-empty" id="marketDailyEmpty" hidden>日线数据暂不可用，当日快照与分时不受影响。</p>
           </section>
 
+          <section class="card market-chart-panel">
+            <div class="market-chart-head">
+              <h3 class="market-selected">沪深两市量能</h3>
+              <div class="market-days" id="turnoverYears" role="group" aria-label="量能时间跨度">
+                <button class="chip" data-turnover-years="1" type="button">1 年</button>
+                <button class="chip" data-turnover-years="2" type="button">2 年</button>
+                <button class="chip is-active" data-turnover-years="3" type="button">3 年</button>
+                <button class="chip" data-turnover-years="4" type="button">4 年</button>
+                <button class="chip" data-turnover-years="5" type="button">5 年</button>
+              </div>
+            </div>
+
+            <div class="turnover-tools">
+              <label class="turnover-label" for="turnoverOverlayInput">叠加个股</label>
+              <input
+                class="input turnover-input"
+                id="turnoverOverlayInput"
+                list="turnoverStockList"
+                placeholder="输入代码或名称，如 600519"
+                autocomplete="off"
+              />
+              <datalist id="turnoverStockList"></datalist>
+              <button class="chip" id="turnoverOverlayBtn" type="button">叠加</button>
+              <button class="chip" id="turnoverOverlayClear" type="button" hidden>清除叠加</button>
+              <span class="turnover-hint" id="turnoverOverlayLabel"></span>
+            </div>
+
+            <div class="market-chart market-chart-turnover" id="marketTurnover"></div>
+            <p class="market-empty" id="turnoverEmpty" hidden>量能数据暂不可用。</p>
+          </section>
+
           <p class="market-disclaimer" id="marketDisclaimer"></p>
         </section>
 

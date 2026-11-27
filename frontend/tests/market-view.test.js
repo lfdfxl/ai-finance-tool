@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { buildDailyOption, buildIntradayOption, MARKET_COLOR } from "../assets/market/charts.js";
+import { buildDailyOption, buildIntradayOption, buildTurnoverOption, MARKET_COLOR } from "../assets/market/charts.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const indexHtml = readFileSync(join(root, "index.html"), "utf8");
@@ -132,4 +132,73 @@ test("空数据不崩：分时与日线都能生成安全 option", () => {
   assert.equal(/** @type {any[]} */ (emptyIntraday.series)[0].data.length, 0);
   assert.equal(/** @type {any} */ (emptyIntraday.series)[0].markLine, undefined);
   assert.equal(/** @type {any[]} */ (emptyDaily.series)[0].data.length, 0);
+});
+
+// ---------------------------------------------------------------- 量能图（2026-11-27）
+
+test("量能图：1–5 年快捷选项与叠加输入齐全", () => {
+  for (const years of ["1", "2", "3", "4", "5"]) {
+    assert.ok(
+      indexHtml.includes(`data-turnover-years="${years}"`),
+      `缺少 ${years} 年按钮`
+    );
+  }
+  for (const id of ["marketTurnover", "turnoverYears", "turnoverOverlayInput", "turnoverOverlayBtn", "turnoverOverlayClear"]) {
+    assert.ok(indexHtml.includes(`id="${id}"`), `缺少元素 #${id}`);
+  }
+  const chartsJs = readFileSync(join(root, "assets/market/charts.js"), "utf8");
+  assert.match(chartsJs, /export function buildTurnoverOption/);
+});
+
+const turnoverPoints = [
+  { date: "2026-11-25", amount: 13830.98, volume: 10.3, overlayAmount: 68.42 },
+  { date: "2026-11-26", amount: 13173.77, volume: 9.99, overlayAmount: 47.48 },
+  { date: "2026-11-27", amount: 19997.94, volume: 13.96, overlayAmount: null }
+];
+
+test("量能图：双轴两条主线，叠加个股时增加第三轴与虚线", () => {
+  const plain = buildTurnoverOption(turnoverPoints, "");
+  const plainSeries = /** @type {any[]} */ (plain.series);
+  assert.equal(plainSeries.length, 2);
+  assert.equal(/** @type {any[]} */ (plain.yAxis).length, 2);
+
+  const withOverlay = buildTurnoverOption(turnoverPoints, "贵州茅台");
+  const series = /** @type {any[]} */ (withOverlay.series);
+  assert.equal(series.length, 3, "叠加后应多一条线");
+  assert.equal(series[2].name, "贵州茅台成交额");
+  assert.equal(series[2].lineStyle.type, "dashed");
+  assert.equal(series[2].yAxisIndex, 2, "个股成交额应挂第三根轴");
+  assert.equal(/** @type {any[]} */ (withOverlay.yAxis).length, 3);
+  assert.equal(/** @type {any[]} */ (withOverlay.yAxis)[2].offset, 58);
+});
+
+test("量能图：空值保持 null（断线），不补 0", () => {
+  const option = buildTurnoverOption(
+    [
+      { date: "2026-11-25", amount: 100, volume: null, overlayAmount: null },
+      { date: "2026-11-26", amount: null, volume: 8, overlayAmount: null }
+    ],
+    "贵州茅台"
+  );
+  const series = /** @type {any[]} */ (option.series);
+  assert.deepEqual(series[0].data, [100, null]);
+  assert.deepEqual(series[1].data, [null, 8]);
+  assert.equal(series[0].connectNulls, false, "缺数据要断线，不能连成假趋势");
+});
+
+test("量能图：个股全无数据时不画第三条线", () => {
+  const option = buildTurnoverOption(
+    [{ date: "2026-11-27", amount: 1000, volume: 5, overlayAmount: null }],
+    "贵州茅台"
+  );
+  assert.equal(/** @type {any[]} */ (option.series).length, 2);
+});
+
+test("量能图：x 轴日期与数据点对齐", () => {
+  const option = buildTurnoverOption(turnoverPoints, "");
+  assert.deepEqual(/** @type {any} */ (option.xAxis).data, [
+    "2026-11-25",
+    "2026-11-26",
+    "2026-11-27"
+  ]);
 });

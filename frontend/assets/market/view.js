@@ -12,10 +12,11 @@
        当日快照与分时照常可用。
    =========================================================================== */
 
-import { buildDailyOption, buildIntradayOption } from "./charts.js";
+import { buildDailyOption, buildIntradayOption, buildTurnoverOption } from "./charts.js";
 
 /**
  * @typedef {import("./types.js").MarketPayload} MarketPayload
+ * @typedef {import("./types.js").MarketTurnover} MarketTurnover
  */
 
 const API = "/api/v1";
@@ -29,7 +30,13 @@ const API = "/api/v1";
  *   payload: MarketPayload|null,
  *   loading: boolean,
  *   initialized: boolean,
- *   charts: { intraday: EChartsInstance|null, daily: EChartsInstance|null }
+ *   charts: { intraday: EChartsInstance|null, daily: EChartsInstance|null },
+ *   turnoverYears: number,
+ *   overlayCode: string,
+ *   overlayLabel: string,
+ *   turnover: MarketTurnover|null,
+ *   turnoverChart: EChartsInstance|null,
+ *   turnoverLoading: boolean
  * }}
  */
 const state = {
@@ -38,7 +45,13 @@ const state = {
   payload: null,
   loading: false,
   initialized: false,
-  charts: { intraday: null, daily: null }
+  charts: { intraday: null, daily: null },
+  turnoverYears: 3,
+  overlayCode: "",
+  overlayLabel: "",
+  turnover: null,
+  turnoverChart: null,
+  turnoverLoading: false
 };
 
 /**
@@ -243,6 +256,180 @@ function load() {
     });
 }
 
+/** 搜索得到的「代码 → 名称」缓存，用来给叠加标签补名称。 */
+const stockNames = new Map();
+
+/**
+ * 拉取并渲染沪深两市量能。
+ *
+ * 首次会按年补历史（最多 6 个请求），之后走本地缓存，通常几百毫秒。
+ *
+ * @returns {void}
+ */
+function loadTurnover() {
+  if (state.turnoverLoading) return;
+  state.turnoverLoading = true;
+  el("turnoverEmpty").hidden = true;
+
+  let qs = "?years=" + state.turnoverYears;
+  if (state.overlayCode) qs += "&overlay=" + encodeURIComponent(state.overlayCode);
+
+  fetch(API + "/market/turnover" + qs, { headers: { Accept: "application/json" } })
+    .then(function (res) {
+      return res.json().catch(function () {
+        return null;
+      });
+    })
+    .then(function (body) {
+      if (!body) throw new Error("服务返回了无法解析的内容");
+      if (body.code !== "OK") throw new Error(body.message || "请求失败");
+      renderTurnover(/** @type {MarketTurnover} */ (body.data));
+    })
+    .catch(function (err) {
+      el("turnoverEmpty").hidden = false;
+      el("turnoverEmpty").textContent =
+        "量能数据获取失败：" + (err && err.message ? err.message : String(err));
+    })
+    .then(function () {
+      state.turnoverLoading = false;
+    });
+}
+
+/**
+ * 渲染量能图与相关提示。
+ *
+ * @param {MarketTurnover} data 接口数据
+ * @returns {void}
+ */
+function renderTurnover(data) {
+  state.turnover = data;
+  if (!state.turnoverChart) {
+    state.turnoverChart = echarts.init(el("marketTurnover"), null, { renderer: "canvas" });
+  }
+  // 叠加标签不能为空：charts 侧用「标签非空」判断要不要画第三条线，
+  // 只输代码不输名称时这里要回退到代码本身。
+  const overlayLabel = state.overlayCode
+    ? state.overlayLabel || stockNames.get(state.overlayCode) || state.overlayCode
+    : "";
+  state.turnoverChart.setOption(buildTurnoverOption(data.points, overlayLabel), {
+    notMerge: true
+  });
+  state.turnoverChart.resize();
+
+  const warnings = data.meta && data.meta.warnings ? data.meta.warnings : [];
+  if (warnings.length) {
+    el("turnoverEmpty").hidden = false;
+    el("turnoverEmpty").textContent = warnings.join("；");
+  } else {
+    el("turnoverEmpty").hidden = true;
+  }
+  el("turnoverOverlayClear").hidden = !state.overlayCode;
+  el("turnoverOverlayLabel").textContent = state.overlayCode ? overlayLabel : "";
+}
+
+/**
+ * 只给了代码时异步反查名称，查到了再重绘一次（不阻塞主流程）。
+ *
+ * @param {string} code 6 位代码
+ * @returns {void}
+ */
+function fetchStockName(code) {
+  if (stockNames.has(code)) {
+    state.overlayLabel = stockNames.get(code) || "";
+    return;
+  }
+  fetch(API + "/stocks/search?q=" + encodeURIComponent(code) + "&market=A_SHARE&limit=1", {
+    headers: { Accept: "application/json" }
+  })
+    .then(function (res) {
+      return res.json();
+    })
+    .then(function (body) {
+      if (!body || body.code !== "OK") return;
+      const items = (body.data && body.data.items) || [];
+      if (!items.length) return;
+      stockNames.set(items[0].code, items[0].name);
+      if (state.overlayCode === code && !state.overlayLabel) {
+        state.overlayLabel = items[0].name;
+        if (state.turnover) renderTurnover(state.turnover);
+      }
+    })
+    .catch(function () {
+      // 反查失败就继续用代码显示
+    });
+}
+
+/** 搜索防抖句柄。 */
+let searchTimer = 0;
+
+/**
+ * 输入时异步补全候选（只查 A 股，叠加只支持 6 位代码）。
+ *
+ * @param {string} keyword 关键字
+ * @returns {void}
+ */
+function scheduleSearch(keyword) {
+  window.clearTimeout(searchTimer);
+  const list = /** @type {HTMLDataListElement} */ (el("turnoverStockList"));
+  if (!keyword || keyword.length < 2) {
+    list.innerHTML = "";
+    return;
+  }
+  searchTimer = window.setTimeout(function () {
+    fetch(
+      API + "/stocks/search?q=" + encodeURIComponent(keyword) + "&market=A_SHARE&limit=8",
+      { headers: { Accept: "application/json" } }
+    )
+      .then(function (res) {
+        return res.json();
+      })
+      .then(function (body) {
+        if (!body || body.code !== "OK") return;
+        const items = (body.data && body.data.items) || [];
+        items.forEach(function (/** @type {any} */ item) {
+          stockNames.set(item.code, item.name);
+        });
+        list.innerHTML = items
+          .map(function (/** @type {any} */ item) {
+            return '<option value="' + esc(item.code) + " " + esc(item.name) + '"></option>';
+          })
+          .join("");
+      })
+      .catch(function () {
+        // 补全失败不影响主流程，用户仍可手输代码
+      });
+  }, 300);
+}
+
+/**
+ * 应用叠加：从输入里取第一个 6 位数字作为代码。
+ *
+ * @returns {void}
+ */
+function applyOverlay() {
+  const input = /** @type {HTMLInputElement} */ (el("turnoverOverlayInput"));
+  const raw = (input.value || "").trim();
+  const match = raw.match(/\d{6}/);
+  if (!match) {
+    el("turnoverOverlayLabel").textContent = "请输入 6 位 A 股代码";
+    return;
+  }
+  state.overlayCode = match[0];
+  state.overlayLabel = raw.replace(match[0], "").trim();
+  if (!state.overlayLabel) fetchStockName(state.overlayCode);
+  loadTurnover();
+}
+
+/** 清除叠加并重绘。 */
+function clearOverlay() {
+  state.overlayCode = "";
+  state.overlayLabel = "";
+  const input = /** @type {HTMLInputElement} */ (el("turnoverOverlayInput"));
+  input.value = "";
+  el("turnoverOverlayClear").hidden = true;
+  loadTurnover();
+}
+
 /** 初始化大盘视图（幂等）。 */
 export function initMarketView() {
   if (state.initialized) return;
@@ -276,10 +463,39 @@ export function initMarketView() {
     load();
   });
 
+  el("turnoverYears").addEventListener("click", function (event) {
+    const target = /** @type {HTMLElement|null} */ (event.target);
+    const btn = target && target.closest ? target.closest("[data-turnover-years]") : null;
+    if (!btn) return;
+    const years = Number(btn.getAttribute("data-turnover-years"));
+    if (!years || years === state.turnoverYears) return;
+    state.turnoverYears = years;
+    Array.from(el("turnoverYears").querySelectorAll("[data-turnover-years]")).forEach(function (node) {
+      node.classList.toggle("is-active", node === btn);
+    });
+    loadTurnover();
+  });
+
+  el("turnoverOverlayInput").addEventListener("input", function (event) {
+    const input = /** @type {HTMLInputElement} */ (event.target);
+    scheduleSearch((input.value || "").trim());
+  });
+
+  el("turnoverOverlayInput").addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      applyOverlay();
+    }
+  });
+
+  el("turnoverOverlayBtn").addEventListener("click", applyOverlay);
+  el("turnoverOverlayClear").addEventListener("click", clearOverlay);
+
   window.addEventListener("resize", function () {
     if (el("viewMarket").hidden) return;
     if (state.charts.intraday) state.charts.intraday.resize();
     if (state.charts.daily) state.charts.daily.resize();
+    if (state.turnoverChart) state.turnoverChart.resize();
   });
 }
 
@@ -287,8 +503,13 @@ export function initMarketView() {
 export function showMarketView() {
   if (!state.payload) {
     load();
-    return;
+  } else {
+    if (state.charts.intraday) state.charts.intraday.resize();
+    if (state.charts.daily) state.charts.daily.resize();
   }
-  if (state.charts.intraday) state.charts.intraday.resize();
-  if (state.charts.daily) state.charts.daily.resize();
+  if (!state.turnover) {
+    loadTurnover();
+  } else if (state.turnoverChart) {
+    state.turnoverChart.resize();
+  }
 }

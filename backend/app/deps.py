@@ -24,6 +24,7 @@ from app.datasource.index import IndexDataProvider
 from app.datasource.market import MarketDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
+from app.datasource.turnover import TurnoverDataProvider
 from app.db.session import Database
 from app.service.access_service import AccessService
 from app.service.chart_service import ChartService
@@ -101,7 +102,12 @@ class Container:
             timeout=self.settings.http_timeout_seconds,
             max_retries=self.settings.http_max_retries,
         )
-        self.market_service = MarketService(self.market_provider)
+        # 量能序列：同花顺按年取（带成交量/成交额），逐日落 daily_ohlcv
+        self.turnover_provider = TurnoverDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.market_service = MarketService(self.market_provider, self.turnover_provider)
         self.finance_provider = FinanceDataProvider(
             timeout=self.settings.http_timeout_seconds,
             max_retries=self.settings.http_max_retries,
@@ -132,6 +138,7 @@ class Container:
         self.fund_provider.close()
         self.index_provider.close()
         self.market_provider.close()
+        self.turnover_provider.close()
         self.finance_provider.close()
         self.dividend_provider.close()
         self.rate_provider.close()

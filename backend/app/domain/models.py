@@ -395,6 +395,40 @@ class PriceDailyRow(Base):
     close: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class DailyOhlcvRow(Base):
+    """指数/个股日线 OHLCV 本地积累（大盘量能图用）。
+
+    主键 (kind, code, trade_date)；volume 存**股**、amount 存**元**，
+    均为十进制字符串。amount 可为空（腾讯源没有成交额），upsert 时用
+    COALESCE 保留已有非空值，等东财恢复后自动补齐。
+    详见 ``migrations/018_daily_ohlcv.sql``。
+
+    Attributes:
+        kind: ``INDEX`` 或 ``STOCK``。
+        code: 指数 ``SH000001`` / 个股 ``600519``。
+        trade_date: 交易日（ISO 字符串）。
+        open/high/low/close: 点位/价格（十进制字符串）。
+        volume: 成交量（股）。
+        amount: 成交额（元），可能为空。
+        source: 数据来源标识。
+        updated_at: 最近一次写入时间。
+    """
+
+    __tablename__ = "daily_ohlcv"
+
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    open: Mapped[Optional[str]] = mapped_column(Text)
+    high: Mapped[Optional[str]] = mapped_column(Text)
+    low: Mapped[Optional[str]] = mapped_column(Text)
+    close: Mapped[Optional[str]] = mapped_column(Text)
+    volume: Mapped[Optional[str]] = mapped_column(Text)
+    amount: Mapped[Optional[str]] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
 class MarketCache(Base):
     """市场级/慢变数据的通用 JSON 缓存（利率、分红等）。
 
