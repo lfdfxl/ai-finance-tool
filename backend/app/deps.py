@@ -21,6 +21,7 @@ from app.datasource.dividend import DividendDataProvider
 from app.datasource.finance import FinanceDataProvider
 from app.datasource.rate import RateDataProvider
 from app.datasource.index import IndexDataProvider
+from app.datasource.market import MarketDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
 from app.db.session import Database
@@ -35,6 +36,7 @@ from app.service.dividend_service import DividendService
 from app.service.finance_service import FinanceService
 from app.service.fund_service import FundService
 from app.service.history_service import SearchHistoryService
+from app.service.market_service import MarketService
 from app.service.peer_service import PeerService
 from app.service.search_service import SearchService
 from app.service.ai_gateway import AiGateway
@@ -94,6 +96,12 @@ class Container:
         )
         self.dca_service = DcaService(self.fund_service, self.index_provider)
         self.compare_service = FundCompareService(self.fund_service, self.index_provider)
+        # 大盘数据：当日快照 + 分时 + 近 N 日日线，进程内短缓存，不落库
+        self.market_provider = MarketDataProvider(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.market_service = MarketService(self.market_provider)
         self.finance_provider = FinanceDataProvider(
             timeout=self.settings.http_timeout_seconds,
             max_retries=self.settings.http_max_retries,
@@ -123,6 +131,7 @@ class Container:
         self.peer_provider.close()
         self.fund_provider.close()
         self.index_provider.close()
+        self.market_provider.close()
         self.finance_provider.close()
         self.dividend_provider.close()
         self.rate_provider.close()

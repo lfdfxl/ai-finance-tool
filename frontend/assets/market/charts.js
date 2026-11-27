@@ -1,0 +1,291 @@
+/* ===========================================================================
+   大盘数据 —— 图表配置（纯函数，不触碰 DOM）
+   作者: WorkBuddy   创建/更新时间: 2026-11-27
+   职责: 由接口 data 段生成 ECharts option：当日分时 / 近 N 日日 K + 成交量。
+         保持纯函数是为了能在 Node 里直接断言 option 结构，不必起浏览器。
+
+   口径:
+     - 分时以**昨收**为基准画虚线，涨跌幅按 (点位 - 昨收) / 昨收 计算；
+     - 日 K 用蜡烛图，A 股习惯**红涨绿跌**（color=阳线、color0=阴线）；
+     - 成交量单位是亿手，轴标签直接带「亿手」，不再做换算
+       （两个数据源都有成交量，成交额只有东财有，故副图统一用成交量）；
+     - Y 轴范围显式计算：把昨收纳入区间并留 8% 余量，否则窄幅震荡会被压成直线。
+   =========================================================================== */
+
+import { UI_COLOR } from "../chart/constants.js";
+
+/**
+ * @typedef {import("./types.js").MarketIntraday} MarketIntraday
+ * @typedef {import("./types.js").MarketDaily} MarketDaily
+ */
+
+/** 大盘图表配色（与 app.css 的涨跌色一致）。 */
+export const MARKET_COLOR = Object.freeze({
+  price: "#2f6fed",
+  avg: "#e8890c",
+  up: "#e5484d",
+  down: "#16a34a",
+  bar: "#9db4d0"
+});
+
+const FONT = '"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif';
+
+/**
+ * 把数字格式化成两位小数；非数字给占位符。
+ *
+ * @param {number|null|undefined} value 数值
+ * @param {string} [suffix] 后缀，如 "%"
+ * @returns {string} 展示文本
+ */
+function fmt(value, suffix) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  return value.toFixed(2) + (suffix || "");
+}
+
+/**
+ * 生成当日分时图。
+ *
+ * @param {MarketIntraday} intraday 分时数据
+ * @returns {Record<string, unknown>} ECharts option
+ */
+export function buildIntradayOption(intraday) {
+  const points = intraday.points || [];
+  const times = points.map((p) => p.time);
+  const prices = points.map((p) => p.price);
+  const averages = points.map((p) => (p.avgPrice === null ? "-" : p.avgPrice));
+  const preClose = intraday.preClose;
+
+  // Y 轴必须把昨收算进去：只按价格算范围时，基准线会跑到画布外，
+  // 用户就看不到「现在相对昨天是涨还是跌」。
+  const numeric = prices.slice();
+  points.forEach((p) => {
+    if (typeof p.avgPrice === "number") numeric.push(p.avgPrice);
+  });
+  if (typeof preClose === "number") numeric.push(preClose);
+
+  let min = 0;
+  let max = 1;
+  if (numeric.length > 0) {
+    min = Math.min.apply(null, numeric);
+    max = Math.max.apply(null, numeric);
+    const pad = Math.max((max - min) * 0.08, max * 0.002);
+    // 取整到点位：指数刻度带三位小数既难读，也会让 ECharts 在端点挤出 3,728.754 这种值
+    min = Math.floor(min - pad);
+    max = Math.ceil(max + pad);
+  }
+
+  return {
+    animation: false,
+    textStyle: { fontFamily: FONT },
+    grid: { left: 64, right: 22, top: 18, bottom: 34 },
+    tooltip: {
+      trigger: "axis",
+      backgroundColor: UI_COLOR.tooltipBg,
+      borderColor: UI_COLOR.axis,
+      textStyle: { color: UI_COLOR.text, fontSize: 12 },
+      formatter: function (/** @type {any} */ params) {
+        const list = Array.isArray(params) ? params : [params];
+        if (!list.length) return "";
+        const idx = list[0].dataIndex;
+        const point = points[idx];
+        if (!point) return "";
+        const pct =
+          typeof preClose === "number" && preClose !== 0
+            ? ((point.price - preClose) / preClose) * 100
+            : null;
+        return [
+          "<b>" + point.time + "</b>",
+          "点位：" + fmt(point.price),
+          "均价：" + fmt(point.avgPrice),
+          "涨跌：" + (pct === null ? "—" : (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%")
+        ].join("<br/>");
+      }
+    },
+    xAxis: {
+      type: "category",
+      data: times,
+      boundaryGap: false,
+      axisLine: { lineStyle: { color: UI_COLOR.axis } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: UI_COLOR.text3,
+        fontSize: 11,
+        // 241 个点全画会糊成一片，按 1 小时间隔挑着标
+        interval: 59
+      }
+    },
+    yAxis: {
+      type: "value",
+      min: min,
+      max: max,
+      splitNumber: 4,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: UI_COLOR.text3,
+        fontSize: 11,
+        formatter: function (/** @type {any} */ value) { return Number(value).toFixed(0); }
+      },
+      splitLine: { lineStyle: { color: UI_COLOR.split } }
+    },
+    series: [
+      {
+        name: "点位",
+        type: "line",
+        data: prices,
+        showSymbol: false,
+        lineStyle: { width: 2, color: MARKET_COLOR.price },
+        itemStyle: { color: MARKET_COLOR.price },
+        areaStyle: {
+          color: {
+            type: "linear",
+            x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: "rgba(47,111,237,.22)" },
+              { offset: 1, color: "rgba(47,111,237,.02)" }
+            ]
+          }
+        },
+        markLine:
+          typeof preClose === "number"
+            ? {
+                silent: true,
+                symbol: "none",
+                lineStyle: { color: UI_COLOR.text3, type: "dashed", width: 1 },
+                label: {
+                  formatter: "昨收 " + preClose.toFixed(2),
+                  color: UI_COLOR.text3,
+                  fontSize: 11,
+                  position: "insideEndTop"
+                },
+                data: [{ yAxis: preClose }]
+              }
+            : undefined
+      },
+      {
+        name: "均价",
+        type: "line",
+        data: averages,
+        showSymbol: false,
+        lineStyle: { width: 1.2, color: MARKET_COLOR.avg, type: "dashed" },
+        itemStyle: { color: MARKET_COLOR.avg }
+      }
+    ]
+  };
+}
+
+/**
+ * 生成近 N 日日 K 图（上：蜡烛，下：成交量）。
+ *
+ * @param {MarketDaily} daily 日线数据
+ * @returns {Record<string, unknown>} ECharts option
+ */
+export function buildDailyOption(daily) {
+  const bars = daily.bars || [];
+  const dates = bars.map((b) => b.date);
+  // ECharts 蜡烛图的顺序是 [open, close, low, high]
+  const candles = bars.map((b) => [b.open, b.close, b.low, b.high]);
+  const volumes = bars.map((b) => (typeof b.volume === "number" ? b.volume : 0));
+
+  return {
+    animation: false,
+    textStyle: { fontFamily: FONT },
+    axisPointer: { link: [{ xAxisIndex: "all" }], label: { backgroundColor: "#5b6676" } },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "cross" },
+      backgroundColor: UI_COLOR.tooltipBg,
+      borderColor: UI_COLOR.axis,
+      textStyle: { color: UI_COLOR.text, fontSize: 12 },
+      formatter: function (/** @type {any} */ params) {
+        const list = Array.isArray(params) ? params : [params];
+        const candle = list.filter(function (p) { return p.seriesType === "candlestick"; })[0];
+        if (!candle) return "";
+        const idx = candle.dataIndex;
+        const bar = bars[idx];
+        if (!bar) return "";
+        const prev = idx > 0 ? bars[idx - 1] : null;
+        const pct =
+          prev && prev.close ? ((bar.close - prev.close) / prev.close) * 100 : null;
+        const pctText =
+          pct === null ? "—" : (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%";
+        return [
+          "<b>" + bar.date + "</b>",
+          "开：" + fmt(bar.open) + "　收：" + fmt(bar.close),
+          "高：" + fmt(bar.high) + "　低：" + fmt(bar.low),
+          "涨跌：" + pctText,
+          "成交量：" + fmt(bar.volume, " 亿手")
+        ].join("<br/>");
+      }
+    },
+    grid: [
+      { left: 64, right: 22, top: 16, height: "56%" },
+      { left: 64, right: 22, top: "76%", height: "14%" }
+    ],
+    xAxis: [
+      {
+        type: "category",
+        data: dates,
+        gridIndex: 0,
+        axisLine: { lineStyle: { color: UI_COLOR.axis } },
+        axisTick: { show: false },
+        axisLabel: { show: false }
+      },
+      {
+        type: "category",
+        data: dates,
+        gridIndex: 1,
+        axisLine: { lineStyle: { color: UI_COLOR.axis } },
+        axisTick: { show: false },
+        axisLabel: { color: UI_COLOR.text3, fontSize: 11 }
+      }
+    ],
+    yAxis: [
+      {
+        scale: true,
+        gridIndex: 0,
+        splitNumber: 4,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          color: UI_COLOR.text3,
+          fontSize: 11,
+          formatter: function (/** @type {any} */ value) { return Number(value).toFixed(0); }
+        },
+        splitLine: { lineStyle: { color: UI_COLOR.split } }
+      },
+      {
+        // 副图只表达"量能高低"，不需要精确读数：隐藏刻度让柱子成为唯一视觉元素，
+        // 否则左侧会多出一条容易被误认成柱子的轴线残影。
+        gridIndex: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        splitLine: { show: false }
+      }
+    ],
+    series: [
+      {
+        name: "日K",
+        type: "candlestick",
+        data: candles,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        itemStyle: {
+          color: MARKET_COLOR.up,
+          color0: MARKET_COLOR.down,
+          borderColor: MARKET_COLOR.up,
+          borderColor0: MARKET_COLOR.down
+        }
+      },
+      {
+        name: "成交量",
+        type: "bar",
+        data: volumes,
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        itemStyle: { color: MARKET_COLOR.bar, opacity: 0.85 }
+      }
+    ]
+  };
+}

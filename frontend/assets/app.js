@@ -36,6 +36,7 @@ import { initPeerView, showPeerView } from "./peer.js";
 import { initFundView, showFundView } from "./fund/view.js";
 import { initFinanceView, showFinanceView } from "./finance.js";
 import { initDividendView, showDividendView } from "./dividend.js";
+import { initMarketView, showMarketView } from "./market/view.js";
 import { log, logError } from "./logger.js";
 import { initAccessView } from "./access-view.js";
 
@@ -1107,7 +1108,7 @@ import { initAccessView } from "./access-view.js";
   /**
    * 当前视图。
    *
-   * @type {"valuation-chart"|"finance"|"dividend"|"peer-compare"|"fund-nav"|"fund-compare"|"fund-dca"}
+   * @type {"valuation-chart"|"market"|"finance"|"dividend"|"peer-compare"|"fund-nav"|"fund-compare"|"fund-dca"}
    */
   var activeView = "valuation-chart";
 
@@ -1122,7 +1123,7 @@ import { initAccessView } from "./access-view.js";
    * @returns {void}
    */
   function switchView(name) {
-    if (name !== "valuation-chart" && name !== "peer-compare" && name !== "finance"
+    if (name !== "valuation-chart" && name !== "market" && name !== "peer-compare" && name !== "finance"
         && name !== "dividend"
         && name !== "fund-nav" && name !== "fund-dca" && name !== "fund-compare") return;
     activeView = name;
@@ -1150,6 +1151,7 @@ import { initAccessView } from "./access-view.js";
     });
 
     el("viewChart").hidden = name !== "valuation-chart";
+    el("viewMarket").hidden = name !== "market";
     el("viewPeer").hidden = name !== "peer-compare";
     el("viewFinance").hidden = name !== "finance";
     el("viewDividend").hidden = name !== "dividend";
@@ -1160,6 +1162,8 @@ import { initAccessView } from "./access-view.js";
 
     if (name === "peer-compare") {
       showPeerView();
+    } else if (name === "market") {
+      showMarketView();
     } else if (name === "finance") {
       showFinanceView(state.stock);
     } else if (name === "dividend") {
@@ -1239,6 +1243,7 @@ import { initAccessView } from "./access-view.js";
     initFundView();
   initFinanceView();
   initDividendView();
+  initMarketView();
   initAccessView();
 
     applyQuickRange(3);   // 默认 3 年

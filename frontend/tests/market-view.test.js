@@ -1,0 +1,135 @@
+/**
+ * 大盘数据模块测试（2026-11-27）
+ *
+ * 覆盖两部分：
+ *   1. 页面结构：菜单入口、视图容器、图表容器、区间按钮；
+ *   2. 图表纯函数：分时基准线、日 K 的 OHLC 顺序与红涨绿跌、空数据不崩。
+ *
+ * 图表函数刻意做成纯函数，就是为了这里能在 Node 里直接断言，
+ * 不必起浏览器、也不必等 ECharts 渲染。
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+import { buildDailyOption, buildIntradayOption, MARKET_COLOR } from "../assets/market/charts.js";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const indexHtml = readFileSync(join(root, "index.html"), "utf8");
+const appJs = readFileSync(join(root, "assets/app.js"), "utf8");
+
+test("股票菜单有大盘数据入口（桌面 + 移动端）", () => {
+  const hits = indexHtml.match(/data-view="market"/g) || [];
+  assert.equal(hits.length, 2, "桌面菜单与移动端胶囊导航各应有 1 个入口");
+  assert.match(indexHtml, /data-view="market"[^>]*>[\s\S]{0,80}大盘数据/);
+});
+
+test("大盘视图容器与图表挂载点齐全", () => {
+  assert.match(indexHtml, /<section class="view" id="viewMarket" hidden>/);
+  for (const id of ["marketGrid", "marketIntraday", "marketDaily", "marketRefresh", "marketSummary", "marketWarning"]) {
+    assert.ok(indexHtml.includes(`id="${id}"`), `缺少元素 #${id}`);
+  }
+});
+
+test("日线区间按钮覆盖 20 / 60 / 120 日", () => {
+  for (const days of ["20", "60", "120"]) {
+    assert.ok(
+      indexHtml.includes(`data-market-days="${days}"`),
+      `缺少 ${days} 日按钮`
+    );
+  }
+});
+
+test("app.js 注册了 market 视图", () => {
+  assert.match(appJs, /import \{ initMarketView, showMarketView \} from "\.\/market\/view\.js"/);
+  assert.ok(appJs.includes('"market"'), "activeView 联合类型与白名单应包含 market");
+  assert.match(appJs, /el\("viewMarket"\)\.hidden = name !== "market"/);
+  assert.match(appJs, /showMarketView\(\)/);
+});
+
+const intraday = {
+  date: "2026-11-27",
+  preClose: 3476.88,
+  points: [
+    { time: "09:30", price: 3482.38, avgPrice: 3488.03, volume: 4489631 },
+    { time: "10:30", price: 3500.0, avgPrice: 3495.5, volume: 1200000 },
+    { time: "15:00", price: 3606.49, avgPrice: 3709.43, volume: 6387069 }
+  ]
+};
+
+test("分时图：两条线、X 轴点数对齐、含昨收基准线", () => {
+  const option = buildIntradayOption(intraday);
+  const series = /** @type {any[]} */ (option.series);
+  assert.equal(series.length, 2, "应有 点位 与 均价 两条线");
+  assert.equal(series[0].data.length, 3);
+  assert.equal(series[1].data.length, 3);
+
+  const xAxis = /** @type {any} */ (option.xAxis);
+  assert.deepEqual(xAxis.data, ["09:30", "10:30", "15:00"]);
+
+  const markLine = series[0].markLine;
+  assert.ok(markLine, "缺少昨收基准线");
+  assert.equal(markLine.data[0].yAxis, 3476.88);
+});
+
+test("分时图：Y 轴范围必须包含昨收（否则基准线跑到画布外）", () => {
+  const option = buildIntradayOption(intraday);
+  const yAxis = /** @type {any} */ (option.yAxis);
+  assert.ok(yAxis.min < 3476.88, "Y 轴下界应低于昨收");
+  assert.ok(yAxis.max > 3606.49, "Y 轴上界应高于当日最高价");
+});
+
+test("分时图：均价缺失时给占位符而不是 0", () => {
+  const option = buildIntradayOption({
+    date: "2026-11-27",
+    preClose: 3000,
+    points: [{ time: "09:30", price: 3010, avgPrice: null, volume: null }]
+  });
+  const series = /** @type {any[]} */ (option.series);
+  assert.deepEqual(series[1].data, ["-"]);
+});
+
+const daily = {
+  days: 3,
+  bars: [
+    { date: "2026-11-25", open: 3400, close: 3420, high: 3430, low: 3390, volume: 8.0 },
+    { date: "2026-11-26", open: 3420, close: 3476.88, high: 3490, low: 3410, volume: 8.5 },
+    { date: "2026-11-27", open: 3482.38, close: 3606.49, high: 3610.72, low: 3467.41, volume: 6.35 }
+  ]
+};
+
+test("日 K：数据顺序为 [开, 收, 低, 高]，成交量单独成柱", () => {
+  const option = buildDailyOption(daily);
+  const series = /** @type {any[]} */ (option.series);
+
+  assert.equal(series[0].type, "candlestick");
+  assert.deepEqual(series[0].data[2], [3482.38, 3606.49, 3467.41, 3610.72]);
+
+  assert.equal(series[1].type, "bar");
+  assert.deepEqual(series[1].data, [8.0, 8.5, 6.35]);
+
+  const xAxis = /** @type {any[]} */ (option.xAxis);
+  assert.deepEqual(xAxis[0].data, ["2026-11-25", "2026-11-26", "2026-11-27"]);
+});
+
+test("日 K：A 股习惯红涨绿跌", () => {
+  const option = buildDailyOption(daily);
+  const series = /** @type {any[]} */ (option.series);
+  const style = series[0].itemStyle;
+  assert.equal(style.color, MARKET_COLOR.up);
+  assert.equal(style.color0, MARKET_COLOR.down);
+  assert.equal(MARKET_COLOR.up, "#e5484d", "上涨应为红色");
+  assert.equal(MARKET_COLOR.down, "#16a34a", "下跌应为绿色");
+});
+
+test("空数据不崩：分时与日线都能生成安全 option", () => {
+  const emptyIntraday = buildIntradayOption({ date: "", preClose: null, points: [] });
+  const emptyDaily = buildDailyOption({ days: 60, bars: [] });
+
+  assert.equal(/** @type {any[]} */ (emptyIntraday.series)[0].data.length, 0);
+  assert.equal(/** @type {any} */ (emptyIntraday.series)[0].markLine, undefined);
+  assert.equal(/** @type {any[]} */ (emptyDaily.series)[0].data.length, 0);
+});

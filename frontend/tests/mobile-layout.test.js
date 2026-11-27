@@ -33,7 +33,7 @@ test("移动端导航覆盖股票与基金全部子视图", () => {
   assert.ok(fundBlock, "缺少 #mobileFundNav");
 
   const views = (block) => [...block[1].matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(views(stockBlock), ["valuation-chart", "finance", "dividend", "peer-compare"]);
+  assert.deepEqual(views(stockBlock), ["valuation-chart", "market", "finance", "dividend", "peer-compare"]);
   assert.deepEqual(views(fundBlock), ["fund-nav", "fund-dca", "fund-compare"]);
 });
 

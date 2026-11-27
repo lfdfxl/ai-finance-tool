@@ -32,6 +32,7 @@ from app.controller import backup_admin as backup_admin_controller
 from app.controller import db_admin as db_admin_controller
 from app.controller import funds as funds_controller
 from app.controller import history as history_controller
+from app.controller import market as market_controller
 from app.controller import service_control as service_control_controller
 from app.controller import stocks as stocks_controller
 from app.controller import vip_admin as vip_admin_controller
@@ -157,6 +158,8 @@ def create_app() -> FastAPI:
     app.include_router(stocks_controller.router)
     app.include_router(history_controller.router)
     app.include_router(funds_controller.router)
+    # 大盘数据是公开只读行情，两个端口都挂
+    app.include_router(market_controller.router)
 
     _mount_frontend(app, access_mode)
 

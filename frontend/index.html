@@ -140,6 +140,7 @@
     <nav class="mobile-nav" id="mobileNav" aria-label="移动端子视图切换">
       <div class="mobile-nav-group" id="mobileStockNav">
         <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">股价 / PE / PB</button>
+        <button class="menu-item" data-view="market">大盘数据</button>
         <button class="menu-item" data-view="finance">财报数据</button>
         <button class="menu-item" data-view="dividend">股息率 / 利差</button>
         <button class="menu-item" data-view="peer-compare">同业对比</button>
@@ -158,6 +159,9 @@
           <p class="menu-title">股票</p>
           <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">
             <span class="menu-dot"></span>股价 / PE / PB 绘图
+          </button>
+          <button class="menu-item" data-view="market" title="主要指数当日行情与走势">
+            <span class="menu-dot"></span>大盘数据
           </button>
           <button class="menu-item" data-view="finance" title="财务报表关键指标与趋势">
             <span class="menu-dot"></span>财报数据
@@ -271,6 +275,46 @@
         <footer class="disclaimer" id="disclaimer">
           数据仅供参考，不构成投资建议。行情可能延迟。
         </footer>
+        </section>
+
+        <!-- ==================== 大盘数据 ==================== -->
+        <section class="view" id="viewMarket" hidden>
+          <section class="card market-panel">
+            <div class="market-head">
+              <div>
+                <h2 class="market-title">大盘数据</h2>
+                <p class="market-sub" id="marketAsOf">正在获取…</p>
+              </div>
+              <div class="market-actions">
+                <span class="market-summary" id="marketSummary"></span>
+                <button class="chip" id="marketRefresh" type="button">刷新</button>
+              </div>
+            </div>
+
+            <div class="market-grid" id="marketGrid" aria-label="主要指数当日行情"></div>
+
+            <p class="market-warning" id="marketWarning" hidden></p>
+          </section>
+
+          <section class="card market-chart-panel">
+            <div class="market-chart-head">
+              <h3 class="market-selected" id="marketSelected">上证指数</h3>
+              <div class="market-days" id="marketDays" role="group" aria-label="日线区间">
+                <button class="chip" data-market-days="20" type="button">20 日</button>
+                <button class="chip is-active" data-market-days="60" type="button">60 日</button>
+                <button class="chip" data-market-days="120" type="button">120 日</button>
+              </div>
+            </div>
+
+            <p class="market-caption" id="marketIntradayCaption">当日分时</p>
+            <div class="market-chart market-chart-intraday" id="marketIntraday"></div>
+
+            <p class="market-caption" id="marketDailyCaption">近 60 日走势</p>
+            <div class="market-chart market-chart-daily" id="marketDaily"></div>
+            <p class="market-empty" id="marketDailyEmpty" hidden>日线数据暂不可用，当日快照与分时不受影响。</p>
+          </section>
+
+          <p class="market-disclaimer" id="marketDisclaimer"></p>
         </section>
 
         <!-- ============ 视图二：同业对比 ============ -->
