@@ -2354,6 +2354,49 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 ---
 
+## 21. 修复类型检查失效：注解被隔断导致的 22 处假错（2026-11-27）
+
+### 21.1 问题
+
+`npm run typecheck` 报 22 处错误，13 处为 `never` 相关
+（`Property 'x' does not exist on type 'never'`、`Type 'UserItem[]' is not assignable to 'never[]'`），
+9 处为回调参数 `TS7006`。功能不受影响，但类型保护实际已失效。
+
+### 21.2 根因
+
+`ccff245` 加数据库连接面板时，在 `/** @type {AdminState} */` 与 `var state` 之间插入了
+`DbConfig` 的 typedef 注释块。JSDoc 注解要求紧贴声明，被隔断后 TypeScript **静默忽略**
+该注解（不报"注解无主"），`state` 退回无注解推断：`user → null`、`users → never[]`。
+
+同一时期 `AdminState` typedef 也缺了 `dbConfig` / `backup` / `backupRecords` 三个字段——
+只是在注解失效期间没暴露出来。
+
+### 21.3 修复
+
+| 项 | 改动 |
+|---|---|
+| 注解位置 | `@type {AdminState}` 移到 `var state` 正上方，并在注释里写明"不可隔断"的原因 |
+| typedef 补全 | `AdminState` 增加 `dbConfig`、`backup`、`backupRecords` |
+| 回调参数 | `setBackupMsg` / `fmtSize` / `fetchBackupBlob` / `downloadBackup` / `restoreBackup` / `saveJsonFile` 及 4 处 `find`/`filter`/`forEach` 回调补注解 |
+| 防回归 | 新增 `frontend/tests/type-annotations.test.js`（3 条）：注解不得被下一段注释隔断、`AdminState` 必须紧贴 `var state`、state 字面量字段必须全部在 typedef 里 |
+| 命令入口 | `package.json` 增加 `npm run check`（= typecheck + test） |
+
+### 21.4 验证
+
+- `tsc -p jsconfig.json`：**22 error → 0 error**
+- 前端 `node --test`：**233 passed / 0 failed**（原 230 + 新增 3 条守卫）
+- 后端未改动，626 passed 不受影响
+
+### 21.5 给其他开发者的提醒
+
+1. `frontend/package.json` 不含 typescript，`npm run typecheck` 依赖 PATH 上的全局 `tsc`。
+   新机器先确认 `tsc --version`（验证用 5.6.3），否则这条检查会被静默跳过。
+2. 提交前跑 `npm run check`，不要只跑 `npm test`——本项目的运行时测试无法覆盖类型层。
+3. 看到 `never[]` / `does not exist on type 'never'` 时，先查注解是否失效，
+   不要直接改业务代码：这类假错会让人误以为数据结构错了。
+
+---
+
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
 
 

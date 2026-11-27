@@ -644,3 +644,55 @@ URL 编码的密码（`Root%40Mysql2026`）可逆，和明文没区别。改用 
 
 **教训**：涉及"密钥 + 配置文件 + 换机"的功能，必须把"哪个密钥在什么时候生效"画成时序再写代码，
 并至少用一个"目标机 key 不同"的用例覆盖，同机自测永远发现不了。
+
+### 23. JSDoc 类型注解被注释块隔断：tsc 不报错，整块状态却退回 any（2026-11-27）
+
+**现象**：`npm run typecheck` 报 22 处错误，其中 13 条形如
+`Property 'displayName' does not exist on type 'never'`、
+`Type 'UserItem[]' is not assignable to type 'never[]'`，
+全部集中在 `assets/admin.js` 里对 `state` 的读写上。
+
+**根因**：`ccff245` 加数据库连接面板时，在 `/** @type {AdminState} */` 与 `var state`
+之间插入了 `DbConfig` 的 typedef 注释块：
+
+```js
+/** @type {AdminState} */     // 注解后面不是声明，而是另一段注释
+/**
+ * @typedef {object} DbConfig
+ * ...
+ */
+var state = { ... };          // 真正需要注解的声明
+```
+
+TypeScript 的规则是"JSDoc 注解必须紧贴声明"。中间夹了别的东西时，它**不会报"注解无主"，
+而是静默忽略**，`state` 退回无注解推断：`user: null` → `null`，`users: []` → `never[]`。
+于是所有 `state.users.find(...)` 都拿到 `never`，连带报一串假错。
+
+**为什么另一台机器"没事"**：
+
+1. `frontend/package.json` 没有 typescript 依赖，`npm run typecheck` 用的是 PATH 里的全局 `tsc`。
+   没装就是 `command not found`，提交时只跑 `pytest` / `node --test` 就漏过去了。
+2. 这类错误只影响静态检查，页面运行时完全正常（浏览器里把管理端各面板点一遍全通）。
+   **"看起来没事"不等于"检查通过"**。
+
+**修法**（四处，缺一不可）：
+
+1. 把 `@type` 注解移到 `var state` 正上方，中间不留任何注释；
+2. 补齐 typedef 缺失字段（`dbConfig` / `backup` / `backupRecords`）——注解一旦生效，
+   多余属性会立刻以 TS2353 暴露，这是好事，说明检查真的在工作；
+3. 给推断不出的回调参数补注解（`find` / `filter` / `forEach` 的匿名函数参数常见）；
+4. 加源码守卫测试 `tests/type-annotations.test.js`：即使不装 TypeScript，
+   `npm test` 也能发现"注解被下一段注释隔断"和"state 新增字段没补 typedef"。
+
+**检测方法**（提交前必跑，任一不过就不要提交）：
+
+```bash
+cd frontend
+npm run check      # = tsc -p jsconfig.json && node --test
+```
+
+**教训**：JSDoc 断言是"就近附着"语义，没有编译期绑定。任何在注解与声明之间的插入
+（新增 typedef、搬注释、加一行说明）都可能让它失效，而失败方式是**静默的**——
+表现成一堆看似莫名其妙的 `never` 错误。看到 `never[]` 或
+`Property ... does not exist on type 'never'` 时，第一反应应该是
+"注解是不是没挂上"，而不是去改业务代码。

@@ -150,6 +150,9 @@ const TOKEN_KEY = "affin.adminToken";
  * @property {boolean} vipEditing 是否正在编辑 VIP 配额/模型
  * @property {number} vipEditId 正在编辑的 VIP id
  * @property {VipModelItem[]} vipCatalog 模型范围目录
+ * @property {DbConfig|null} dbConfig 数据库连接面板的当前配置
+ * @property {any} backup 自动备份设置（含 nextRunAt 等派生字段）
+ * @property {any[]} backupRecords 备份执行记录
  */
 
 /**
@@ -163,7 +166,6 @@ const TOKEN_KEY = "affin.adminToken";
  * @property {string[]} remote 最近一次拉取到的远端模型名
  */
 
-/** @type {AdminState} */
 /**
  * 数据库连接配置（对应 db_admin.DbConfigRequest / describe 返回体）。
  * @typedef {object} DbConfig
@@ -177,6 +179,16 @@ const TOKEN_KEY = "affin.adminToken";
  * @property {boolean} restartRequired
  */
 
+/**
+ * 管理页面全局状态。
+ *
+ * 注意：下面这条类型注解必须**紧贴** var state 声明，中间不能再插入任何
+ * 注释块或 typedef——否则 TypeScript 会认为注解没有附着到声明上而直接忽略，
+ * state 退回无注解推断（user → null、users → never[]），
+ * 一次性产生十余条 TS2339 / TS2322 假错。
+ * 详见 PITFALLS.md「JSDoc 注解被隔断导致类型检查失效」。
+ * @type {AdminState}
+ */
 var state = {
   token: sessionStorage.getItem(TOKEN_KEY) || "",
   user: null,
@@ -390,7 +402,7 @@ function handleUserClick(e) {
   var pwd = t.getAttribute("data-user-pwd");
   var del = t.getAttribute("data-user-del");
   if (toggle) {
-    var u = state.users.find(function (x) { return String(x.id) === toggle; });
+    var u = state.users.find(function (/** @type {UserItem} */ x) { return String(x.id) === toggle; });
     if (u) patchUser(Number(toggle), { enabled: !u.enabled });
   } else if (pwd) {
     var next = window.prompt("新密码（至少 8 位）：", "");
@@ -512,7 +524,7 @@ function loadVipUsers(silent) {
 
 /** @param {string|number} id VIP 用户 id @returns {VipUserItem|undefined} */
 function findVip(id) {
-  return state.vipUsers.find(function (x) { return String(x.id) === String(id); });
+  return state.vipUsers.find(function (/** @type {VipUserItem} */ x) { return String(x.id) === String(id); });
 }
 
 function createVip() {
@@ -1315,6 +1327,11 @@ function backupPayload() {
   };
 }
 
+/**
+ * 在备份面板显示一条操作提示。
+ * @param {string} text 提示文本
+ * @param {boolean} ok true=成功样式，false=失败样式
+ */
 function setBackupMsg(text, ok) {
   var msg = el("backupMsg");
   msg.hidden = false;
@@ -1352,6 +1369,11 @@ function runBackup() {
   });
 }
 
+/**
+ * 把字节数格式化成人类可读的大小。
+ * @param {number|string|null|undefined} bytes 字节数
+ * @returns {string} 形如 "1.2 MB" / "860.0 KB" / "512 B"
+ */
 function fmtSize(bytes) {
   var n = Number(bytes || 0);
   if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
@@ -1367,7 +1389,7 @@ function loadBackupRecords() {
     if (!state.backupRecords.length) {
       html += '<tr><td colspan="7">暂无备份记录</td></tr>';
     }
-    state.backupRecords.forEach(function (r) {
+    state.backupRecords.forEach(function (/** @type {any} */ r) {
       var size = fmtSize(r.sizeBytes);
       var canDownload = r.targetType === "local" && r.status === "ok";
       html += "<tr><td>" + esc(String(r.createdAt).replace("T", " ").slice(0, 19)) + "</td>"
@@ -1394,7 +1416,11 @@ function loadBackupRecords() {
   }).catch(function (err) { setError("adminPanelError", err.message); });
 }
 
-/** 带令牌取文件（普通 <a> 不会带 Authorization）。 */
+/**
+ * 带令牌取回备份文件（普通 <a> 不会带 Authorization）。
+ * @param {number} recordId 备份记录 id
+ * @returns {Promise<Blob>} 备份包内容
+ */
 function fetchBackupBlob(recordId) {
   return fetch(API + "/admin/backup/download/" + recordId, {
     headers: { Authorization: "Bearer " + state.token }
@@ -1404,8 +1430,9 @@ function fetchBackupBlob(recordId) {
   });
 }
 
+/** @param {number} recordId 备份记录 id */
 function downloadBackup(recordId) {
-  var record = (state.backupRecords || []).filter(function (r) { return r.id === recordId; })[0];
+  var record = (state.backupRecords || []).filter(function (/** @type {any} */ r) { return r.id === recordId; })[0];
   fetchBackupBlob(recordId).then(function (blob) {
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -1417,6 +1444,7 @@ function downloadBackup(recordId) {
   }).catch(function (err) { setBackupMsg("❌ " + err.message, false); });
 }
 
+/** @param {number} recordId 备份记录 id */
 function restoreBackup(recordId) {
   if (!window.confirm("将用该备份包覆盖本机的账号、权限、模型与配置，且需重启服务生效。确定继续？")) return;
   setBackupMsg("读取备份包…", true);
@@ -1439,7 +1467,11 @@ function restoreBackup(recordId) {
   }).catch(function (err) { setBackupMsg("❌ " + err.message, false); });
 }
 
-/** 触发浏览器下载 JSON */
+/**
+ * 触发浏览器下载 JSON 文件。
+ * @param {string} name 文件名
+ * @param {unknown} data 要序列化的内容
+ */
 function saveJsonFile(name, data) {
   var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   var a = document.createElement("a");
@@ -1498,7 +1530,7 @@ function previewConfig() {
     var html = "<p>将导入 " + data.settingsCount + " 项运行参数；数据库："
       + esc(data.database.urlHint || data.database.backend || "-") + "</p>"
       + '<table class="admin-table"><thead><tr><th>表</th><th>文件内</th><th>当前</th></tr></thead><tbody>';
-    data.tables.forEach(function (t) {
+    data.tables.forEach(function (/** @type {{table: string, incoming: number, existing: number}} */ t) {
       html += "<tr><td>" + esc(t.table) + "</td><td>" + t.incoming + "</td><td>" + t.existing + "</td></tr>";
     });
     html += "</tbody></table>";

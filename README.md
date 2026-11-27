@@ -7,7 +7,7 @@
 ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-D71F00)
 ![Frontend](https://img.shields.io/badge/前端-原生%20ES%20Module%20·%20零构建-blue)
 ![Database](https://img.shields.io/badge/数据库-SQLite%20%7C%20MySQL%20%7C%20PostgreSQL-4479A1)
-![Tests](https://img.shields.io/badge/测试-后端%20626%20·%20前端%20230-brightgreen)
+![Tests](https://img.shields.io/badge/测试-后端%20626%20·%20前端%20233-brightgreen)
 
 ---
 
@@ -166,7 +166,7 @@
 | 数据库 | SQLite（默认）/ MySQL / PostgreSQL | 单机零依赖起步；需要多人共用时切服务端库，迁移脚本自动转译方言 |
 | 前端 | 原生 ES Module + ECharts 5 | 无 `node_modules`、无打包步骤，改一行刷新即生效 |
 | 类型检查 | `tsc --checkJs` 严格模式 | 纯 JS 也享受类型安全（`strict` + `noUncheckedIndexedAccess`） |
-| 测试 | pytest + pytest-xdist / `node:test` | 后端 626 项、前端 230 项 |
+| 测试 | pytest + pytest-xdist / `node:test` | 后端 626 项、前端 233 项 |
 
 ### 关键设计
 
@@ -389,13 +389,16 @@ cd backend
 cd frontend
 npm test          # node:test
 npm run typecheck # tsc --checkJs 严格模式，需 0 error
+npm run check     # 两者一起跑，提交前用它
 ```
 
-当前规模：**230 项通过**。
+当前规模：**233 项通过**，`tsc` 严格检查 **0 error**。
 
 > 类型检查是项目的硬门槛：不允许用 `@ts-nocheck` 或放宽 `checkJs` 绕过，新增 JS 模块必须补 JSDoc 注解；纯类型文件（`assets/*/types.js`）末尾要有 `export {}` 才会被当作模块。
 >
-> **现状（2026-11-27）**：`npm run typecheck` 报 **22 处 error**，全部集中在 `assets/admin.js` 的备份面板代码（新增回调参数缺注解，TS7006 / TS2339 / TS2322）。这是上游 `54b5cf8` 引入的遗留项，尚未修复。
+> **提交前请跑 `npm run check`**（= `tsc -p jsconfig.json && node --test`），不要只跑 `npm test`：运行时测试覆盖不到类型层，而 `package.json` 里没有 typescript 依赖，新机器若没装全局 `tsc`，`typecheck` 会被静默跳过。
+>
+> 典型坑见 `PITFALLS.md` 第 23 条：JSDoc 注解与声明之间若插入别的注释块，TypeScript 会**静默忽略**该注解，`state` 退回 `never` 推断，一次冒出十几条看似莫名其妙的错误。`tests/type-annotations.test.js` 已加守卫，不装 TypeScript 也能拦住这类退化。
 
 ### 接口约定
 
