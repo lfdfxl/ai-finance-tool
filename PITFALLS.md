@@ -795,3 +795,25 @@ Linux 脚本一开始只按字符串解析，结果在 Windows 留下的旧 PID 
 **顺带一个坑**：把 `min_length` 之类约束写在 Pydantic DTO 上，FastAPI 会在进业务层前返回 422，
 项目统一异常处理后前端只看到"请求参数不合法"——说不清是哪一项错。
 **长度/强度校验放 service，DTO 只留 `max_length` 防超长**，前端才能拿到具体原因。
+
+### 27. 两个实例同时启动，迁移必须加跨进程锁（2026-11-28）
+
+**现象**：全新部署后 `affin-admin` 启动即退出（`status=3`），日志：
+`sqlite3.OperationalError: ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint`，
+systemd 重启一次后恢复正常。只在**空库 + 两实例同时启动**时复现。
+
+**根因**：8848/public 与 8849/admin 是两个进程，开机时同时跑 `run_migrations()`。
+A 进程刚 `CREATE TABLE data_sources`、唯一约束还没建完，B 进程的
+`INSERT ... ON CONFLICT (name)` 就撞上去了。迁移本身幂等，但同时执行不幂等。
+
+**修法**：`migrations/lock.py` 用文件锁把迁移段串起来
+（POSIX `fcntl.flock` / Windows `msvcrt.locking`），后到进程等前一个跑完，
+再读 `schema_migrations` 直接跳过。锁文件放在 SQLite 库旁（`affin.db.migrate.lock`）或
+系统临时目录（远端库按连接串哈希命名）。
+
+**验证**：单测用两个 `python -c` 子进程同时迁移空库，两个都退出 0、
+`schema_migrations` 恰好 18 条；服务器上删库后 `systemctl start` 两实例同时拉起，
+两个都 active、日志无 startup failed。
+
+**教训**：任何"启动时自动建表/写种子"的服务，只要允许多实例（双端口、多 worker、多副本），
+就必须考虑并发启动；幂等不等于并发安全。

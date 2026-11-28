@@ -2648,6 +2648,10 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 **已知限制**：忘记密码没有自助找回，需手工重置（后续可加"重置管理员"命令）。
 
+**部署侧修复**：空库 + public/admin 同时启动时，两个进程并发跑迁移会撞
+`ON CONFLICT ... does not match any UNIQUE constraint`（admin 首启崩溃、靠 systemd 重启恢复）。
+新增 `migrations/lock.py` 跨进程文件锁串行化迁移，已验证两进程同时启动均正常。
+
 ---
 
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。

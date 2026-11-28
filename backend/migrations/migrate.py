@@ -24,6 +24,7 @@ from sqlalchemy import Engine, text
 
 from app.config import get_settings
 from app.db.session import build_engine
+from migrations.lock import migration_lock
 
 logger = logging.getLogger("migrations")
 
@@ -212,31 +213,33 @@ def run_migrations(database_url: str | None = None, status_only: bool = False) -
     engine = build_engine(settings)
 
     try:
-        files = _iter_migration_files()
-        if not settings.database_url.startswith("sqlite"):
+        # public / admin 两个进程可能同时启动：串行化迁移，避免空库上并发建表打架
+        with migration_lock(settings):
+            files = _iter_migration_files()
+            if not settings.database_url.startswith("sqlite"):
+                if status_only:
+                    print(f"[非 SQLite] {settings.masked_database_url}：ORM 建表 + 种子初始化")
+                    return 0
+                return _init_non_sqlite(engine)
+
+            applied = _applied_versions(engine)
+
             if status_only:
-                print(f"[非 SQLite] {settings.masked_database_url}：ORM 建表 + 种子初始化")
+                for path in files:
+                    mark = "已应用" if path.stem in applied else "待应用"
+                    print(f"[{mark}] {path.name}")
                 return 0
-            return _init_non_sqlite(engine)
 
-        applied = _applied_versions(engine)
-
-        if status_only:
+            count = 0
             for path in files:
-                mark = "已应用" if path.stem in applied else "待应用"
-                print(f"[{mark}] {path.name}")
-            return 0
-
-        count = 0
-        for path in files:
-            if path.stem in applied:
-                logger.debug("跳过已应用迁移 %s", path.name)
-                continue
-            _apply(engine, path)
-            count += 1
-        if count == 0:
-            logger.info("数据库已是最新，无需迁移")
-        return count
+                if path.stem in applied:
+                    logger.debug("跳过已应用迁移 %s", path.name)
+                    continue
+                _apply(engine, path)
+                count += 1
+            if count == 0:
+                logger.info("数据库已是最新，无需迁移")
+            return count
     finally:
         # 迁移用的引擎是一次性的：不释放会一直占着远端库连接，
         # 切换到 MySQL/PG 时还可能阻塞 DROP DATABASE / 主库维护。
