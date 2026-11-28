@@ -153,6 +153,7 @@ const TOKEN_KEY = "affin.adminToken";
  * @property {DbConfig|null} dbConfig 数据库连接面板的当前配置
  * @property {any} backup 自动备份设置（含 nextRunAt 等派生字段）
  * @property {any[]} backupRecords 备份执行记录
+ * @property {object|null} setup 初始化状态
  */
 
 /**
@@ -205,7 +206,9 @@ var state = {
   /** @type {any} 自动备份配置（含 nextRunAt 等派生字段） */
   backup: null,
   /** @type {any[]} 备份历史 */
-  backupRecords: []
+  backupRecords: [],
+  /** @type {{initialized:boolean,userCount:number,defaultUsername:string}|null} */
+  setup: null
 };
 
 /**
@@ -324,6 +327,14 @@ function setError(id, msg) {
 }
 
 // ------------------------------------------------------------------ 登录态
+/** 隐藏所有顶层视图（登录 / 初始化 / 初始化完成 / 后台）。 */
+function hideAllViews() {
+  el("loginView").hidden = true;
+  el("adminView").hidden = true;
+  el("setupView").hidden = true;
+  el("setupDoneView").hidden = true;
+}
+
 /** 清掉本地令牌与当前用户（不负责切页面）。 */
 function clearAuth() {
   state.token = "";
@@ -332,19 +343,81 @@ function clearAuth() {
 }
 
 function showLogin() {
+  hideAllViews();
   el("loginView").hidden = false;
-  el("adminView").hidden = true;
   setError("loginError", "");
   state.user = null;
   var u = el("adminUser");
   if (u) u.focus();
 }
 function showAdmin() {
-  el("loginView").hidden = true;
+  hideAllViews();
   el("adminView").hidden = false;
   var u = state.user;
   var name = u ? (u.displayName ? u.displayName : u.username) : "";
   el("adminIdentity").textContent = "当前登录：" + name + "（管理员）";
+}
+
+/** 首次运行：显示初始化引导。 */
+function showSetup() {
+  hideAllViews();
+  el("setupView").hidden = false;
+  setError("setupError", "");
+  var user = input("setupUser");
+  if (!user.value) user.value = (state.setup && state.setup.defaultUsername) || "admin";
+  var pwd = input("setupPassword");
+  if (pwd) pwd.focus();
+}
+
+/** 初始化成功：先强调保存，再由管理员点按钮进入后台。 */
+function showSetupDone(username) {
+  hideAllViews();
+  el("setupDoneView").hidden = false;
+  el("setupDoneUser").textContent = username;
+}
+
+function submitSetup() {
+  var username = field("setupUser").value.trim();
+  var displayName = field("setupDisplay").value.trim();
+  var password = field("setupPassword").value;
+  var confirm = field("setupConfirm").value;
+  var box = el("setupError");
+
+  function fail(message) {
+    box.textContent = message;
+    box.hidden = false;
+  }
+  box.hidden = true;
+
+  if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) {
+    return fail("账号需 3-32 位，只能包含字母、数字、下划线、点或短横线");
+  }
+  if (password.length < 8) return fail("密码至少 8 位");
+  if (password !== confirm) return fail("两次输入的密码不一致");
+
+  var submit = button("setupSubmit");
+  submit.disabled = true;
+  request("/setup/admin", {
+    method: "POST",
+    skipAuth: true,
+    body: {
+      username: username,
+      password: password,
+      confirmPassword: confirm,
+      displayName: displayName
+    }
+  }).then(function (data) {
+    submit.disabled = false;
+    state.token = data.token;
+    sessionStorage.setItem(TOKEN_KEY, data.token);
+    state.user = data.user;
+    input("setupPassword").value = "";
+    input("setupConfirm").value = "";
+    showSetupDone(data.user.username);
+  }).catch(function (err) {
+    submit.disabled = false;
+    fail(err.message || "创建失败，请重试");
+  });
 }
 
 function submitLogin() {
@@ -1608,6 +1681,11 @@ function importConfig() {
 
 function bind() {
   el("loginForm").addEventListener("submit", function (e) { e.preventDefault(); submitLogin(); });
+  el("setupForm").addEventListener("submit", function (e) { e.preventDefault(); submitSetup(); });
+  el("setupEnter").addEventListener("click", function () {
+    showAdmin();
+    switchTab(state.tab);
+  });
   el("adminLogout").addEventListener("click", logout);
   Array.from(el("adminView").querySelectorAll("[data-admin-tab]")).forEach(function (b) {
     b.addEventListener("click", function () {
@@ -1691,7 +1769,17 @@ function bind() {
 
 export function initAdmin() {
   bind();
-  if (state.token) {
+  // 先问系统有没有账号：没有则进初始化引导（不依赖 .env 里的随机密码）
+  request("/setup/status", { skipAuth: true }).then(function (status) {
+    state.setup = status;
+    if (!status.initialized) {
+      showSetup();
+      return;
+    }
+    if (!state.token) {
+      showLogin();
+      return;
+    }
     // 已有令牌：先静默校验。旧令牌可能来自本机开发实例（同源不同服务端），
     // 校验失败只清理、不提示，避免一进页面就显示"登录已过期"。
     request("/auth/me", { silent: true }).then(function (me) {
@@ -1699,9 +1787,10 @@ export function initAdmin() {
       showAdmin();
       switchTab(state.tab);
     }).catch(function () { showLogin(); });
-  } else {
+  }).catch(function () {
+    // 状态接口异常时退回登录页，至少不会卡在空白
     showLogin();
-  }
+  });
 }
 
 // 自启动：app.js 有 init() 自调用，管理页同样必须自己调用，

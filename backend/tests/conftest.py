@@ -175,6 +175,8 @@ def make_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             # 测试客户端默认按管理端口构造，保证管理路由被挂载；
             # 需要验证普通端口隔离的用例可用 ACCESS_MODE=public 覆盖。
             "ACCESS_MODE": "admin",
+            # 绝大多数用例依赖"已有管理员可登录"；初始化引导另有专门用例关闭它。
+            "AUTO_CREATE_ADMIN": "true",
         }
         env.update({k.upper(): str(v) for k, v in overrides.items()})
         for key, value in env.items():

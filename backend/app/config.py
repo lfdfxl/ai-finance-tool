@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     auth_secret_key: str = Field(default="dev-only-change-me")
     admin_username: str = Field(default="admin")
     admin_initial_password: str = Field(default="Admin@123456")
+    # 首次运行是否自动建管理员。默认 False：改为打开管理页由管理员自己设置账号密码
+    # （setup 引导页），避免部署脚本生成的随机密码没人知道。
+    # 无人值守部署（CI/容器）可设 AUTO_CREATE_ADMIN=true 保留旧的自动创建行为。
+    auto_create_admin: bool = Field(default=False)
     # 双端口隔离：public=8848 普通用户只读页，admin=8849 管理页。
     # 由启动脚本按实例注入 ACCESS_MODE；应用据此拦截管理接口、选择首页。
     access_mode: str = Field(default="public")

@@ -34,6 +34,7 @@ from app.controller import funds as funds_controller
 from app.controller import history as history_controller
 from app.controller import market as market_controller
 from app.controller import service_control as service_control_controller
+from app.controller import setup_admin as setup_admin_controller
 from app.controller import stocks as stocks_controller
 from app.controller import vip_admin as vip_admin_controller
 from app.controller import vip_public as vip_public_controller
@@ -68,9 +69,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("数据库迁移完成 applied=%d", applied)
 
     app.state.container = Container(settings)
-    # 初始管理员：密码来自 .env，幂等创建；普通用户不需要登录即可看展示页
-    with app.state.container.db.session() as session:
-        app.state.container.access_service.ensure_bootstrap_admin(session)
+    # 初始管理员：
+    #   默认不自动创建 —— 首次打开管理页会进入「初始化」引导，由管理员自己设置账号密码；
+    #   AUTO_CREATE_ADMIN=true 时保留旧行为（用 .env 的 ADMIN_INITIAL_PASSWORD 建号），
+    #   供不方便开浏览器的无人值守部署使用。
+    if settings.auto_create_admin:
+        with app.state.container.db.session() as session:
+            app.state.container.access_service.ensure_bootstrap_admin(session)
+        logger.info("已按 AUTO_CREATE_ADMIN=true 初始化管理员 %s", settings.admin_username)
+    else:
+        logger.info("未自动创建管理员：首次打开 8849 将进入初始化引导")
 
     # 自动备份只在管理端口跑：两个进程都跑会重复备份、互相覆盖记录
     scheduler = None
@@ -148,6 +156,7 @@ def create_app() -> FastAPI:
     # 管理接口整组只挂载到管理端口；普通端口 8848 上这些路径根本不存在（404），
     # 从路由层面杜绝越权，而不是仅靠前端隐藏或令牌判断。
     if access_mode == "admin":
+        app.include_router(setup_admin_controller.router)
         app.include_router(access_controller.router)
         app.include_router(vip_admin_controller.router)
         app.include_router(ai_admin_controller.router)

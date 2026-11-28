@@ -257,3 +257,20 @@
 /* 注意：本项目 --up 是红（涨）、--down 是绿（跌），语义按颜色用 */
 .admin-live-hint.is-ok { color: var(--down); }
 .admin-live-hint.is-bad { color: var(--up); }
+
+/* ---- 首次初始化引导 ---- */
+.admin-setup-account {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  color: var(--text);
+}
+.admin-setup-account strong { font-weight: 600; }
+.admin-setup-remind {
+  margin: 0 0 18px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+}
