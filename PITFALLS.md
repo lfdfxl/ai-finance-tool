@@ -736,3 +736,27 @@ Linux 脚本一开始只按字符串解析，结果在 Windows 留下的旧 PID 
 
 **另外一条不是坑但容易忽略**：端口"有监听"不等于"本服务健康"。
 判断健康必须要求响应体里 `code=OK`，只看 HTTP 200 会把别人的服务误判成自己的。
+
+### 23. systemd 单元里的路径不要加引号（2026-11-28）
+
+**现象**：`install-systemd.sh` 装完，`systemctl status` 显示
+`Loaded: bad-setting (Reason: Unit affin-public.service has a bad unit file setting.)`，
+日志明说 `WorkingDirectory= path is not absolute: "/opt/ai-finance-tool/backend"`。
+
+**根因**：模板写成了 `WorkingDirectory="@APP_ROOT@/backend"`。systemd 的 `WorkingDirectory=`
+不支持引号——引号会被当成路径的一部分，于是"不是绝对路径"。`ExecStart=` 虽能容忍引号，
+但同一份模板两种写法容易混，统一去掉。
+
+**修法**：模板里所有路径类指令都不加引号（`WorkingDirectory=`、`ExecStart=`、`Environment=` 的路径值）；
+唯一需要引号的是含空格的值，而部署路径本来就不该带空格。
+
+**教训**：部署脚本"装完说 OK"不等于服务能起来——`install-systemd.sh` 只检查了文件写入，
+没校验 unit 是否 `Loaded`。上线前务必 `systemctl is-active` + `ss -lntp` 双确认。
+
+### 24. 云服务器排障顺序：进程 → 系统防火墙 → 安全组；SSH 端口未必是 22
+
+**顺序**：`ss -lntp` 看有没有监听 → `ufw status` / `firewall-cmd` 看本机策略 →
+云控制台安全组。只查前两层会误判成"代码没起来"。
+
+**SSH 端口**：不要把 22 写死。本次百度云实例 sshd 监听 **12200**，写成
+`ssh -L 8849:... root@IP` 会直接连不上。先 `ss -lntp | grep sshd` 确认，再给带 `-p` 的命令。

@@ -319,6 +319,27 @@ sudo systemctl restart affin-public affin-admin
 journalctl -u affin-public -f
 ```
 
+### 公网只放行 8848，8849 留在回环
+
+默认两个实例都绑 `127.0.0.1`。要让普通用户页可公网访问，只给 public 加一个 drop-in，
+把绑定地址改成 `0.0.0.0`，**不要**给 admin 加同样的配置：
+
+```bash
+sudo mkdir -p /etc/systemd/system/affin-public.service.d
+printf '[Service]\nEnvironment=AFFIN_HOST=0.0.0.0\n' \
+  | sudo tee /etc/systemd/system/affin-public.service.d/bind.conf
+sudo systemctl daemon-reload && sudo systemctl restart affin-public
+ss -lntp | grep -E ':8848|:8849'   # 期望：8848=0.0.0.0，8849=127.0.0.1
+```
+
+云服务器还要在**安全组**只放行 8848（SSH 端口按实际放行）。管理后台通过 SSH 隧道访问，
+注意把端口换成你自己服务器的 SSH 端口（不是所有机器都用 22，例如百度云/腾讯云常改）：
+
+```bash
+ssh -p 12200 -L 8849:127.0.0.1:8849 root@<服务器IP>   # -p 换成实际 SSH 端口
+# 保持该终端不关，然后浏览器打开 http://127.0.0.1:8849/
+```
+
 关键配置：`Restart=always` + `RestartSec=3`（崩溃自动拉起）、`KillSignal=SIGTERM`
 （走 uvicorn 优雅关闭）、`StartLimitBurst=10/120s`（崩溃循环保护）、
 `KillMode=mixed`（避免子进程收不到信号拖到超时）。

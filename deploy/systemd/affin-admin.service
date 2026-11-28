@@ -22,11 +22,11 @@ StartLimitBurst=10
 Type=simple
 User=@RUN_USER@
 Group=@RUN_GROUP@
-WorkingDirectory="@APP_ROOT@/backend"
+WorkingDirectory=@APP_ROOT@/backend
 Environment=PYTHONUNBUFFERED=1
 Environment=ACCESS_MODE=admin
 Environment=PYTHONPATH=@APP_ROOT@/backend
-ExecStart="@APP_ROOT@/scripts/serve.sh" --instance admin
+ExecStart=@APP_ROOT@/scripts/serve.sh --instance admin
 
 Restart=always
 RestartSec=3

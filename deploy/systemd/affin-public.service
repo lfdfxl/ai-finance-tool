@@ -24,11 +24,11 @@ StartLimitBurst=10
 Type=simple
 User=@RUN_USER@
 Group=@RUN_GROUP@
-WorkingDirectory="@APP_ROOT@/backend"
+WorkingDirectory=@APP_ROOT@/backend
 Environment=PYTHONUNBUFFERED=1
 Environment=ACCESS_MODE=public
 Environment=PYTHONPATH=@APP_ROOT@/backend
-ExecStart="@APP_ROOT@/scripts/serve.sh" --instance public
+ExecStart=@APP_ROOT@/scripts/serve.sh --instance public
 
 # 异常退出自动拉起；正常 stop 不会触发（Restart 只对非 0 退出与信号生效）
 Restart=always
