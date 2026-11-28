@@ -77,7 +77,17 @@ export function buildIntradayOption(intraday) {
   return {
     animation: false,
     textStyle: { fontFamily: FONT },
-    grid: { left: 64, right: 22, top: 18, bottom: 34 },
+    grid: { left: 64, right: 22, top: 34, bottom: 34 },
+    legend: {
+      // 两条线一条是实时点位、一条是当日成交均价，必须给图例，
+      // 否则用户只看到"蓝线 + 橙虚线"根本分不清含义
+      top: 0,
+      left: 0,
+      itemWidth: 16,
+      itemHeight: 8,
+      itemGap: 14,
+      textStyle: { color: UI_COLOR.text2, fontSize: 11 }
+    },
     tooltip: {
       trigger: "axis",
       backgroundColor: UI_COLOR.tooltipBg,
@@ -95,8 +105,8 @@ export function buildIntradayOption(intraday) {
             : null;
         return [
           "<b>" + point.time + "</b>",
-          "点位：" + fmt(point.price),
-          "均价：" + fmt(point.avgPrice),
+          "指数：" + fmt(point.price),
+          "当日均价：" + fmt(point.avgPrice),
           "涨跌：" + (pct === null ? "—" : (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%")
         ].join("<br/>");
       }
@@ -130,7 +140,7 @@ export function buildIntradayOption(intraday) {
     },
     series: [
       {
-        name: "点位",
+        name: "指数",
         type: "line",
         data: prices,
         showSymbol: false,
@@ -163,7 +173,7 @@ export function buildIntradayOption(intraday) {
             : undefined
       },
       {
-        name: "均价",
+        name: "当日均价",
         type: "line",
         data: averages,
         showSymbol: false,
@@ -191,6 +201,15 @@ export function buildDailyOption(daily) {
     animation: false,
     textStyle: { fontFamily: FONT },
     axisPointer: { link: [{ xAxisIndex: "all" }], label: { backgroundColor: "#5b6676" } },
+    legend: {
+      // 蜡烛与下方柱子是两个 grid，没有图例时用户不知道下面那条是成交量
+      top: 0,
+      left: 0,
+      itemWidth: 16,
+      itemHeight: 8,
+      itemGap: 14,
+      textStyle: { color: UI_COLOR.text2, fontSize: 11 }
+    },
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "cross" },
@@ -219,7 +238,7 @@ export function buildDailyOption(daily) {
       }
     },
     grid: [
-      { left: 64, right: 22, top: 16, height: "56%" },
+      { left: 64, right: 22, top: 34, height: "52%" },
       { left: 64, right: 22, top: "76%", height: "14%" }
     ],
     xAxis: [
@@ -279,7 +298,7 @@ export function buildDailyOption(daily) {
         }
       },
       {
-        name: "成交量",
+        name: "成交量（亿手）",
         type: "bar",
         data: volumes,
         xAxisIndex: 1,

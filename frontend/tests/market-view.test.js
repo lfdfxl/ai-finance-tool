@@ -202,3 +202,46 @@ test("量能图：x 轴日期与数据点对齐", () => {
     "2026-11-27"
   ]);
 });
+
+test("分时与日线是两张独立卡片：区间按钮只属于日线", () => {
+  const html = readFileSync(join(root, "index.html"), "utf8");
+  const view = html.slice(html.indexOf('id="viewMarket"'));
+  const panels = [...view.matchAll(/<section class="card market-chart-panel">([\s\S]*?)<\/section>/g)]
+    .map((m) => m[1]);
+
+  assert.ok(panels.length >= 2, "大盘图表应有分时、日线两张卡片");
+  const intraday = panels.find((p) => p.includes('id="marketIntraday"'));
+  const daily = panels.find((p) => p.includes('id="marketDaily"'));
+  assert.ok(intraday && daily, "缺少分时或日线卡片");
+
+  assert.ok(!intraday.includes("data-market-days"), "20/60/120 区间按钮不应放在分时卡片里");
+  assert.ok(daily.includes("data-market-days"), "区间按钮应放在日线卡片标题行");
+  assert.ok(daily.includes('id="marketDailyCaption"'), "日线卡片需保留可更新的标题");
+  assert.ok(intraday.includes('id="marketIntradayCaption"'), "分时卡片仍需显示取数日期");
+});
+
+test("分时图有图例：指数与均价都要能认出来", () => {
+  const option = /** @type {any} */ (buildIntradayOption({
+    preClose: 3000,
+    points: [
+      { time: "09:30", price: 3001, avgPrice: 3001 },
+      { time: "09:31", price: 3002, avgPrice: 3001.5 }
+    ]
+  }));
+  assert.ok(option.legend, "分时图缺少图例");
+  const names = /** @type {any[]} */ (option.series).map((s) => s.name);
+  assert.deepEqual(names, ["指数", "当日均价"]);
+});
+
+test("日 K 图有图例：蜡烛与成交量分别标注", () => {
+  const option = /** @type {any} */ (buildDailyOption({
+    days: 2,
+    bars: [
+      { date: "2026-11-26", open: 1, close: 2, low: 0.5, high: 2.5, volume: 3 },
+      { date: "2026-11-27", open: 2, close: 1.5, low: 1, high: 2.2, volume: 4 }
+    ]
+  }));
+  assert.ok(option.legend, "日 K 图缺少图例");
+  const names = /** @type {any[]} */ (option.series).map((s) => s.name);
+  assert.deepEqual(names, ["日K", "成交量（亿手）"]);
+});

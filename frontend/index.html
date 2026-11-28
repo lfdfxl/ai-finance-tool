@@ -23,7 +23,7 @@
       root.setAttribute("data-device", mobile ? "mobile" : "desktop");
     })();
   </script>
-  <link rel="stylesheet" href="/assets/app.css?v=20261125a" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261128b" />
 </head>
 <body>
   <!-- ===================================================================
@@ -299,17 +299,20 @@
           <section class="card market-chart-panel">
             <div class="market-chart-head">
               <h3 class="market-selected" id="marketSelected">上证指数</h3>
+              <span class="market-head-hint" id="marketIntradayCaption">当日分时</span>
+            </div>
+            <div class="market-chart market-chart-intraday" id="marketIntraday"></div>
+          </section>
+
+          <section class="card market-chart-panel">
+            <div class="market-chart-head">
+              <h3 class="market-selected market-daily-title" id="marketDailyCaption">近 60 日走势</h3>
               <div class="market-days" id="marketDays" role="group" aria-label="日线区间">
                 <button class="chip" data-market-days="20" type="button">20 日</button>
                 <button class="chip is-active" data-market-days="60" type="button">60 日</button>
                 <button class="chip" data-market-days="120" type="button">120 日</button>
               </div>
             </div>
-
-            <p class="market-caption" id="marketIntradayCaption">当日分时</p>
-            <div class="market-chart market-chart-intraday" id="marketIntraday"></div>
-
-            <p class="market-caption" id="marketDailyCaption">近 60 日走势</p>
             <div class="market-chart market-chart-daily" id="marketDaily"></div>
             <p class="market-empty" id="marketDailyEmpty" hidden>日线数据暂不可用，当日快照与分时不受影响。</p>
           </section>

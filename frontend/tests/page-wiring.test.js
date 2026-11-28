@@ -79,26 +79,21 @@ test("财报期数提供 4/8/12/16/20/24/28/32 共 8 档，默认 12 期", () =>
 const APP_JS = readFileSync(new URL("../assets/app.js", import.meta.url), "utf8");
 const CSS = readFileSync(new URL("../assets/app.css", import.meta.url), "utf8");
 
-test("搜索历史固定 3 行: 用 grid-template-rows 结构性保证, 不依赖容器宽度", () => {
+test("搜索历史横向排布: 一行放不下再换行", () => {
   const block = CSS.slice(CSS.indexOf(".history-items {"));
   assert.ok(block.length > 0, "缺少 .history-items 样式");
   const body = block.slice(0, 600);
-  assert.ok(
-    /grid-template-rows:\s*repeat\(3,/.test(body),
-    "必须是 3 行 —— 这是本期需求「扩展为 3 行」在样式上的落点"
-  );
-  assert.ok(/grid-auto-flow:\s*column/.test(body), "排满 3 行后向右增列, 而不是继续往下长高");
-  // 不能靠 max-height 假装 3 行(窄屏会变成 2 行或 5 行)
-  assert.ok(!/max-height/.test(body), "不要用 max-height 模拟行数");
-  // 列多了要能横向滚动, 否则第 7 列之后会被裁掉看不见
-  assert.ok(/overflow-x:\s*auto/.test(body), "列超出宽度时必须可横向滚动");
+  assert.ok(/display:\s*flex/.test(body), "历史记录用 flex 布局");
+  assert.ok(/flex-wrap:\s*wrap/.test(body), "优先横向排布, 放不下自动换行");
+  assert.ok(!/grid-template-rows:\s*repeat\(3,/.test(body), "不要再固定 3 行竖向堆叠");
+  assert.ok(!/grid-auto-flow:\s*column/.test(body), "不要再按列填充");
 });
 
-test("搜索历史 24 条: 3 行 x 8 列铺满搜索层", () => {
+test("搜索历史展示条数：够铺开且不超过接口上限", () => {
   const match = APP_JS.match(/HISTORY_DISPLAY\s*=\s*(\d+)/);
   assert.ok(match, "app.js 里应有 HISTORY_DISPLAY 常量");
   const display = Number(match[1]);
-  assert.ok(display >= 24, "3 行 x 8 列需要 24 条, 当前 HISTORY_DISPLAY=" + display);
+  assert.ok(display >= 24, "历史展示条数过少, 当前 HISTORY_DISPLAY=" + display);
   // 接口 SearchHistoryQuery.limit 的上限是 50, 请求超过它会被 422 拒掉
   assert.ok(display <= 50, "请求条数不能超过接口上限 50, 当前=" + display);
 });

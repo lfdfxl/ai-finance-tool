@@ -418,25 +418,16 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 
 .history-label { flex: 0 0 auto; color: var(--text-3); font-size: 12px; padding-top: 5px; }
 
-/* 搜索历史：固定 3 行，横向排满后换列（不用换行），最多铺下 20 条。
-   为什么用 grid + grid-auto-flow:column 而不是 flex-wrap + max-height：
-   后者的"3 行"取决于容器宽度和每个标签的宽度，窄屏会变成 2 行或 5 行；
-   这里的 3 行是结构性的（grid-template-rows 恒为 3 行），条数再多也只是
-   向右增加列，出现横向滚动，绝不会把工具栏撑高。 */
+/* 搜索历史：优先横向铺满一行，放不下再换行。
+   早期用 grid + column flow 强行"3 行"，结果两条记录也竖向堆叠，
+   看起来像列表而不是标签；改为 flex-wrap 后条数少时一行排开，多了自然换行。 */
 .history-items {
   flex: 1;
   min-width: 0;
-  display: grid;
-  grid-template-rows: repeat(3, auto);
-  grid-auto-flow: column;
-  grid-auto-columns: max-content;
-  justify-content: start;
-  align-content: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
   gap: 6px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 2px;
-  scrollbar-width: thin;
 }
 
 .history-empty { color: var(--text-3); font-size: 13px; }
@@ -1410,15 +1401,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .date-range { width: 100%; }
   .date-range .date-input { flex: 1; min-width: 0; }
 
-  /* ---- 搜索历史：手机只留 1 行，横向滑动，不再占 3 行高度 ---- */
+  /* ---- 搜索历史：手机同样横向排列，超出宽度自动换行 ---- */
   .history { flex-direction: column; gap: 6px; }
   .history-label { padding-top: 0; }
-  .history-items {
-    width: 100%;
-    grid-template-rows: auto;
-    grid-auto-flow: column;
-    grid-auto-columns: max-content;
-  }
+  .history-items { width: 100%; flex-wrap: wrap; }
 
   /* ---- 图表：压低高度，让首屏能同时看到图表与关键数字 ---- */
   .chart-box { height: 340px; }
@@ -1631,6 +1617,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .market-selected { margin: 0; font-size: 16px; font-weight: 600; }
 
 .market-days { display: flex; gap: 6px; }
+
+/* 分时标题右侧的轻提示（日期），不要和日线区间按钮挤在一行 */
+.market-head-hint { margin-left: auto; font-size: 12px; color: var(--text-3); }
+
+.market-daily-title { font-size: 15px; }
 
 .market-caption { margin: 14px 0 4px; font-size: 12px; color: var(--text-3); }
 
