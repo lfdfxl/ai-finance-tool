@@ -124,6 +124,7 @@ def _split_statements(sql: str) -> Iterable[str]:
 #: 非 SQLite 后端首次初始化时写入的默认功能开关（与 014/015 迁移保持一致）
 DEFAULT_FEATURE_FLAGS = [
     ("data_display", "现有数据展示页面", True),
+    ("market", "大盘数据", True),
     ("finance", "财报数据", True),
     ("dividend", "股息率 / 利差", True),
     ("peer_compare", "同业对比", True),

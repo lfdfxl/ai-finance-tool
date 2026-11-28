@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.datasource.market import DEFAULT_CODE, INDEXES, MarketDataSourceError
-from app.deps import Container, get_container, get_request_id, get_session
+from app.deps import Container, get_container, get_request_id, get_session, require_module
 from app.errors import DataSourceUnavailableError, InvalidParamError
 from app.service.market_service import (
     MAX_DAYS,
@@ -51,6 +51,7 @@ def market_overview(
     code: str = Query(DEFAULT_CODE, description="指数代码，如 SH000001；未知代码按默认处理"),
     days: int = Query(60, ge=MIN_DAYS, le=MAX_DAYS, description="日线根数"),
     request_id: str = Depends(get_request_id),
+    access: None = Depends(require_module("market", "market")),
     container: Container = Depends(get_container),
 ) -> Dict[str, Any]:
     """组装并返回大盘概览。
@@ -99,6 +100,7 @@ def market_turnover(
     ),
     request_id: str = Depends(get_request_id),
     session: Session = Depends(get_session),
+    access: None = Depends(require_module("market", "market")),
     container: Container = Depends(get_container),
 ) -> Dict[str, Any]:
     """返回量能序列。

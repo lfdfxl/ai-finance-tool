@@ -15,14 +15,14 @@ const API = "/api/v1";
 /** 页面菜单 key -> 后端模块 key / 功能开关 key */
 /** @type {Record<string, string>} */
 const VIEW_MODULE = Object.freeze({
-  "valuation-chart": "valuation-chart", finance: "finance", dividend: "dividend",
-  "peer-compare": "peer-compare", "fund-nav": "fund-nav",
+  "valuation-chart": "valuation-chart", market: "market", finance: "finance",
+  dividend: "dividend", "peer-compare": "peer-compare", "fund-nav": "fund-nav",
   "fund-dca": "dca", "fund-compare": "fund-compare"
 });
 /** @type {Record<string, string>} */
 const MODULE_FEATURE = Object.freeze({
-  "valuation-chart": "data_display", finance: "finance", dividend: "dividend",
-  "peer-compare": "peer_compare", "fund-nav": "data_display",
+  "valuation-chart": "data_display", market: "market", finance: "finance",
+  dividend: "dividend", "peer-compare": "peer_compare", "fund-nav": "data_display",
   dca: "dca", "fund-compare": "fund_compare"
 });
 

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from app.domain.models import Base, FeatureFlagRow, VipModelRow
-from migrations.migrate import _init_non_sqlite, _iter_migration_files
+from migrations.migrate import DEFAULT_FEATURE_FLAGS, _init_non_sqlite, _iter_migration_files
 
 
 def test_all_tables_compile_for_mysql() -> None:
@@ -45,10 +45,8 @@ def test_remote_schema_init_seeds_defaults(tmp_path) -> None:
     with Session(engine) as session:
         flags = [row[0] for row in session.execute(select(FeatureFlagRow.feature_key))]
         models = [row[0] for row in session.execute(select(VipModelRow.model_key))]
-    assert set(flags) == {
-        "data_display", "finance", "dividend", "peer_compare",
-        "dca", "fund_compare", "ai_app",
-    }
+    # 与 DEFAULT_FEATURE_FLAGS 对齐：新增模块补开关时不用再改这份断言
+    assert set(flags) == {key for key, _name, _enabled in DEFAULT_FEATURE_FLAGS}
     assert set(models) == {"deepseek-chat", "qwen-plus", "glm-4-flash"}
     engine.dispose()
 
@@ -59,7 +57,7 @@ def test_remote_schema_init_is_idempotent(tmp_path) -> None:
     _init_non_sqlite(engine)
 
     with Session(engine) as session:
-        assert len(session.execute(select(FeatureFlagRow)).all()) == 7
+        assert len(session.execute(select(FeatureFlagRow)).all()) == len(DEFAULT_FEATURE_FLAGS)
         assert len(session.execute(select(VipModelRow)).all()) == 3
     engine.dispose()
 

@@ -31,6 +31,7 @@ from app.util.security import (
 #: 可授权的页面模块（key 与前端 data-view / data-fund-pane 对齐）
 MODULES = (
     ("valuation-chart", "股价 / PE / PB 绘图"),
+    ("market", "大盘数据"),
     ("finance", "财报数据"),
     ("dividend", "股息率 / 利差"),
     ("peer-compare", "同业对比"),
@@ -40,6 +41,7 @@ MODULES = (
 )
 #: 数据接口 -> 功能开关，关闭后对应接口直接 403
 FEATURE_BY_PATH = (
+    ("/market", "market"),
     ("/finance", "finance"),
     ("/dividend-yield", "dividend"),
     ("/peer-compare", "peer_compare"),

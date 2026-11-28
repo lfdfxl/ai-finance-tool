@@ -2654,6 +2654,36 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 ---
 
+## 22. 模块权限同步补全（2026-11-28）
+
+**问题**：「大盘数据」是后来新增的模块，但只加了前端菜单，管理后台两处管理都没它：
+
+| 漏登记位置 | 后果 |
+|---|---|
+| 后端 `MODULES` | 「模块访问权限」表里没有 market，管理员关不掉 |
+| `feature_flags` + `FEATURE_BY_PATH` | 「功能启停」里没有大盘，`/api/v1/market/*` 停用后仍可调用 |
+| 前端 `VIEW_MODULE` / `MODULE_FEATURE` | 即使权限关了，菜单也不会隐藏 |
+
+**修复**
+
+- `MODULES` 增加 `("market", "大盘数据")`，位置与左侧菜单一致（股价之后）
+- 新增迁移 `019_market_permission.sql` 登记功能开关 `market`；`DEFAULT_FEATURE_FLAGS` 同步
+- `FEATURE_BY_PATH` 增加 `/market` → `market`，两个大盘接口挂 `require_module("market", "market")`
+- `access-view.js` 补 `market` 映射，菜单与 `data-fund-pane` 隐藏逻辑生效
+- 管理后台不需要改代码：模块权限表由 `MODULES` 派生、功能启停由 `feature_flags` 派生，
+  新增后自动出现在两个面板里
+
+**防回归**
+
+- 新增 `frontend/tests/module-sync.test.js`：菜单 `data-view`、`VIEW_MODULE` 映射、
+  后端 `MODULES`、功能开关清单四者交叉校验，少一处就失败
+- 新增 `backend/tests/integration/test_market_permission.py`：管理端能看到 market、
+  `access/effective` 暴露它、关闭开关或撤销模块授权后接口返回 403
+
+**验证**：后端 666 passed（+5），前端 266 passed（+3）。
+
+---
+
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
 
 
