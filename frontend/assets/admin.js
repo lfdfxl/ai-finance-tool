@@ -261,29 +261,58 @@ function toast(msg) {
   window.setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 3200);
 }
 
-/** 统一请求：自动带管理员令牌。401 时回到登录态。
+/**
+ * 统一请求：自动带管理员令牌。
+ *
+ * 401 的处理分三种，不能一刀切（历史 bug：登录密码错也提示"登录已过期"）：
+ *   - ``skipAuth``：登录接口用。不带令牌、不改登录态，直接把服务端文案抛给调用方
+ *     （例如"账号或密码错误"）。
+ *   - ``silent``：启动时校验令牌用。令牌无效只静默清理，不弹任何提示——
+ *     同一个 127.0.0.1:8849 可能先连本机开发实例、后连 SSH 隧道对端，
+ *     sessionStorage 里的旧令牌必然对不上，提示"过期"纯属误导。
+ *   - 其它：会话中途失效，清令牌并回登录页，提示需要重新登录。
  *
  * @param {string} path 接口路径
  * @param {Record<string, any>} [options] fetch 选项（动态构造的请求体）
  * @returns {Promise<any>} 响应 data 段（由各调用点按 DTO 使用）
  */
 function request(path, options) {
-  var init = Object.assign({ headers: /** @type {Record<string, string>} */ ({}) }, options || {});
+  var opts = options || {};
+  var skipAuth = !!opts.skipAuth;
+  var silent = !!opts.silent;
+  var init = Object.assign({}, opts);
+  delete init.skipAuth;
+  delete init.silent;
   init.headers = Object.assign({ Accept: "application/json" }, init.headers || {});
-  if (state.token) init.headers.Authorization = "Bearer " + state.token;
+  if (state.token && !skipAuth) init.headers.Authorization = "Bearer " + state.token;
   if (init.body && typeof init.body !== "string") {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(init.body);
   }
   return fetch(API + path, init)
     .then(function (r) {
-      if (r.status === 401) { showLogin(); throw new Error("登录已过期，请重新登录"); }
-      return r.json().catch(function () { return null; });
-    })
-    .then(function (body) {
-      if (!body) throw new Error("服务无响应或响应格式异常");
-      if (body.code !== "OK") throw new Error(body.message || "请求失败");
-      return body.data;
+      return r.json().catch(function () { return null; }).then(function (body) {
+        if (r.status === 401) {
+          if (skipAuth) {
+            var denied = new Error((body && body.message) || "账号或密码错误");
+            /** @type {any} */ (denied).status = 401;
+            throw denied;
+          }
+          clearAuth();
+          if (silent) {
+            var stale = new Error("登录状态已失效");
+            /** @type {any} */ (stale).status = 401;
+            throw stale;
+          }
+          showLogin();
+          var expired = new Error("登录状态已失效，请重新登录");
+          /** @type {any} */ (expired).status = 401;
+          throw expired;
+        }
+        if (!body) throw new Error("服务无响应或响应格式异常");
+        if (body.code !== "OK") throw new Error(body.message || "请求失败");
+        return body.data;
+      });
     });
 }
 
@@ -295,6 +324,13 @@ function setError(id, msg) {
 }
 
 // ------------------------------------------------------------------ 登录态
+/** 清掉本地令牌与当前用户（不负责切页面）。 */
+function clearAuth() {
+  state.token = "";
+  state.user = null;
+  sessionStorage.removeItem(TOKEN_KEY);
+}
+
 function showLogin() {
   el("loginView").hidden = false;
   el("adminView").hidden = true;
@@ -317,7 +353,7 @@ function submitLogin() {
   if (!username || !password) return;
   setError("loginError", "");
   request("/auth/login", {
-    method: "POST", body: { username: username, password: password }
+    method: "POST", body: { username: username, password: password }, skipAuth: true
   }).then(function (data) {
     if (data.role !== "ADMIN") {
       setError("loginError", "该账号是普通用户，不能进入管理后台。");
@@ -335,9 +371,7 @@ function submitLogin() {
 }
 
 function logout() {
-  state.token = "";
-  state.user = null;
-  sessionStorage.removeItem(TOKEN_KEY);
+  clearAuth();
   showLogin();
   toast("已退出管理员登录");
 }
@@ -1658,8 +1692,9 @@ function bind() {
 export function initAdmin() {
   bind();
   if (state.token) {
-    // 已有令牌：校验身份后直接进入管理面板
-    request("/auth/me").then(function (me) {
+    // 已有令牌：先静默校验。旧令牌可能来自本机开发实例（同源不同服务端），
+    // 校验失败只清理、不提示，避免一进页面就显示"登录已过期"。
+    request("/auth/me", { silent: true }).then(function (me) {
       state.user = me;
       showAdmin();
       switchTab(state.tab);
