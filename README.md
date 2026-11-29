@@ -315,6 +315,38 @@ ACCESS_MODE=admin .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --po
 
 ## Linux 部署与守护
 
+### 一键部署与一键更新
+
+首次部署用 `deploy.sh`，之后日常升级用 `update.sh`。两者都面向 Linux 服务器，Debian / Ubuntu / CentOS / Rocky 均可。
+
+```bash
+# 首次部署：clone → 建 venv → 装依赖 → 生成 .env → 装 systemd → 健康检查
+sudo ./deploy.sh                          # 默认 /opt/ai-finance-tool，绑定 0.0.0.0:8848
+sudo ./deploy.sh --port 9000 --bind 127.0.0.1
+
+# 日常更新：备份 → 硬同步 → 依赖有变化才重装 → 重启 → 健康检查（失败自动回滚）
+sudo ./update.sh
+sudo ./update.sh --check                  # 只看落后几个提交，什么都不改
+```
+
+| 场景 | 做法 |
+| --- | --- |
+| 目标目录已是 git 仓库 | `deploy.sh` 会拒绝并提示改用 `update.sh` |
+| 已用 rsync/scp 传好源码 | `./deploy.sh --local /path/to/source` 原地补环境 |
+| 国内直连 GitHub 超时 | `--repo <镜像地址>`；或先传源码再 `--local`（`deploy.sh` 自带 3 次重试） |
+| 没有 systemd / 无 root | `--no-systemd`，改用仓库自带 `start.sh` 后台启动 |
+
+`deploy.sh` 首次运行会从 `.env.example` 生成 `backend/.env`，写入监听地址并生成随机 `AUTH_SECRET_KEY`；管理员账号不预置，打开 8849 走初始化引导。
+
+`update.sh` 的行为：
+
+- 备份到部署目录的上一级 `backup/`，保留最近 10 份（`affin-*.db` / `env-*.bak` / `commit-*.txt`）；数据库走 SQLite 在线备份 API，不停服务。
+- 本地已跟踪文件有改动时自动 `git stash`（消息带时间戳），`--force` 则直接丢弃。
+- `backend/requirements.txt` 没变就跳过 `pip install`。
+- 健康检查连续失败（约 60 秒）自动 `reset --hard` 回更新前的提交并重启，退出码 4。
+
+> 迁移脚本只增不删，回滚代码不会回滚表结构。
+
 ### 生产部署用 systemd（推荐）
 
 ```bash

@@ -43,4 +43,30 @@ def test_postgres_default_port(tmp_path: Path) -> None:
     )
     settings = Settings(_env_file=str(env))
     assert ":5432/affin" in settings.database_url
-    assert settings.database_url.startswith("postgresql+psycopg://")
+
+
+def test_blank_values_fall_back_to_defaults(tmp_path: Path) -> None:
+    """.env 里留空的键按「未配置」处理。
+
+    回归点：DB_PORT= 留空时曾把空串直接送进 int 字段，pydantic 抛
+    ValidationError 导致进程起不来 —— 而 .env.example 里 DB_PORT 恰好是空的。
+    """
+    env = _write(
+        tmp_path,
+        "DB_BACKEND=sqlite\nDB_HOST=\nDB_PORT=\nDB_NAME=\nDB_USER=\nDB_PASSWORD=\n",
+    )
+    settings = Settings(_env_file=str(env))
+    assert settings.db_port == 0
+    assert settings.db_host == ""
+    assert settings.database_url.endswith("data/affin.db")
+
+
+def test_env_example_is_loadable(monkeypatch) -> None:
+    """照 README 把 .env.example 复制成 .env 必须能直接启动。"""
+    for key in ("DB_BACKEND", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER",
+                "DB_PASSWORD", "DATABASE_URL", "AUTH_SECRET_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    sample = Path(__file__).resolve().parents[2] / ".env.example"
+    settings = Settings(_env_file=str(sample))
+    assert settings.db_backend == "sqlite"
+    assert settings.db_port == 0

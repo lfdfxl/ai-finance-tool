@@ -62,6 +62,8 @@ logs/
 *.db.bak
 *.db.backup
 *.sqlite.bak
+# 管理后台「备份恢复」的默认落盘目录（运行时产物，含库与配置导出）
+backend/backups/
 # 本机初始口令落盘文件（如启用"随机初始密码"方案，避免被误提交）
 .admin-initial-password
 

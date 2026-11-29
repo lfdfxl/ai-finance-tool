@@ -114,6 +114,23 @@ class Settings(BaseSettings):
             raise ValueError(f"DB_BACKEND 只能是 sqlite / mysql / postgresql，收到 {v!r}")
         return backend
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_blank_values(cls, values: object) -> object:
+        """把空字符串当作「未配置」，交给字段默认值兜底。
+
+        ``.env.example`` 里 ``DB_HOST=`` / ``DB_PORT=`` 这类键是留空的，照 README
+        复制成 ``.env`` 后空串会直接送进 int 字段，pydantic 抛 ValidationError，
+        进程起不来。留空的语义本来就是「用默认值」，因此在入口处丢掉空串键。
+        """
+        if not isinstance(values, dict):
+            return values
+        return {
+            key: value
+            for key, value in values.items()
+            if not (isinstance(value, str) and value.strip() == "")
+        }
+
     @model_validator(mode="after")
     def _compose_database_url(self) -> "Settings":
         """MySQL / PostgreSQL 时用连接参数拼出 ``database_url``。
