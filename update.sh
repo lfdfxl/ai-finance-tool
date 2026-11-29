@@ -94,11 +94,14 @@ env_get() {
 }
 
 wait_healthy() {
-    local url=$1 tries=${2:-30} i
+    local url=$1 tries=${2:-30} i body
     for ((i = 1; i <= tries; i++)); do
-        if curl -fsS -m 2 "$url" 2>/dev/null | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
-            return 0
-        fi
+        body=$(curl -fsS -m 2 "$url" 2>/dev/null || true)
+        # 不用 `curl | grep -q`：grep 命中即退出会让 curl 收到 SIGPIPE，
+        # 在 pipefail 下整条管道返回非 0，健康实例被误判成失败
+        case "$body" in
+            *'"status":"ok"'*|*'"status": "ok"'*) return 0 ;;
+        esac
         sleep 2
     done
     return 1
@@ -122,8 +125,12 @@ PY
 }
 
 restart_services() {
+    # 用 systemctl cat 判存在，不要用 `list-unit-files | grep -q`：
+    # grep 提前退出会让 systemctl 收到 SIGPIPE，pipefail 下判定为「没有 systemd」，
+    # 于是错误地改走 restart.sh —— 那会绕过 systemd 的绑定配置（public 退回只绑回环），
+    # 还会和 Restart=always 抢端口。
     if command -v systemctl >/dev/null 2>&1 \
-        && systemctl list-unit-files 2>/dev/null | grep -q '^affin-public\.service'; then
+        && systemctl cat affin-public.service >/dev/null 2>&1; then
         systemctl restart affin-public affin-admin
         ok "systemctl restart affin-public affin-admin"
     else

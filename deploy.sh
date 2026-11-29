@@ -84,7 +84,8 @@ PY
 port_busy() {
     local p=$1
     if command -v ss >/dev/null 2>&1; then
-        ss -lnt 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}\$"
+        # awk 读完全部输入再判，避免 `| grep -q` 提前退出触发 SIGPIPE
+        ss -lnt 2>/dev/null | awk -v pat=":${p}\$" '$4 ~ pat {found=1} END {exit(found ? 0 : 1)}'
     elif command -v lsof >/dev/null 2>&1; then
         lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1
     else
@@ -103,11 +104,12 @@ set_env() {
 }
 
 wait_healthy() {
-    local url=$1 tries=${2:-30} i
+    local url=$1 tries=${2:-30} i body
     for ((i = 1; i <= tries; i++)); do
-        if curl -fsS -m 2 "$url" 2>/dev/null | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
-            return 0
-        fi
+        body=$(curl -fsS -m 2 "$url" 2>/dev/null || true)
+        case "$body" in
+            *'"status":"ok"'*|*'"status": "ok"'*) return 0 ;;
+        esac
         sleep 2
     done
     return 1
