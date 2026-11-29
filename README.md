@@ -340,7 +340,7 @@ sudo ./update.sh --check                  # 只看落后几个提交，什么都
 
 `update.sh` 的行为：
 
-- 备份到部署目录的上一级 `backup/`，保留最近 10 份（`affin-*.db` / `env-*.bak` / `commit-*.txt`）；数据库走 SQLite 在线备份 API，不停服务。
+- 备份到部署目录的上一级 `backup/`，保留最近 5 份（`affin-*.db` / `env-*.bak` / `commit-*.txt`）；数据库走 SQLite 在线备份 API，不停服务。单份大小约等于库文件（当前全量数据约 300 MB），磁盘紧张时自行调小保留份数。
 - 本地已跟踪文件有改动时自动 `git stash`（消息带时间戳），`--force` 则直接丢弃。
 - `backend/requirements.txt` 没变就跳过 `pip install`。
 - 健康检查连续失败（约 60 秒）自动 `reset --hard` 回更新前的提交并重启，退出码 4。

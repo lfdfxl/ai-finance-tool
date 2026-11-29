@@ -29,7 +29,7 @@ DO_RESTART=1
 CHECK_ONLY=0
 FORCE=0
 ASSUME_YES=0
-KEEP_BACKUPS=10
+KEEP_BACKUPS=5
 
 # ---------------------------------------------------------------- 输出
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then

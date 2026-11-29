@@ -256,6 +256,16 @@ HEALTH_URL="http://127.0.0.1:$PORT/api/v1/health"
 
 if [ "$USE_SYSTEMD" = 1 ]; then
     info "安装 systemd 单元（affin-public / affin-admin）"
+    # 单元名是固定的，一台机器只能有一套：目标目录不一致时直接拒绝，避免覆盖在跑的那套
+    if systemctl cat affin-public.service >/dev/null 2>&1; then
+        EXISTING_DIR=$(systemctl show affin-public -p WorkingDirectory --value 2>/dev/null || true)
+        if [ "$EXISTING_DIR" != "$TARGET_DIR/backend" ]; then
+            die "本机已安装 affin-public.service，工作目录是 $EXISTING_DIR
+     与本次目标 $TARGET_DIR 不一致。同一台机器只能有一套服务；
+     换目录请先：systemctl disable --now affin-public affin-admin
+     再删除 /etc/systemd/system/affin-*.service" 3
+        fi
+    fi
     ( cd "$TARGET_DIR" && ./scripts/install-systemd.sh --no-start ) || die "systemd 单元安装失败"
 
     # 绑定地址写进 drop-in：模板默认只绑回环，公网访问必须单独放行 public
