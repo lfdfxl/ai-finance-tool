@@ -467,3 +467,372 @@ export function buildTurnoverOption(points, overlayLabel) {
     series: series
   };
 }
+
+/* ===========================================================================
+   板块视图（大盘的二级视图）
+   ---------------------------------------------------------------------------
+   两张图的分工:
+     1) 同框对比图：板块指数 / 大盘指数 / 个股价格 / 个股 PE、PB /
+        板块平均 PE、PB / 加权 PE、PB 共 9 条线，**按各自首个有效值归一化到 100**
+        再共用一个比例尺 —— 点位、股价、PE、PB 量级差几个数量级，不归一化没法同框。
+        图例可点击开关，默认只开「板块指数 / 大盘指数 / 个股股价」。
+     2) 单指标图：指数、平均 PE/PB、加权 PE/PB 各一张，画自己的折线
+        和三条参考线（高估 P80 / 均值 P50 / 低估 P20），与股价 PE/PB 页面同标准。
+   =========================================================================== */
+
+/** 板块图配色。 */
+export const SECTOR_COLOR = Object.freeze({
+  index: "#2f6fed",
+  avgPe: "#e8890c",
+  avgPb: "#7c3aed",
+  weightedPe: "#0e7490",
+  weightedPb: "#b45309",
+  market: "#64748b",
+  stock: "#db2777",
+  high: "#e5484d",
+  mid: "#8b95a5",
+  low: "#16a34a"
+});
+
+/**
+ * 单指标折线图（带高估/均值/低估三条参考线）。
+ *
+ * @param {Array<Record<string, any>>} points 板块数据点
+ * @param {string} key 取值字段：close / avgPe / avgPb / weightedPe / weightedPb
+ * @param {{high:number|null, avg:number|null, low:number|null, sampleSize:number}} band 估值带
+ * @param {{name:string, color:string, digits?:number}} opts 展示配置
+ * @returns {Record<string, unknown>} ECharts option
+ */
+export function buildSectorMetricOption(points, key, band, opts) {
+  const rows = points || [];
+  const dates = rows.map((p) => p.date);
+  const values = rows.map((p) => (typeof p[key] === "number" ? p[key] : null));
+  const digits = opts && typeof opts.digits === "number" ? opts.digits : 2;
+  const color = (opts && opts.color) || SECTOR_COLOR.index;
+
+  const numeric = values.filter((v) => typeof v === "number");
+  const lineValues = [];
+  ["high", "avg", "low"].forEach((k) => {
+    const v = band ? band[k] : null;
+    if (typeof v === "number" && Number.isFinite(v)) {
+      numeric.push(v);
+      lineValues.push({ key: k, value: v });
+    }
+  });
+
+  // 显式给 min/max 而不是交给 ECharts：估值带是 markLine，不会自动把轴撑开，
+  // 参考线可能跑到画布外。但直接写死数据极值又会让端点刻度变成 44.1 / 922.1
+  // 这种毛边值，所以先按 1/2/2.5/5 量级对齐到整齐刻度。
+  const bounds = niceBounds(numeric, 5);
+  const axisDecimals = bounds.step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(bounds.step)));
+
+  const bandStyle = {
+    high: { color: SECTOR_COLOR.high, label: "高估线" },
+    avg: { color: SECTOR_COLOR.mid, label: "均值线" },
+    low: { color: SECTOR_COLOR.low, label: "低估线" }
+  };
+
+  return {
+    animation: false,
+    textStyle: { fontFamily: FONT },
+    grid: { left: 62, right: 74, top: 18, bottom: 30 },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "line" },
+      formatter: function (params) {
+        const first = params && params[0];
+        if (!first) return "";
+        const idx = first.dataIndex;
+        const point = rows[idx];
+        const lines = ["<b>" + (point ? point.date : "") + "</b>"];
+        lines.push((opts && opts.name ? opts.name : key) + "：" + fmt(values[idx], ""));
+        if (band && typeof band.high === "number") {
+          lines.push(
+            "高估 " + band.high.toFixed(digits) + " · 均值 " +
+              (typeof band.avg === "number" ? band.avg.toFixed(digits) : "—") +
+              " · 低估 " + (typeof band.low === "number" ? band.low.toFixed(digits) : "—")
+          );
+        }
+        return lines.join("<br/>");
+      }
+    },
+    xAxis: {
+      type: "category",
+      data: dates,
+      boundaryGap: false,
+      axisLine: { lineStyle: { color: UI_COLOR.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: UI_COLOR.text3, fontSize: 11, hideOverlap: true }
+    },
+    yAxis: {
+      type: "value",
+      min: bounds.min,
+      max: bounds.max,
+      interval: bounds.step,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: UI_COLOR.split, type: "dashed" } },
+      axisLabel: {
+        color: UI_COLOR.text3,
+        fontSize: 11,
+        formatter: function (v) {
+          return Number(v).toFixed(axisDecimals);
+        }
+      }
+    },
+    series: [
+      {
+        name: (opts && opts.name) || key,
+        type: "line",
+        data: values,
+        showSymbol: false,
+        connectNulls: false,
+        lineStyle: { width: 1.6, color: color },
+        itemStyle: { color: color },
+        areaStyle: { color: color, opacity: 0.06 },
+        markLine: {
+          silent: true,
+          symbol: "none",
+          animation: false,
+          label: {
+            position: "end",
+            fontSize: 10,
+            formatter: function (item) {
+              return item.name;
+            }
+          },
+          data: lineValues.map(function (item) {
+            const style = bandStyle[item.key];
+            return {
+              name: style.label,
+              yAxis: item.value,
+              lineStyle: { color: style.color, type: "dashed", width: 1, opacity: 0.85 },
+              label: { color: style.color }
+            };
+          })
+        }
+      }
+    ]
+  };
+}
+
+/**
+ * 多指标同框对比图（各序列归一化到 100）。
+ *
+ * @param {Array<Record<string, any>>} points 板块数据点
+ * @param {{stock?: any, market?: any}} overlay 叠加数据
+ * @returns {Record<string, unknown>} ECharts option
+ */
+export function buildSectorOverlayOption(points, overlay) {
+  const rows = points || [];
+  const stock = overlay && overlay.stock ? overlay.stock : null;
+  const market = overlay && overlay.market ? overlay.market : null;
+
+  /** 各序列：date -> 原始值 */
+  const defs = [
+    {
+      key: "sectorIndex",
+      name: "板块指数",
+      color: SECTOR_COLOR.index,
+      selected: true,
+      map: toDateMap(rows, "close")
+    }
+  ];
+  if (market) {
+    defs.push({
+      key: "marketIndex",
+      name: market.name || "大盘指数",
+      color: SECTOR_COLOR.market,
+      selected: true,
+      map: toDateMap(market.points || [], "close")
+    });
+  }
+  if (stock) {
+    defs.push({
+      key: "stockPrice",
+      name: (stock.name || stock.code) + " 股价",
+      color: SECTOR_COLOR.stock,
+      selected: true,
+      map: toDateMap(stock.points || [], "close")
+    });
+    defs.push({
+      key: "stockPe",
+      name: (stock.name || stock.code) + " PE",
+      color: SECTOR_COLOR.avgPe,
+      selected: false,
+      map: toDateMap(stock.points || [], "pe")
+    });
+    defs.push({
+      key: "stockPb",
+      name: (stock.name || stock.code) + " PB",
+      color: SECTOR_COLOR.avgPb,
+      selected: false,
+      map: toDateMap(stock.points || [], "pb")
+    });
+  }
+  defs.push(
+    { key: "avgPe", name: "板块平均 PE", color: SECTOR_COLOR.avgPe, selected: false, map: toDateMap(rows, "avgPe") },
+    { key: "avgPb", name: "板块平均 PB", color: SECTOR_COLOR.avgPb, selected: false, map: toDateMap(rows, "avgPb") },
+    {
+      key: "weightedPe",
+      name: "板块加权 PE",
+      color: SECTOR_COLOR.weightedPe,
+      selected: false,
+      map: toDateMap(rows, "weightedPe")
+    },
+    {
+      key: "weightedPb",
+      name: "板块加权 PB",
+      color: SECTOR_COLOR.weightedPb,
+      selected: false,
+      map: toDateMap(rows, "weightedPb")
+    }
+  );
+
+  // 横轴取所有序列日期的并集：个股停牌日板块照常交易，用各自日期会错位
+  const dateSet = new Set(rows.map((p) => p.date));
+  [stock, market].forEach(function (series) {
+    if (!series || !series.points) return;
+    series.points.forEach(function (p) {
+      dateSet.add(p.date);
+    });
+  });
+  const dates = Array.from(dateSet).sort();
+
+  const selectedMap = {};
+  const series = defs.map(function (def) {
+    let base = null;
+    const values = dates.map(function (day) {
+      const raw = def.map.get(day);
+      if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return null;
+      if (base === null) base = raw;
+      return Number(((raw / base) * 100).toFixed(2));
+    });
+    selectedMap[def.name] = def.selected;
+    return {
+      name: def.name,
+      type: "line",
+      data: values,
+      showSymbol: false,
+      connectNulls: false,
+      lineStyle: { width: 1.6, color: def.color },
+      itemStyle: { color: def.color }
+    };
+  });
+
+  const usable = series.filter(function (s) {
+    return s.data.some(function (v) {
+      return typeof v === "number";
+    });
+  });
+
+  return {
+    animation: false,
+    textStyle: { fontFamily: FONT },
+    grid: { left: 52, right: 20, top: 56, bottom: 62 },
+    legend: {
+      type: "scroll",
+      top: 0,
+      left: 0,
+      right: 0,
+      itemWidth: 16,
+      itemHeight: 8,
+      textStyle: { color: UI_COLOR.text2, fontSize: 11 },
+      selected: selectedMap
+    },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "line" },
+      formatter: function (params) {
+        if (!params || !params.length) return "";
+        const lines = ["<b>" + params[0].axisValue + "</b>"];
+        params.forEach(function (item) {
+          if (typeof item.data !== "number") return;
+          lines.push(item.marker + item.seriesName + "：" + item.data.toFixed(2));
+        });
+        lines.push('<span style="color:#8b95a5">首日 = 100，仅比走势不比绝对值</span>');
+        return lines.join("<br/>");
+      }
+    },
+    dataZoom: [{ type: "inside", throttle: 60 }],
+    xAxis: {
+      type: "category",
+      data: dates,
+      boundaryGap: false,
+      axisLine: { lineStyle: { color: UI_COLOR.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: UI_COLOR.text3, fontSize: 11, hideOverlap: true }
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: UI_COLOR.split, type: "dashed" } },
+      axisLabel: {
+        color: UI_COLOR.text3,
+        fontSize: 11,
+        formatter: function (v) {
+          return Number(v).toFixed(0);
+        }
+      }
+    },
+    series: usable
+  };
+}
+
+/**
+ * 把 [{date, xxx}] 转成 date -> 数值 的映射（跳过空值）。
+ *
+ * @param {Array<Record<string, any>>} rows 数据行
+ * @param {string} key 字段名
+ * @returns {Map<string, number>} 映射
+ */
+function toDateMap(rows, key) {
+  const map = new Map();
+  (rows || []).forEach(function (row) {
+    const value = row ? row[key] : null;
+    if (typeof value === "number" && Number.isFinite(value)) map.set(row.date, value);
+  });
+  return map;
+}
+
+/**
+ * 把数值区间扩到整齐刻度上（1/2/2.5/5 × 10^k）。
+ *
+ * 为什么不复用 chart/axis.js 的 computeAxisRange：那套基于 decimal.js，
+ * 要求运行时存在全局 Decimal；板块图是纯展示折线，用原生数值即可，
+ * 不必为此把图表模块和 Decimal 运行时绑在一起。
+ *
+ * @param {number[]} values 参与推导的数值
+ * @param {number} [ticks] 期望刻度段数
+ * @returns {{min:number, max:number, step:number}} 对齐后的范围与步长
+ */
+function niceBounds(values, ticks) {
+  const usable = (values || []).filter((v) => typeof v === "number" && Number.isFinite(v));
+  if (!usable.length) {
+    return { min: 0, max: 1, step: 1 };
+  }
+  let low = Math.min.apply(null, usable);
+  let high = Math.max.apply(null, usable);
+  if (low === high) {
+    const delta = Math.abs(low) * 0.05 || 1;
+    low -= delta;
+    high += delta;
+  } else {
+    const pad = (high - low) * 0.06;
+    low -= pad;
+    high += pad;
+  }
+  low = Math.max(0, low);
+  const raw = (high - low) / (ticks || 5);
+  const magnitude = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  const norm = raw / magnitude;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  const step = nice * magnitude;
+  return {
+    min: Math.floor(low / step) * step,
+    max: Math.ceil(high / step) * step,
+    step: step
+  };
+}

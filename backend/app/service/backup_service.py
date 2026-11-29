@@ -50,8 +50,17 @@ BUSINESS_TABLES = (
     "valuation_bands_cache", "funds", "fund_nav", "fund_nav_coverage",
     "fund_profiles", "fund_search_histories", "finance_indicator_cache",
     "market_cache", "dividend_events", "price_daily", "index_daily",
+    "daily_ohlcv", "sector_catalog", "sector_valuation_daily",
     "vip_ai_calls",
 )
+
+#: 有 ORM 模型但不进备份的表（备份自身的元数据，恢复旧配置会把当前设置冲掉）。
+BACKUP_EXCLUDED_TABLES = ("backup_settings", "backup_records")
+
+#: 体积过大且完全可再生的派生表：备份里不带，恢复后由后台按需回填。
+#: stock_valuation_daily 一年约 140 万行（全市场 × 交易日），JSON 导出会到几百 MB，
+#: 而它只是板块估值聚合的原料，东财接口可重新拉取（约 7 分钟），因此不进备份。
+REBUILDABLE_TABLES = ("stock_valuation_daily",)
 
 CONFIG_TABLE_NAMES = (
     "users", "role_module_permissions", "feature_flags", "ai_providers",

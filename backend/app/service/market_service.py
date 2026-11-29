@@ -135,7 +135,7 @@ def _sum_dec(left: Optional[str], right: Optional[str]) -> Optional[Decimal]:
     return a + b
 
 
-def _required_last_trading_day(today: date, now: datetime) -> date:
+def required_last_trading_day(today: date, now: datetime) -> date:
     """估算「本地缓存应当覆盖到的最近交易日」。
 
     - 周末：回退到上周五；
@@ -293,7 +293,7 @@ class MarketService:
         years = max(TURNOVER_MIN_YEARS, min(int(years), TURNOVER_MAX_YEARS))
         today = date.today()
         start = today - timedelta(days=365 * years)
-        required = _required_last_trading_day(today, datetime.now())
+        required = required_last_trading_day(today, datetime.now())
         repo = DailyOhlcvRepository(session)
 
         warnings: List[str] = []

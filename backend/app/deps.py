@@ -24,6 +24,7 @@ from app.datasource.index import IndexDataProvider
 from app.datasource.market import MarketDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
+from app.datasource.sector import SectorDataSource
 from app.datasource.turnover import TurnoverDataProvider
 from app.db.session import Database
 from app.service.access_service import AccessService
@@ -41,6 +42,7 @@ from app.service.history_service import SearchHistoryService
 from app.service.market_service import MarketService
 from app.service.peer_service import PeerService
 from app.service.search_service import SearchService
+from app.service.sector_service import SectorService
 from app.service.ai_gateway import AiGateway
 from app.service.ai_provider_service import AiProviderService
 from app.service.vip_service import VipService
@@ -109,6 +111,14 @@ class Container:
             max_retries=self.settings.http_max_retries,
         )
         self.market_service = MarketService(self.market_provider, self.turnover_provider)
+        # 板块：同花顺行业指数 + 东财全市场个股估值聚合（大盘模块的二级视图）
+        self.sector_provider = SectorDataSource(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.sector_service = SectorService(
+            self.sector_provider, self.turnover_provider, self.chart_service
+        )
         self.finance_provider = FinanceDataProvider(
             timeout=self.settings.http_timeout_seconds,
             max_retries=self.settings.http_max_retries,
@@ -141,6 +151,7 @@ class Container:
         self.index_provider.close()
         self.market_provider.close()
         self.turnover_provider.close()
+        self.sector_provider.close()
         self.finance_provider.close()
         self.dividend_provider.close()
         self.rate_provider.close()

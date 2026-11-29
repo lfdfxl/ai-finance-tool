@@ -742,6 +742,121 @@ class BackupRecordRow(Base):
     message: Mapped[str] = mapped_column(String(512), nullable=False, default="")
 
 
+class StockValuationDailyRow(Base):
+    """全市场个股日估值（板块估值聚合的底座）。
+
+    数据源为东方财富 ``RPT_VALUEANALYSIS_DET``，一次按日期区间批量拉取，
+    本地落库后可反复聚合，避免每次算板块都回源。
+
+    为什么要存全市场：
+        板块估值 = 成分股估值的截面聚合。若按板块分别回源，90 个行业会
+        重复拉取同一批股票；按交易日拉全市场一次，所有板块共用，且天然
+        带``board_name``（个股所属申万二级行业）作为归组依据。
+
+    Attributes:
+        code: 6 位 A 股代码。
+        trade_date: 交易日 YYYY-MM-DD。
+        board_name: 数据源给出的所属行业板块名（申万二级口径，可能带 Ⅱ 后缀）。
+        stock_name: 证券简称（仅作展示与排错，不参与计算）。
+        pe_ttm: 滚动市盈率，亏损股为负。
+        pb_mrq: 最新净资产市净率。
+        total_mv: 总市值（元），加权估值用。
+        updated_at: 最近一次写入时间（UTC）。
+    """
+
+    __tablename__ = "stock_valuation_daily"
+    __table_args__ = (
+        Index("ix_stock_valuation_date", "trade_date"),
+        Index("ix_stock_valuation_board_date", "board_name", "trade_date"),
+    )
+
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    board_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    stock_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pe_ttm: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
+    pb_mrq: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
+    total_mv: Mapped[Optional[Decimal]] = mapped_column(DecimalText(2), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class SectorCatalogRow(Base):
+    """同花顺行业板块目录（二级模块「板块」的元数据）。
+
+    板块指数历史落在 ``daily_ohlcv``（kind=SECTOR），估值日序列落在
+    ``sector_valuation_daily``；本表只保存目录与缓存覆盖信息。
+
+    口径说明：
+        展示口径沿用同花顺 90 个行业（``code`` 即同花顺 881xxx），板块指数
+        直接取同花顺行业指数；但同花顺不公开全量成分股，估值无法按它的
+        成分算，因此 ``sw_boards`` 记录该行业对应的申万二级板块名（可多个，
+        逗号分隔），由 ``stock_valuation_daily.board_name`` 归组聚合。
+
+    Attributes:
+        code: 同花顺行业代码，如 881121。
+        name: 行业名称。
+        sort_order: 同花顺列表顺序，前端按此稳定排序。
+        sw_boards: 对应申万二级板块名，多个用英文逗号分隔；空串表示无对应。
+        valuation_start / valuation_end: 估值序列已覆盖的日期范围。
+        valuation_updated_at: 估值序列最近一次计算时间（UTC）。
+        valuation_sample_size: 最近一次聚合的成分股数量。
+        updated_at: 目录最近一次刷新时间（UTC）。
+    """
+
+    __tablename__ = "sector_catalog"
+
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sw_boards: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    valuation_start: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    valuation_end: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    valuation_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    valuation_sample_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class SectorValuationDailyRow(Base):
+    """板块估值日序列（平均/加权 PE、PB）。
+
+    计算口径：
+        - 平均 PE/PB：截面上只取正值做算术平均；
+        - 加权 PE：Σ总市值 / Σ(总市值/PE)（等价于整体法，只纳入正 PE）；
+        - 加权 PB：Σ总市值 / Σ(总市值/PB)（只纳入正 PB）。
+    每个交易日只有一行，样本数写入 ``sample_size``，便于前端说明覆盖率。
+
+    Attributes:
+        sector_code: 行业代码。
+        trade_date: 交易日 YYYY-MM-DD。
+        avg_pe / avg_pb: 算术平均（只含正样本）。
+        weighted_pe / weighted_pb: 市值加权（整体法）。
+        sample_size: 当日参与计算的成分股数。
+        source: 数据来源标识。
+        updated_at: 最近一次计算时间（UTC）。
+    """
+
+    __tablename__ = "sector_valuation_daily"
+    __table_args__ = (
+        Index("ix_sector_valuation_sector_date", "sector_code", "trade_date"),
+    )
+
+    sector_code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    avg_pe: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
+    avg_pb: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
+    weighted_pe: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
+    weighted_pb: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
+    sample_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
 #: 便于测试与迁移脚本引用
 ALL_TABLES = (
     Stock,
@@ -761,7 +876,11 @@ ALL_TABLES = (
     RoleModulePermissionRow,
     FeatureFlagRow,
     PriceDailyRow,
+    DailyOhlcvRow,
     IndexDaily,
+    StockValuationDailyRow,
+    SectorCatalogRow,
+    SectorValuationDailyRow,
     AiProviderRow,
     VipUserRow,
     VipModelRow,
@@ -790,7 +909,11 @@ __all__ = [
     "RoleModulePermissionRow",
     "FeatureFlagRow",
     "PriceDailyRow",
+    "DailyOhlcvRow",
     "IndexDaily",
+    "StockValuationDailyRow",
+    "SectorCatalogRow",
+    "SectorValuationDailyRow",
     "AiProviderRow",
     "VipUserRow",
     "VipModelRow",

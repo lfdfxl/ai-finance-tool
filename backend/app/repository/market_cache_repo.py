@@ -44,3 +44,13 @@ class MarketCacheRepository:
             row.payload = text
             row.updated_at = now
         self.session.flush()
+
+    def delete(self, key: str) -> None:
+        """删除缓存键（不存在时静默返回）。
+
+        用于主动释放互斥标记：只靠 TTL 回收会让跑完的任务把锁多占十几分钟。
+        """
+        row = self.session.get(MarketCache, key)
+        if row is not None:
+            self.session.delete(row)
+            self.session.flush()

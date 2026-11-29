@@ -82,9 +82,16 @@ def ths_code(kind: str, code: str) -> str:
     """把内部代码转成同花顺的路径代码。
 
     Args:
-        kind: ``INDEX`` 或 ``STOCK``。
-        code: 指数如 ``SH000001`` / ``SZ399106``；个股如 ``600519``。
+        kind: ``INDEX`` / ``STOCK`` / ``SECTOR``。
+        code: 指数如 ``SH000001`` / ``SZ399106``；个股如 ``600519``；
+            板块为同花顺行业代码，如 ``881121``。
+
+    Note:
+        板块指数走 ``bk_881121`` 前缀。行业代码本身以 88 开头，
+        与 ``hs_`` 前缀的指数/个股不冲突。
     """
+    if kind == "SECTOR":
+        return "bk_" + code
     if kind == "INDEX":
         alias = _SH_INDEX_ALIAS.get(code)
         if alias:

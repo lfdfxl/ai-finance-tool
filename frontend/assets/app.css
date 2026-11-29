@@ -1683,3 +1683,161 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .turnover-input { width: 100%; }
   .market-chart-turnover { height: 300px; }
 }
+
+/* ===========================================================================
+   大盘 · 板块（二级视图，2026-11-29）
+   左侧行业列表 + 右侧同框对比图与五张单指标图。
+   =========================================================================== */
+
+.market-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface-2, #f2f4f7);
+  width: fit-content;
+}
+
+.market-tab {
+  padding: 6px 18px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.market-tab:hover { color: var(--text-1, #1f2733); }
+
+.market-tab.is-active {
+  color: var(--text-1, #1f2733);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12);
+}
+
+.sector-layout {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.sector-side {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.sector-side-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sector-side-title { margin: 0; font-size: 15px; font-weight: 600; }
+
+.sector-side-hint { font-size: 11px; color: var(--text-3); }
+
+.sector-filter { width: 100%; }
+
+.sector-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 620px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sector-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  font-size: 13px;
+  color: var(--text-1, #1f2733);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sector-item:hover { background: var(--surface-2, #f2f4f7); }
+
+.sector-item.is-active {
+  background: rgba(47, 111, 237, 0.1);
+  color: #2f6fed;
+  font-weight: 600;
+}
+
+.sector-item-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sector-item-pct { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-3); }
+
+.sector-item-pct.is-up { color: #e5484d; }
+.sector-item-pct.is-down { color: #16a34a; }
+
+.sector-empty { margin: 8px 0; font-size: 12px; color: var(--text-3); }
+
+.sector-side-tip { margin: 0; font-size: 11px; color: var(--text-3); }
+
+.sector-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+.sector-panel { padding: 14px 16px; }
+
+.sector-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 4px;
+}
+
+.sector-overlay-chart { height: 340px; }
+
+.sector-overlay-hint { margin: 4px 0 0; }
+
+.sector-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.sector-metric-title { margin: 0; font-size: 14px; font-weight: 600; }
+
+.sector-metric-chart { height: 240px; }
+
+@media (max-width: 1180px) {
+  .sector-layout { grid-template-columns: 180px minmax(0, 1fr); }
+  .sector-list { max-height: 520px; }
+}
+
+@media (max-width: 980px) {
+  .sector-layout { grid-template-columns: minmax(0, 1fr); }
+  .sector-side { position: static; }
+  .sector-list {
+    max-height: 240px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sector-item {
+    flex: 0 0 auto;
+    border: 1px solid var(--border, #e5e9f0);
+  }
+}
+
+@media (max-width: 720px) {
+  .sector-metrics { grid-template-columns: minmax(0, 1fr); }
+  .sector-overlay-chart { height: 280px; }
+  .sector-metric-chart { height: 200px; }
+  .sector-panel { padding: 12px 14px; }
+}

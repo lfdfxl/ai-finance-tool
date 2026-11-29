@@ -279,6 +279,17 @@
 
         <!-- ==================== 大盘数据 ==================== -->
         <section class="view" id="viewMarket" hidden>
+          <!-- 二级切换：大盘 / 板块（板块是大盘的二级模块，默认显示大盘） -->
+          <div class="market-tabs" id="marketTabs" role="tablist" aria-label="大盘与板块切换">
+            <button class="market-tab is-active" data-market-tab="market" type="button" role="tab" aria-selected="true">
+              大盘
+            </button>
+            <button class="market-tab" data-market-tab="sector" type="button" role="tab" aria-selected="false">
+              板块
+            </button>
+          </div>
+
+          <div id="marketPaneMarket">
           <section class="card market-panel">
             <div class="market-head">
               <div>
@@ -349,6 +360,108 @@
           </section>
 
           <p class="market-disclaimer" id="marketDisclaimer"></p>
+          </div>
+
+          <!-- ---------------- 板块（大盘的二级视图） ---------------- -->
+          <div id="marketPaneSector" hidden>
+            <div class="sector-layout">
+              <aside class="card sector-side">
+                <div class="sector-side-head">
+                  <h2 class="sector-side-title">行业板块</h2>
+                  <span class="sector-side-hint" id="sectorCount"></span>
+                </div>
+                <input
+                  class="input sector-filter"
+                  id="sectorFilter"
+                  type="search"
+                  placeholder="筛选行业，如 半导体"
+                  autocomplete="off"
+                />
+                <div class="sector-list" id="sectorList" aria-label="行业板块列表"></div>
+                <p class="sector-side-tip">按同花顺行业分类</p>
+              </aside>
+
+              <div class="sector-main">
+                <section class="card sector-panel">
+                  <div class="market-chart-head">
+                    <h3 class="market-selected" id="sectorTitle">板块</h3>
+                    <div class="market-days" id="sectorDays" role="group" aria-label="板块区间">
+                      <button class="chip is-active" data-sector-days="250" type="button">1 年</button>
+                      <button class="chip" data-sector-days="500" type="button">2 年</button>
+                      <button class="chip" data-sector-days="750" type="button">3 年</button>
+                      <button class="chip" data-sector-days="1250" type="button">5 年</button>
+                    </div>
+                  </div>
+
+                  <div class="sector-tools">
+                    <label class="turnover-label" for="sectorOverlayInput">叠加个股</label>
+                    <input
+                      class="input turnover-input"
+                      id="sectorOverlayInput"
+                      list="sectorStockList"
+                      placeholder="输入代码或名称，如 600519"
+                      autocomplete="off"
+                    />
+                    <datalist id="sectorStockList"></datalist>
+                    <button class="chip" id="sectorOverlayBtn" type="button">叠加</button>
+                    <button class="chip" id="sectorOverlayClear" type="button" hidden>清除叠加</button>
+                    <span class="turnover-hint" id="sectorOverlayLabel"></span>
+                  </div>
+
+                  <div class="market-chart sector-overlay-chart" id="sectorOverlayChart"></div>
+                  <p class="market-head-hint sector-overlay-hint">
+                    各线按区间首个有效值归一化为 100，只比走势不比绝对值；点图例可开关
+                  </p>
+                  <p class="market-empty" id="sectorOverlayEmpty" hidden></p>
+                </section>
+
+                <div class="sector-metrics" id="sectorMetrics">
+                  <section class="card sector-panel">
+                    <div class="market-chart-head">
+                      <h3 class="sector-metric-title">板块指数</h3>
+                      <span class="market-head-hint" id="sectorIndexHint"></span>
+                    </div>
+                    <div class="market-chart sector-metric-chart" id="sectorIndexChart"></div>
+                  </section>
+
+                  <section class="card sector-panel">
+                    <div class="market-chart-head">
+                      <h3 class="sector-metric-title">平均 PE（TTM）</h3>
+                      <span class="market-head-hint" id="sectorAvgPeHint"></span>
+                    </div>
+                    <div class="market-chart sector-metric-chart" id="sectorAvgPeChart"></div>
+                  </section>
+
+                  <section class="card sector-panel">
+                    <div class="market-chart-head">
+                      <h3 class="sector-metric-title">平均 PB（MRQ）</h3>
+                      <span class="market-head-hint" id="sectorAvgPbHint"></span>
+                    </div>
+                    <div class="market-chart sector-metric-chart" id="sectorAvgPbChart"></div>
+                  </section>
+
+                  <section class="card sector-panel">
+                    <div class="market-chart-head">
+                      <h3 class="sector-metric-title">加权平均 PE（整体法）</h3>
+                      <span class="market-head-hint" id="sectorWeightedPeHint"></span>
+                    </div>
+                    <div class="market-chart sector-metric-chart" id="sectorWeightedPeChart"></div>
+                  </section>
+
+                  <section class="card sector-panel">
+                    <div class="market-chart-head">
+                      <h3 class="sector-metric-title">加权平均 PB（整体法）</h3>
+                      <span class="market-head-hint" id="sectorWeightedPbHint"></span>
+                    </div>
+                    <div class="market-chart sector-metric-chart" id="sectorWeightedPbChart"></div>
+                  </section>
+                </div>
+
+                <p class="market-warning" id="sectorWarning" hidden></p>
+                <p class="market-disclaimer" id="sectorDisclaimer"></p>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- ============ 视图二：同业对比 ============ -->
