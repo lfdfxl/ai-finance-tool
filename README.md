@@ -1,13 +1,16 @@
 # AI 金融数据工具
 
 > A 股与场外基金的可视化分析工具：估值分位、财报、股息率、同业对比、基金净值与定投回测，全部数据可溯源，不含任何模拟行情。
+>
+> 完全开源，GPL-3.0，详见 [LICENSE](LICENSE)。
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)
 ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-D71F00)
 ![Frontend](https://img.shields.io/badge/前端-原生%20ES%20Module%20·%20零构建-blue)
 ![Database](https://img.shields.io/badge/数据库-SQLite%20%7C%20MySQL%20%7C%20PostgreSQL-4479A1)
-![Tests](https://img.shields.io/badge/测试-后端%20626%20·%20前端%20233-brightgreen)
+![Tests](https://img.shields.io/badge/测试-后端%20681%20·%20前端%20281-brightgreen)
+![License](https://img.shields.io/badge/License-GPL--3.0-blue)
 
 ---
 
@@ -25,6 +28,7 @@
 - [开发与测试](#开发与测试)
 - [已知限制](#已知限制)
 - [免责声明](#免责声明)
+- [开源协议](#开源协议)
 
 ---
 
@@ -50,6 +54,7 @@
 | --- | --- |
 | **股价 / PE / PB 绘图** | 支持 1/2/3/4/5/7/10 年区间与任意起止日期；前复权 / 后复权 / 不复权；估值分位带 P75/P50/P25 三条参考线；PE、PB、股价三条曲线可同图叠加（各指标独立 Y 轴，可分别开关） |
 | **大盘数据** | 7 个主要指数（上证 / 深证 / 创业板 / 科创50 / 沪深300 / 中证500 / 北证50）的当日点位、涨跌、成交额与振幅；点卡片切换到该指数的**当日分时**（含昨收基准线与均价线）与**近 20/60/120 日日 K + 成交量**；下方另有**沪深两市量能图**：逐日成交额与成交量双轴折线，可选 1/2/3/4/5 年，可叠加任意一只 A 股的成交额（第三轴）；量能序列落库并增量更新 |
+| **板块数据** | 与「大盘数据」同级切换（二级视图）。左侧 90 个行业列表（含当日涨跌幅、可筛选）；右侧五张图：板块指数、平均 PE、平均 PB、加权平均 PE、加权平均 PB，各带 P80 / P50 / P20 三条参考线；另有九线同框图，把板块指数、四项估值与大盘指数、任意个股按各自首个有效值归一化到 100 后同尺度绘制，图例可逐条开关 |
 | **财报数据** | 最多 32 期报告期指标（可切 12 / 16 / 20 / 24 / 28 / 32 期）：营收与净利、盈利能力、偿债与营运、每股指标四组图表 + 明细表；切换期数只读本地缓存 |
 | **股息率 / 股债利差** | 股息率与 10 年期国债收益率对比，给出利差曲线与历史分位；分红方案明细可查 |
 | **同业对比** | 2–6 只 A 股横向对比：每格「数值（行业中位数）+ 同业排名」，另配雷达图、估值-成长散点、归一化股价走势；行业基准取申万二级中位数并剔除 PE/PB ≤ 0 与 B 股 |
@@ -457,7 +462,7 @@ ai-finance-tool/
 │   │   ├── service/            # 业务编排：chart / finance / dividend / peer / fund / dca / backup ...
 │   │   ├── datasource/         # 上游适配：eastmoney / gfskills / tencent / fund / index / rate ...
 │   │   ├── repository/         # 数据访问
-│   │   ├── domain/models.py    # ORM 模型（25 张表，连同迁移表全库 27 张）
+│   │   ├── domain/models.py    # ORM 模型（29 张表，连同迁移表全库 30 张）
 │   │   ├── dto/                # 出入参模型
 │   │   ├── util/               # secretbox 加密 / transfer 传输 / envfile 读写
 │   │   ├── db/session.py       # 引擎与连接池（按 DB_BACKEND 分支）
@@ -485,7 +490,8 @@ ai-finance-tool/
 ├── start.bat / stop.bat / restart.bat   # Windows 入口
 ├── start.sh / stop.sh / restart.sh / status.sh   # Linux / macOS 入口
 ├── DELIVERY.md                 # 交付记录：每轮改动的根因与验证数据
-└── PITFALLS.md                 # 踩坑清单
+├── PITFALLS.md                 # 踩坑清单
+└── LICENSE                     # GPL-3.0
 ```
 
 ---
@@ -504,12 +510,14 @@ ai-finance-tool/
 | 同业基准 | 申万二级行业中位数 | 剔除 PE/PB ≤ 0 与 B 股；`BOARD_RANK` 4 级以上为地区/概念，不作同业基准 |
 | 大盘指数 | 快照 + 当日分时 + 日 K | 分时一个交易日约 241 点（09:30–15:00）；成交量折算为**亿手**、成交额**亿元**；日线在东财不可用时自动切腾讯备份源，两者成交量同单位 |
 | 量能序列 | 沪深两市逐日成交量 / 成交额 | 沪市取上证指数、深市取**深证综指**（覆盖全市场，不是成分股）；两市缺一侧的日期直接不出点，不拿半天数据冒充全天；`daily_ohlcv` 落库，按“缺哪年补哪年”增量更新 |
+| 板块估值 | 平均（算术）/ 加权（整体法） | 分类与指数沿用同花顺 90 个行业（`bk_881xxx`）；估值取东财全市场个股估值，按申万二级板块名归组。平均值为正样本均值；整体法为 Σ总市值 / Σ(总市值 / PE)，亏损股**整体剔除**，不只从分子剔除 |
 
 数据来源：
 
 - **行情 / 估值 / 财报 / 分红 / 国债收益率**：东方财富公开接口（`push2his`、`datacenter`、F10）
 - **大盘指数**：东方财富（快照 + 分时 + 日线）；日线东财优先、腾讯备份
 - **量能序列**：同花顺历史日线（按年取，含成交量与成交额）；东财/腾讯作为补充与备份
+- **板块**：行业分类与指数取自同花顺行业（`q.10jqka.com.cn` / `d.10jqka.com.cn`）；成分口径的估值取东财数据中心全市场估值明细（`RPT_VALUEANALYSIS_DET`），按 `BOARD_NAME` 归组
 - **基金净值 / 档案**：天天基金（`fund.eastmoney.com`）
 - **指数基准**：沪深 300 / 中证 500 / 创业板指，走东方财富日线接口
 - **可选**：广发证券 GF Skills 官方接口（需 API Key）
@@ -529,7 +537,7 @@ cd backend
 .venv\Scripts\python -m pytest tests/unit    # 只跑单测
 ```
 
-当前规模：**626 项通过**（unit + integration）。
+当前规模：**681 项通过**，1 项按日期条件跳过（周末无当日快照）。
 
 ### 前端
 
@@ -540,7 +548,7 @@ npm run typecheck # tsc --checkJs 严格模式，需 0 error
 npm run check     # 两者一起跑，提交前用它
 ```
 
-当前规模：**233 项通过**，`tsc` 严格检查 **0 error**。
+当前规模：**281 项通过**，`tsc` 严格检查 **0 error**。
 
 > 类型检查是项目的硬门槛：不允许用 `@ts-nocheck` 或放宽 `checkJs` 绕过，新增 JS 模块必须补 JSDoc 注解；纯类型文件（`assets/*/types.js`）末尾要有 `export {}` 才会被当作模块。
 >
@@ -590,4 +598,8 @@ npm run check     # 两者一起跑，提交前用它
 
 ---
 
-<sub>本仓库未附带开源许可证。如需引用、分发或用于商业用途，请先与作者联系。</sub>
+## 开源协议
+
+本项目以 **GPL-3.0** 协议完全开源，详见 [LICENSE](LICENSE)。
+
+Copyright (C) 2026 lfdfxl
