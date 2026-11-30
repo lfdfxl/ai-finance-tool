@@ -510,9 +510,13 @@ export function buildSectorMetricOption(points, key, band, opts) {
   const digits = opts && typeof opts.digits === "number" ? opts.digits : 2;
   const color = (opts && opts.color) || SECTOR_COLOR.index;
 
+  /** @type {number[]} */
   const numeric = values.filter((v) => typeof v === "number");
+  /** @type {Array<{key: "high"|"avg"|"low", value: number}>} */
   const lineValues = [];
-  ["high", "avg", "low"].forEach((k) => {
+  /** @type {Array<"high"|"avg"|"low">} */
+  const bandKeys = ["high", "avg", "low"];
+  bandKeys.forEach((k) => {
     const v = band ? band[k] : null;
     if (typeof v === "number" && Number.isFinite(v)) {
       numeric.push(v);
@@ -539,7 +543,7 @@ export function buildSectorMetricOption(points, key, band, opts) {
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "line" },
-      formatter: function (params) {
+      formatter: function (/** @type {any} */ params) {
         const first = params && params[0];
         if (!first) return "";
         const idx = first.dataIndex;
@@ -575,7 +579,7 @@ export function buildSectorMetricOption(points, key, band, opts) {
       axisLabel: {
         color: UI_COLOR.text3,
         fontSize: 11,
-        formatter: function (v) {
+        formatter: function (/** @type {any} */ v) {
           return Number(v).toFixed(axisDecimals);
         }
       }
@@ -597,7 +601,7 @@ export function buildSectorMetricOption(points, key, band, opts) {
           label: {
             position: "end",
             fontSize: 10,
-            formatter: function (item) {
+            formatter: function (/** @type {any} */ item) {
               return item.name;
             }
           },
@@ -628,7 +632,13 @@ export function buildSectorOverlayOption(points, overlay) {
   const stock = overlay && overlay.stock ? overlay.stock : null;
   const market = overlay && overlay.market ? overlay.market : null;
 
-  /** 各序列：date -> 原始值 */
+  /**
+   * 各序列：date -> 原始值。
+   *
+   * color 必须显式声明为 string：SECTOR_COLOR 是 Object.freeze 的，属性类型被收窄成
+   * 字面量（"#2f6fed"），数组按首元素推断后其它颜色就赋不进去（TS2322）。
+   * @type {Array<{key:string, name:string, color:string, selected:boolean, map:Map<string, number>}>}
+   */
   const defs = [
     {
       key: "sectorIndex",
@@ -691,16 +701,18 @@ export function buildSectorOverlayOption(points, overlay) {
 
   // 横轴取所有序列日期的并集：个股停牌日板块照常交易，用各自日期会错位
   const dateSet = new Set(rows.map((p) => p.date));
-  [stock, market].forEach(function (series) {
+  [stock, market].forEach(function (/** @type {any} */ series) {
     if (!series || !series.points) return;
-    series.points.forEach(function (p) {
+    series.points.forEach(function (/** @type {any} */ p) {
       dateSet.add(p.date);
     });
   });
   const dates = Array.from(dateSet).sort();
 
+  /** @type {Record<string, boolean>} */
   const selectedMap = {};
   const series = defs.map(function (def) {
+    /** @type {number|null} */
     let base = null;
     const values = dates.map(function (day) {
       const raw = def.map.get(day);
@@ -743,10 +755,10 @@ export function buildSectorOverlayOption(points, overlay) {
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "line" },
-      formatter: function (params) {
+      formatter: function (/** @type {any} */ params) {
         if (!params || !params.length) return "";
         const lines = ["<b>" + params[0].axisValue + "</b>"];
-        params.forEach(function (item) {
+        params.forEach(function (/** @type {any} */ item) {
           if (typeof item.data !== "number") return;
           lines.push(item.marker + item.seriesName + "：" + item.data.toFixed(2));
         });
@@ -772,7 +784,7 @@ export function buildSectorOverlayOption(points, overlay) {
       axisLabel: {
         color: UI_COLOR.text3,
         fontSize: 11,
-        formatter: function (v) {
+        formatter: function (/** @type {any} */ v) {
           return Number(v).toFixed(0);
         }
       }

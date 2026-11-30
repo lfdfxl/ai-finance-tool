@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
@@ -26,7 +26,7 @@ from app.datasource.turnover import (
 )
 from app.domain.models import Base
 from app.repository.daily_ohlcv_repo import DailyOhlcvRepository
-from app.service.market_service import MarketService
+from app.service.market_service import MarketService, required_last_trading_day
 
 
 # --------------------------------------------------------------------------- 夹具
@@ -164,9 +164,21 @@ def test_upsert_is_idempotent_and_keeps_amount(session: Session) -> None:
 
 
 # --------------------------------------------------------------------------- 服务
+def _recent_days(count: int = 3) -> List[str]:
+    """取「最近应到交易日」及其之前若干天，升序返回。
+
+    为什么不在用例里写死 ``2026-11-27``：服务判末端是否到齐用的是
+    ``required_last_trading_day(today, now)``——收盘后这个值就是「今天」，
+    写死日期意味着下一个交易日之后「已覆盖」永远不成立，用例必然开始回源。
+    这里用同一判据推导，用例才跟得上日历。
+    """
+    latest = required_last_trading_day(date.today(), datetime.now())
+    return [(latest - timedelta(days=offset)).isoformat() for offset in range(count - 1, -1, -1)]
+
+
 def _two_market_data() -> Dict[Tuple[str, str, int], List[OhlcvRow]]:
-    this_year = date.today().year
-    days = ["2026-11-25", "2026-11-26", "2026-11-27"]
+    days = _recent_days()
+    this_year = date.fromisoformat(days[-1]).year
     return {
         ("INDEX", "SH000001", this_year): [_row(d, amount="100000000000", volume="5000000000") for d in days],
         ("INDEX", "SZ399106", this_year): [_row(d, amount="200000000000", volume="7000000000") for d in days],
@@ -190,13 +202,14 @@ def test_first_load_fetches_and_sums_two_markets(session: Session) -> None:
 
 def _two_market_with_prev_year() -> Dict[Tuple[str, str, int], List[OhlcvRow]]:
     """包含上一年年末的数据：1 年区间跨两个自然年，起点必须真被覆盖。"""
-    this_year = date.today().year
+    days = _recent_days()
+    this_year = date.fromisoformat(days[-1]).year
     prev = this_year - 1
     return {
         ("INDEX", "SH000001", prev): [_row(f"{prev}-11-20", amount="100000000000", volume="5000000000")],
         ("INDEX", "SZ399106", prev): [_row(f"{prev}-11-20", amount="200000000000", volume="7000000000")],
-        ("INDEX", "SH000001", this_year): [_row(d, amount="100000000000", volume="5000000000") for d in ["2026-11-25", "2026-11-26", "2026-11-27"]],
-        ("INDEX", "SZ399106", this_year): [_row(d, amount="200000000000", volume="7000000000") for d in ["2026-11-25", "2026-11-26", "2026-11-27"]],
+        ("INDEX", "SH000001", this_year): [_row(d, amount="100000000000", volume="5000000000") for d in days],
+        ("INDEX", "SZ399106", this_year): [_row(d, amount="200000000000", volume="7000000000") for d in days],
     }
 
 

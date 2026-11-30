@@ -20,6 +20,14 @@ import {
 const API = "/api/v1";
 
 /**
+ * 搜索补全返回的个股条目（/stocks/search 的 items 元素）。
+ *
+ * @typedef {object} StockBrief
+ * @property {string} code 代码
+ * @property {string} name 名称
+ */
+
+/**
  * 模块状态。
  *
  * @type {{
@@ -337,13 +345,17 @@ function selectSector(code) {
   loadDetail();
 }
 
+let searchTimer = 0;
+
 /**
  * 输入时异步补全候选。
+ *
+ * 注意：`let searchTimer` 必须放在本注释块之前。夹在注释与函数声明之间会把
+ * JSDoc 与声明隔断，TypeScript 直接忽略注解，keyword 退回隐式 any（TS7006）。
  *
  * @param {string} keyword 关键字
  * @returns {void}
  */
-let searchTimer = 0;
 function scheduleSearch(keyword) {
   window.clearTimeout(searchTimer);
   const list = /** @type {HTMLDataListElement} */ (el("sectorStockList"));
@@ -361,11 +373,11 @@ function scheduleSearch(keyword) {
       .then(function (body) {
         if (!body || body.code !== "OK") return;
         const items = (body.data && body.data.items) || [];
-        items.forEach(function (item) {
+        items.forEach(function (/** @type {StockBrief} */ item) {
           stockNames.set(item.code, item.name);
         });
         list.innerHTML = items
-          .map(function (item) {
+          .map(function (/** @type {StockBrief} */ item) {
             return '<option value="' + esc(item.code) + " " + esc(item.name) + '"></option>';
           })
           .join("");

@@ -153,7 +153,18 @@ const TOKEN_KEY = "affin.adminToken";
  * @property {DbConfig|null} dbConfig 数据库连接面板的当前配置
  * @property {any} backup 自动备份设置（含 nextRunAt 等派生字段）
  * @property {any[]} backupRecords 备份执行记录
- * @property {object|null} setup 初始化状态
+ * @property {SetupStatus|null} setup 初始化状态
+ */
+
+/**
+ * 首次运行初始化状态（对应 /admin/setup 相关接口）。
+ *
+ * 单独抽成 typedef 而不是内联对象类型：state 字段一致性用例（tests/type-annotations.test.js）
+ * 用 `@property {…} name` 的正则统计字段，内联对象里的 `}` 会把正则截断。
+ * @typedef {object} SetupStatus
+ * @property {boolean} initialized 是否已完成初始化
+ * @property {number} userCount 已有用户数
+ * @property {string} defaultUsername 建议的账号名
  */
 
 /**
@@ -370,7 +381,7 @@ function showSetup() {
 }
 
 /** 初始化成功：先强调保存，再由管理员点按钮进入后台。 */
-function showSetupDone(username) {
+function showSetupDone(/** @type {string} */ username) {
   hideAllViews();
   el("setupDoneView").hidden = false;
   el("setupDoneUser").textContent = username;
@@ -383,7 +394,7 @@ function submitSetup() {
   var confirm = field("setupConfirm").value;
   var box = el("setupError");
 
-  function fail(message) {
+  function fail(/** @type {string} */ message) {
     box.textContent = message;
     box.hidden = false;
   }
