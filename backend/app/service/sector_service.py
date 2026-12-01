@@ -68,6 +68,13 @@ SECTOR_DEFAULT_DAYS = 250
 #: 行业目录的检查间隔（小时）：同花顺调整行业不是每天的事，一天查一次足够
 _CATALOG_TTL_HOURS = 24
 
+#: 估值底座目标历史：与详情可选的最大区间（5 年）一致。
+#: 东财全市场 5 年约 628 万行 / 629 页，一次拉完既慢又占库，
+#: 所以后台每轮只推进一段（约一年），由下一次请求或同一轮循环继续。
+_HISTORY_TARGET_DAYS = SECTOR_MAX_DAYS
+_BACKFILL_CHUNK_DAYS = SECTOR_DEFAULT_DAYS
+_BACKFILL_MAX_ROUNDS = 8
+
 #: 后台回填的并发互斥键（两个进程/两次请求只允许一个在跑）
 _BACKFILL_LOCK_KEY = "sector:valuation:backfill"
 _BACKFILL_LOCK_HOURS = 0.25
@@ -490,6 +497,13 @@ class SectorService:
             self._kick_backfill()
             return existing, False
 
+        if base_first is not None and start < date.fromisoformat(base_first):
+            # 底座初期只回填最近一年：选 3/5 年时不能把截断后的曲线当成全部历史。
+            warnings.append(
+                f"本地估值历史最早为 {base_first}，更早区间正在后台回填，刷新后可看完整曲线"
+            )
+            self._kick_backfill()
+
         # 底座与请求区间的交集才是能算的部分
         eff_start = max(start, date.fromisoformat(base_first)) if base_first else start
         eff_end = min(end, date.fromisoformat(base_last))
@@ -709,7 +723,14 @@ class SectorService:
                     _BACKFILL_LOCK_KEY, {"pid": id(self)}
                 )
                 session.commit()
-                written = self._backfill_once(session)
+                # 末端 + 历史按年推进：一轮里能补几段就补几段，避免让用户
+                # 自己刷新五次才看到 5 年估值。最多 8 轮防上游异常时无限跑。
+                written = 0
+                for _ in range(_BACKFILL_MAX_ROUNDS):
+                    count = self._backfill_once(session)
+                    if not count:
+                        break
+                    written += count
                 filled = self._warm_sector_index(session)
                 # 底座有新数据时聚合结果已经按日失效，必须整轮重算；
                 # 没有任何新数据就只补还算不出来的板块，避免每次空转 20 秒
@@ -761,7 +782,14 @@ class SectorService:
             logger.info("板块估值预热完成，本次计算 %s 个行业", done)
 
     def _backfill_once(self, session: Session) -> int:
-        """把估值底座补到最近交易日，返回本次写入的交易日数量。
+        """把估值底座补一段，返回本次写入的交易日数量。
+
+        两个方向，优先级从近到远：
+
+        1. **末端**：补到最近交易日（列表页涨跌幅/最新估值最需要）；
+        2. **历史**：末端齐了以后，每轮向前补约一年，直到覆盖 ``SECTOR_MAX_DAYS``。
+           旧实现只按 ``SECTOR_DEFAULT_DAYS``（250 交易日 ≈ 402 天）回填，
+           于是 3/5 年区间的 PE/PB 只剩最近一年，指数曲线却是全的。
 
         边拉边落，但**按完整交易日**写：一页 1 万行覆盖约 2.2 个交易日，
         页边界会把某一天切成两半。若按页直接整日替换，后半页会把前半页刚写的
@@ -772,17 +800,43 @@ class SectorService:
         today = date.today()
         required = required_last_trading_day(today, datetime.now())
         repo = SectorRepository(session)
-        _, base_last = repo.valuation_coverage()
+        base_first, base_last = repo.valuation_coverage()
+        target_start = today - timedelta(days=_calendar_span(_HISTORY_TARGET_DAYS))
 
-        if base_last is not None and date.fromisoformat(base_last) >= required:
-            return 0
-
-        target_start = today - timedelta(days=_calendar_span(SECTOR_DEFAULT_DAYS))
+        # 空库先从最近一年起步，避免首轮就拉 629 页 / 628 万行
+        tail_start: Optional[date] = None
+        tail_end: Optional[date] = None
         if base_last is None:
-            start = target_start
-        else:
+            tail_start = today - timedelta(days=_calendar_span(_BACKFILL_CHUNK_DAYS))
+            tail_end = today
+        elif date.fromisoformat(base_last) < required:
+            last = date.fromisoformat(base_last)
             # 末端的几天可能因当日数据未发布而缺失，回退两天重取，整日替换是幂等的
-            start = max(target_start, date.fromisoformat(base_last) - timedelta(days=2))
+            tail_start = max(target_start, last - timedelta(days=2))
+            # 老库可能落后好几年：末端同样按段推进，不做一次性全区间拉取
+            tail_end = min(
+                today, tail_start + timedelta(days=_calendar_span(_BACKFILL_CHUNK_DAYS))
+            )
+
+        history_start: Optional[date] = None
+        history_end: Optional[date] = None
+        if tail_start is None and base_first is not None:
+            first = date.fromisoformat(base_first)
+            if first > target_start:
+                history_end = first - timedelta(days=1)
+                history_start = max(
+                    target_start,
+                    history_end - timedelta(days=_calendar_span(_BACKFILL_CHUNK_DAYS)),
+                )
+
+        if tail_start is None and history_start is None:
+            return 0
+        if tail_start is not None:
+            assert tail_end is not None
+            start, end, direction = tail_start, tail_end, "末端"
+        else:
+            assert history_start is not None and history_end is not None
+            start, end, direction = history_start, history_end, "历史"
 
         buffer: Dict[str, List] = {}
         stats = {"rows": 0, "days": 0}
@@ -807,17 +861,21 @@ class SectorService:
                 buffer.setdefault(day, []).append(item)
             session.commit()
 
-        self.provider.fetch_valuation(start, today, on_page=handle)
+        self.provider.fetch_valuation(start, end, on_page=handle)
         for day in sorted(buffer):
             flush(day)
         session.commit()
 
-        _, base_last = repo.valuation_coverage()
+        first, last = repo.valuation_coverage()
         logger.info(
-            "板块估值底座已回填到 %s（本次写入 %s 行 / %s 天）",
-            base_last,
+            "板块估值底座[%s]区间 %s~%s 已写入（本次 %s 行 / %s 天，现有 %s~%s）",
+            direction,
+            start,
+            end,
             stats["rows"],
             stats["days"],
+            first,
+            last,
         )
         return stats["days"]
 

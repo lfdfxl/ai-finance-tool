@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -26,6 +26,7 @@ from app.service.backup_service import (
     CONFIG_TABLE_NAMES,
     REBUILDABLE_TABLES,
 )
+from app.service.market_service import required_last_trading_day
 from app.service.sector_service import SectorService
 
 
@@ -239,3 +240,147 @@ class TestBackfillCompleteness:
             ("2026-01-06", 3),
             ("2026-01-07", 1),
         ]
+
+    def test_extends_history_after_tail_is_current(self, monkeypatch):
+        """末端补齐后要按年向前补历史，不能让 3/5 年 PE/PB 只剩最近一年。
+
+        回归：底座起点被写死成 SECTOR_DEFAULT_DAYS（约 402 天），
+        2026-11-30 看 5 年时估值线从 2025-10 才开始，指数线却是全程。
+        """
+        from app.service import sector_service as module
+
+        today = date.today()
+        required = required_last_trading_day(today, datetime.now()).isoformat()
+        base_first = "2025-10-24"
+        ranges: list = []
+
+        class FakeRepo:
+            def __init__(self, _session):
+                pass
+
+            def valuation_coverage(self):
+                return base_first, required
+
+            def replace_day(self, day, rows):
+                return len(rows)
+
+        monkeypatch.setattr(module, "SectorRepository", FakeRepo)
+
+        class _Session:
+            def commit(self):
+                pass
+
+        class Provider:
+            def fetch_valuation(self, start, end, on_page=None):
+                ranges.append((start, end))
+                on_page([
+                    StockValuationPoint(
+                        code="A",
+                        trade_date=end.isoformat(),
+                        board_name="银行",
+                        stock_name="A",
+                        pe_ttm=Decimal("5"),
+                        pb_mrq=Decimal("0.5"),
+                        total_mv=Decimal("100"),
+                    )
+                ])
+
+        service = SectorService(Provider())  # type: ignore[arg-type]
+        assert service._backfill_once(_Session()) == 1  # type: ignore[arg-type]
+
+        start, end = ranges[0]
+        assert end == date.fromisoformat(base_first) - timedelta(days=1)
+        # 每轮只前进约一年，起点取「目标 5 年起点」与「分块起点」中较晚者
+        expected_start = max(
+            today - timedelta(days=module._calendar_span(module._HISTORY_TARGET_DAYS)),
+            end - timedelta(days=module._calendar_span(module._BACKFILL_CHUNK_DAYS)),
+        )
+        assert start == expected_start
+
+    def test_stale_tail_is_fetched_in_chunks(self, monkeypatch):
+        """本地底座落后多年时也要按段推进，不能一次拉满 5 年。"""
+        from app.service import sector_service as module
+
+        today = date.today()
+        ranges: list = []
+
+        class FakeRepo:
+            def __init__(self, _session):
+                pass
+
+            def valuation_coverage(self):
+                return "2021-01-01", "2021-01-01"
+
+            def replace_day(self, day, rows):
+                return len(rows)
+
+        monkeypatch.setattr(module, "SectorRepository", FakeRepo)
+
+        class _Session:
+            def commit(self):
+                pass
+
+        class Provider:
+            def fetch_valuation(self, start, end, on_page=None):
+                ranges.append((start, end))
+                on_page([
+                    StockValuationPoint(
+                        code="A",
+                        trade_date=end.isoformat(),
+                        board_name="银行",
+                        stock_name="A",
+                        pe_ttm=Decimal("5"),
+                        pb_mrq=Decimal("0.5"),
+                        total_mv=Decimal("100"),
+                    )
+                ])
+
+        service = SectorService(Provider())  # type: ignore[arg-type]
+        service._backfill_once(_Session())  # type: ignore[arg-type]
+
+        start, end = ranges[0]
+        assert end < today
+        assert end == start + timedelta(days=module._calendar_span(module._BACKFILL_CHUNK_DAYS))
+
+    def test_long_range_warns_and_kicks_history_backfill(self, monkeypatch):
+        """请求区间早于底座起点时必须明说，并安排补数，不能静默截断。"""
+        from types import SimpleNamespace
+
+        from app.service import sector_service as module
+
+        required = required_last_trading_day(date.today(), datetime.now()).isoformat()
+        warnings: list = []
+        kicks: list = []
+
+        class FakeRepo:
+            def __init__(self, _session):
+                pass
+
+            def load_valuation_range(self, *_args):
+                return []
+
+            def board_names(self):
+                return []
+
+            def valuation_coverage(self):
+                return "2025-10-24", required
+
+        monkeypatch.setattr(module, "SectorRepository", FakeRepo)
+
+        class _Session:
+            def commit(self):
+                pass
+
+        service = SectorService(object())  # type: ignore[arg-type]
+        monkeypatch.setattr(service, "_kick_backfill", lambda: kicks.append(1))
+        service._sync_valuation(
+            _Session(),  # type: ignore[arg-type]
+            SimpleNamespace(code="881155", name="银行"),
+            date(2021, 9, 1),
+            date.today(),
+            warnings,
+            boards_all=[],
+        )
+
+        assert kicks == [1]
+        assert any("2025-10-24" in w for w in warnings)
