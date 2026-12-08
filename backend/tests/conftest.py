@@ -46,6 +46,10 @@ from app.domain.enums import Adjust, Market  # noqa: E402
 #: 测试用匿名 clientId
 TEST_CLIENT_ID = "test-client-0001"
 
+#: 测试用初始管理员口令。不能用仓库里的默认值 Admin@123456 —— 启动守卫会拒绝，
+#: 而且那正是公开仓库里必须避免的弱口令。
+TEST_ADMIN_PASSWORD = "TestOnly#Admin2026"
+
 
 class FakeProvider:
     """确定性假数据源，用于精确断言。
@@ -172,6 +176,10 @@ def make_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "LOG_LEVEL": "WARNING",
             "ALLOW_SAMPLE_DATA": "true",
             "GF_SKILLS_APIKEY": "",
+            # 启动守卫要求强密钥：测试统一给一个固定的长随机值（仅测试用）
+            "AUTH_SECRET_KEY": "test-only-secret-key-0123456789abcdef0123456789abcdef",
+            # 启动守卫拒绝公开的默认口令：测试用专用口令（见 TEST_ADMIN_PASSWORD）
+            "ADMIN_INITIAL_PASSWORD": TEST_ADMIN_PASSWORD,
             # 测试客户端默认按管理端口构造，保证管理路由被挂载；
             # 需要验证普通端口隔离的用例可用 ACCESS_MODE=public 覆盖。
             "ACCESS_MODE": "admin",

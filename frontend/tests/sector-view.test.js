@@ -205,3 +205,54 @@ test("同框图：没有任何数据时不崩，系列为空", () => {
   assert.equal(option.series.length, 0);
   assert.deepEqual(option.xAxis.data, []);
 });
+
+test("同框图：个股 PE/PB 的颜色不能与板块平均 PE/PB 相同", () => {
+  const points = [{ date: "2026-01-05", close: 100, avgPe: 20, avgPb: 3 }];
+  const overlay = {
+    stock: {
+      code: "600519",
+      name: "贵州茅台",
+      kind: "stock",
+      points: [{ date: "2026-01-05", close: 1500, pe: 30, pb: 9 }]
+    }
+  };
+  const option = buildSectorOverlayOption(points, overlay);
+  const colorOf = (name) => option.series.find((s) => s.name === name).itemStyle.color;
+  assert.notEqual(colorOf("贵州茅台 PE"), colorOf("板块平均 PE"));
+  assert.notEqual(colorOf("贵州茅台 PB"), colorOf("板块平均 PB"));
+  // 个股内部两条线之间也要能区分
+  assert.notEqual(colorOf("贵州茅台 PE"), colorOf("贵州茅台 PB"));
+});
+
+test("单指标图：步长 0.25 的刻度标签必须保留两位小数", () => {
+  // 9.5~10.5 经 6% 外扩后 raw≈0.224，量级 0.1、归一化 2.24 → nice=2.5 → step=0.25
+  const points = [
+    { date: "2026-01-05", close: 9.5 },
+    { date: "2026-01-06", close: 10.5 }
+  ];
+  const option = buildSectorMetricOption(points, "close", null, { name: "板块指数" });
+  assert.equal(option.yAxis.interval, 0.25);
+  const label = option.yAxis.axisLabel.formatter;
+  // 旧实现按 log10(0.25)=0.602 向上取整只给 1 位，9.25 会显示成 9.3
+  assert.equal(label(option.yAxis.min), option.yAxis.min.toFixed(2));
+  assert.ok(String(label(option.yAxis.min)).includes("."));
+});
+
+test("单指标图：步长 2.5 时刻度标签不能被整数位砍掉小数", () => {
+  const points = [
+    { date: "2026-01-05", close: 89.5 },
+    { date: "2026-01-06", close: 100.5 }
+  ];
+  const option = buildSectorMetricOption(points, "close", null, { name: "板块指数" });
+  assert.equal(option.yAxis.interval, 2.5);
+  const label = option.yAxis.axisLabel.formatter;
+  // 旧实现 step>=1 一律 0 位小数，42.5 会显示成 43
+  assert.equal(label(option.yAxis.min), option.yAxis.min.toFixed(1));
+});
+
+test("详情请求不做单请求互斥：连点行业不会丢掉后一次请求", () => {
+  // 旧的 state.loadingDetail 互斥会把「点 B 时 A 还在飞」的 B 请求直接丢掉
+  assert.ok(!sectorJs.includes("loadingDetail"), "仍在用 loadingDetail 做互斥");
+  assert.match(sectorJs, /detailSeq/);
+  assert.match(sectorJs, /if \(seq !== detailSeq\) return;/);
+});

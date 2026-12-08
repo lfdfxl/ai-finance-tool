@@ -11,13 +11,15 @@
 
 from __future__ import annotations
 
+
+from tests.conftest import TEST_ADMIN_PASSWORD
 from typing import Dict, List, Optional
 
 from fastapi.testclient import TestClient
 
 from app.service.ai_gateway import AiReply, AiUpstreamError
 
-ADMIN = ("admin", "Admin@123456")
+ADMIN = ("admin", TEST_ADMIN_PASSWORD)
 
 
 def _admin_token(client: TestClient) -> str:

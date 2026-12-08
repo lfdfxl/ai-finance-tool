@@ -107,6 +107,32 @@ wait_healthy() {
     return 1
 }
 
+#: 启动守卫会在弱密钥下拒绝启动。这里提前检查，避免更新后启动失败再回滚。
+#: 不自动轮换：换密钥会让已签发的令牌与库里加密的厂商密钥全部失效。
+check_secret_strength() {
+    local file=$1 key
+    key=$(env_get AUTH_SECRET_KEY "$file" || true)
+    case "$key" in
+        dev-only-change-me|change-me|changeme|secret)
+            die "AUTH_SECRET_KEY 仍是公开仓库里的弱值，服务无法启动。
+     生成一个新的写进 $file：
+       openssl rand -hex 32
+     注意：换密钥会让已签发的登录令牌与「模型配置」里加密的厂商密钥失效，
+     换完需要在管理后台重新填写厂商密钥。" 1
+            ;;
+    esac
+    if [ "${#key}" -lt 32 ]; then
+        die "AUTH_SECRET_KEY 缺失或不足 32 位，服务无法启动。
+     生成一个写进 $file：
+       openssl rand -hex 32" 1
+    fi
+    if [ "$(env_get AUTO_CREATE_ADMIN "$file" || true)" = "true" ] \
+        && [ "$(env_get ADMIN_INITIAL_PASSWORD "$file" || true)" = "Admin@123456" ]; then
+        die "AUTO_CREATE_ADMIN=true 时不能沿用默认口令 Admin@123456（已随仓库公开）。
+     在 $file 里设置 ADMIN_INITIAL_PASSWORD，或去掉 AUTO_CREATE_ADMIN 改走初始化引导。" 1
+    fi
+}
+
 #: 用 sqlite3 的在线备份 API 拍一致性快照，不必停服务
 backup_db() {
     local dst=$1
@@ -144,6 +170,8 @@ step "1/6" "前置条件"
 [ -d "$APP/.git" ] || die "$APP 不是 git 仓库（首次部署请用 ./deploy.sh）"
 [ -x "$VENV/bin/python" ] || die "缺少 venv：$VENV（首次部署请用 ./deploy.sh）"
 command -v curl >/dev/null 2>&1 || die "缺少命令：curl"
+# 先查密钥：弱密钥下新版本会拒绝启动，等到重启失败再回滚太晚
+check_secret_strength "$ENV_FILE"
 
 OLD_COMMIT=$(git -C "$APP" rev-parse HEAD)
 [ -n "$BRANCH" ] || BRANCH=$(git -C "$APP" rev-parse --abbrev-ref HEAD)

@@ -489,6 +489,10 @@ export const SECTOR_COLOR = Object.freeze({
   weightedPb: "#b45309",
   market: "#64748b",
   stock: "#db2777",
+  // 个股 PE/PB 必须与「板块平均 PE/PB」区分开：同框图里四个都默认关闭，
+  // 用户勾选后如果颜色相同，根本分不清哪条是个股、哪条是板块平均。
+  stockPe: "#a21caf",
+  stockPb: "#65a30d",
   high: "#e5484d",
   mid: "#8b95a5",
   low: "#16a34a"
@@ -528,7 +532,9 @@ export function buildSectorMetricOption(points, key, band, opts) {
   // 参考线可能跑到画布外。但直接写死数据极值又会让端点刻度变成 44.1 / 922.1
   // 这种毛边值，所以先按 1/2/2.5/5 量级对齐到整齐刻度。
   const bounds = niceBounds(numeric, 5);
-  const axisDecimals = bounds.step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(bounds.step)));
+  // 小数位必须跟着**步长**走：step=0.25 用 1 位会显示成 0.3，step=2.5 用 0 位
+  // 会把 42.5 显示成 43，刻度标签和实际网格线全都对不上。
+  const axisDecimals = decimalsOf(bounds.step);
 
   const bandStyle = {
     high: { color: SECTOR_COLOR.high, label: "高估线" },
@@ -668,14 +674,14 @@ export function buildSectorOverlayOption(points, overlay) {
     defs.push({
       key: "stockPe",
       name: (stock.name || stock.code) + " PE",
-      color: SECTOR_COLOR.avgPe,
+      color: SECTOR_COLOR.stockPe,
       selected: false,
       map: toDateMap(stock.points || [], "pe")
     });
     defs.push({
       key: "stockPb",
       name: (stock.name || stock.code) + " PB",
-      color: SECTOR_COLOR.avgPb,
+      color: SECTOR_COLOR.stockPb,
       selected: false,
       map: toDateMap(stock.points || [], "pb")
     });
@@ -841,10 +847,32 @@ function niceBounds(values, ticks) {
   const magnitude = Math.pow(10, Math.floor(Math.log10(raw || 1)));
   const norm = raw / magnitude;
   const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
-  const step = nice * magnitude;
+  // 2.5 × 0.1 之类在浮点里可能留下 0.25000000000000006，先抹平再交给 ECharts，
+  // 否则刻度会按 interval 逐格累积误差。
+  const step = Number((nice * magnitude).toFixed(6));
+  // min/max 按步长取整后抹掉浮点毛边（17 × 2.5 可能得到 42.50000000000001），
+  // 否则 ECharts 会把它当端点值原样显示。
+  const digits = decimalsOf(step);
   return {
-    min: Math.floor(low / step) * step,
-    max: Math.ceil(high / step) * step,
+    min: Number((Math.floor(low / step) * step).toFixed(digits)),
+    max: Number((Math.ceil(high / step) * step).toFixed(digits)),
     step: step
   };
+}
+
+/**
+ * 一个步长需要几位小数才能精确显示。
+ *
+ * @param {number} step 步长
+ * @returns {number} 小数位数（0~6）
+ */
+function decimalsOf(step) {
+  if (!(step > 0) || !Number.isFinite(step)) return 0;
+  let value = step;
+  let digits = 0;
+  while (digits < 6 && Math.abs(value - Math.round(value)) > 1e-9) {
+    value *= 10;
+    digits += 1;
+  }
+  return digits;
 }

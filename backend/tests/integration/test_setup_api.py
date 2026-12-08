@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from tests.conftest import TEST_ADMIN_PASSWORD
 import pytest
 from fastapi.testclient import TestClient
 
@@ -102,7 +104,7 @@ class TestAutoCreateFlag:
             data = c.get("/api/v1/setup/status").json()["data"]
             assert data["initialized"] is True
             login = c.post("/api/v1/auth/login", json={
-                "username": "admin", "password": "Admin@123456",
+                "username": "admin", "password": TEST_ADMIN_PASSWORD,
             })
             assert login.status_code == 200
 

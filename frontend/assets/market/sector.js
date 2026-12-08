@@ -39,7 +39,6 @@ const API = "/api/v1";
  *   overlayLabel: string,
  *   detail: any,
  *   loadingList: boolean,
- *   loadingDetail: boolean,
  *   initialized: boolean,
  *   charts: Record<string, any>
  * }}
@@ -53,10 +52,16 @@ const state = {
   overlayLabel: "",
   detail: null,
   loadingList: false,
-  loadingDetail: false,
   initialized: false,
   charts: {}
 };
+
+/**
+ * 详情请求序号。每次发起请求自增，回调里只有序号仍是最新的才允许写回
+ * state —— 快速连点行业时旧请求的响应回来得晚，直接写会把新板块的图染成
+ * 旧板块的数据。
+ */
+let detailSeq = 0;
 
 /** 代码 → 名称缓存（叠加标签与搜索补全共用）。 */
 const stockNames = new Map();
@@ -267,18 +272,24 @@ function renderDetail() {
 /**
  * 拉取并渲染板块详情。
  *
+ * 不做「一次只允许一个请求」的互斥：那样用户从 A 点到 B 时，B 的请求会被
+ * 直接丢掉，页面停在 A 的高亮上。改为并发 + 序号校验，只认最后一次。
+ *
  * @returns {void}
  */
 function loadDetail() {
-  if (!state.selected || state.loadingDetail) return;
-  state.loadingDetail = true;
+  if (!state.selected) return;
+  const seq = ++detailSeq;
+  const code = state.selected;
   el("sectorTitle").textContent = "正在加载…";
 
   let qs = "?days=" + state.days;
   if (state.overlayCode) qs += "&overlay=" + encodeURIComponent(state.overlayCode);
 
-  getJson("/market/sectors/" + encodeURIComponent(state.selected) + qs)
+  getJson("/market/sectors/" + encodeURIComponent(code) + qs)
     .then(function (data) {
+      if (seq !== detailSeq) return;
+      if (data.code !== state.selected) return;
       state.detail = data;
       renderDetail();
       // 选中项的估值可用状态可能刚变化，列表同步刷一次
@@ -291,11 +302,9 @@ function loadDetail() {
       }
     })
     .catch(function (err) {
+      if (seq !== detailSeq) return;
       showWarning("板块数据获取失败：" + (err && err.message ? err.message : String(err)));
       el("sectorTitle").textContent = "板块";
-    })
-    .then(function () {
-      state.loadingDetail = false;
     });
 }
 

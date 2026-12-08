@@ -64,7 +64,14 @@ EMAIL_ALLOW = {
 }
 
 #: 允许出现的公开默认口令（写在代码里作为初始值，但必须在部署时修改）
-PASSWORD_ALLOW = {"Admin@123456", "Vip@12345678", "User@12345678", "Vip@12345678x"}
+PASSWORD_ALLOW = {
+    "Admin@123456",      # config 默认初始管理员口令，启动守卫强制部署方修改
+    "Vip@12345678",
+    "User@12345678",
+    "Vip@12345678x",
+    "TestOnly#Admin2026",  # tests/conftest.py 测试夹具
+    "Another#Passw0rd",    # test_config_db.py 校验「自定义口令可通过」
+}
 
 
 def git(*args: str) -> str:

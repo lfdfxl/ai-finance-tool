@@ -472,11 +472,15 @@ ssh -p 12200 -L 8849:127.0.0.1:8849 root@<服务器IP>   # -p 换成实际 SSH �
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `ACCESS_MODE` | `public` | `public` = 只读页，`admin` = 管理后台；由启动脚本按实例注入 |
-| `AUTH_SECRET_KEY` | `dev-only-change-me` | **必须改**；派生出账号令牌与密钥加密密钥 |
+| `AUTH_SECRET_KEY` | `dev-only-change-me` | **必须改**；派生出账号令牌与密钥加密密钥。启动守卫会拒绝弱值与不足 32 位的值 |
 | `ADMIN_USERNAME` | `admin` | 初始管理员账号 |
+| `ADMIN_INITIAL_PASSWORD` | `Admin@123456` | 仅 `AUTO_CREATE_ADMIN=true` 时使用；沿用默认值会被启动守卫拒绝 |
+| `ALLOW_INSECURE_SECRET` | `false` | 仅本地开发可设 `true`，放行弱密钥；生产不要开 |
 | `SEARCH_HISTORY_LIMIT` | `24` | 匿名搜索历史保留条数（前端按 3 行 × 8 列展示） |
 
 > `.env.example` 里 `SEARCH_HISTORY_LIMIT` 仍写着 `20`，是模板未跟上默认值变更。以代码默认 `24` 为准，或自行在 `.env` 中显式指定。
+
+**密钥守卫**：仓库公开后默认密钥与默认口令等于明文，而 `AUTH_SECRET_KEY` 同时用于签发管理员令牌、加密已存的 AI 厂商密钥与备份远端密码。因此应用启动时会校验：命中公开弱值或长度不足 32 位直接拒绝启动；`AUTO_CREATE_ADMIN=true` 且仍用默认口令同样拒绝。`deploy.sh` 新建 `.env` 时会自动生成 64 位随机密钥；`update.sh` 会在改动前检查，发现弱密钥就中止并给出生成命令（不自动轮换——换密钥会让已签发的令牌与加密的厂商密钥失效）。
 
 ### AI 厂商
 

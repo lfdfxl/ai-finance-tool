@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.datasource.turnover import OhlcvRow
@@ -24,15 +24,48 @@ class DailyOhlcvRepository:
         self.session = session
 
     def coverage(self, kind: str, code: str) -> Tuple[Optional[date], Optional[date]]:
-        """本地已积累的日期范围 (最早, 最新)；无数据时 (None, None)。"""
-        rows = self.session.execute(
-            select(DailyOhlcvRow.trade_date)
-            .where(DailyOhlcvRow.kind == kind, DailyOhlcvRow.code == code)
-            .order_by(DailyOhlcvRow.trade_date)
-        ).scalars().all()
-        if not rows:
+        """本地已积累的日期范围 (最早, 最新)；无数据时 (None, None)。
+
+        用 ``min/max`` 而不是把整列日期取回来排序：主键是
+        ``(kind, code, trade_date)``，聚合走索引，一次最多读两行；
+        原来的写法要搬 1250×6 行 Python 对象，列表页一次性调用 90 次就是
+        十多万行的白白反序列化。
+        """
+        row = self.session.execute(
+            select(
+                func.min(DailyOhlcvRow.trade_date),
+                func.max(DailyOhlcvRow.trade_date),
+            ).where(DailyOhlcvRow.kind == kind, DailyOhlcvRow.code == code)
+        ).one()
+        if not row or row[0] is None:
             return None, None
-        return date.fromisoformat(rows[0]), date.fromisoformat(rows[-1])
+        return date.fromisoformat(row[0]), date.fromisoformat(row[1])
+
+    def load_range_many(
+        self, kind: str, codes: Sequence[str], start: date, end: date
+    ) -> Dict[str, List[DailyOhlcvRow]]:
+        """一次读多个代码的区间日线，按代码分组（各组按日期升序）。
+
+        列表页要给 90 个板块各算一次涨跌幅，逐个 :meth:`load_range` 是 90 次
+        往返；这里合并成一次 ``IN`` 查询，SQLite 的参数上限（999）远高于板块数。
+        """
+        wanted = [c for c in codes if c]
+        if not wanted:
+            return {}
+        rows = self.session.execute(
+            select(DailyOhlcvRow)
+            .where(
+                DailyOhlcvRow.kind == kind,
+                DailyOhlcvRow.code.in_(wanted),
+                DailyOhlcvRow.trade_date >= start.isoformat(),
+                DailyOhlcvRow.trade_date <= end.isoformat(),
+            )
+            .order_by(DailyOhlcvRow.code, DailyOhlcvRow.trade_date)
+        ).scalars()
+        grouped: Dict[str, List[DailyOhlcvRow]] = {}
+        for row in rows:
+            grouped.setdefault(row.code, []).append(row)
+        return grouped
 
     def load_range(self, kind: str, code: str, start: date, end: date) -> List[DailyOhlcvRow]:
         """读本地区间内的日线，按日期升序。"""

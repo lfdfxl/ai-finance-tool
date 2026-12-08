@@ -302,3 +302,10 @@ def test_source_failure_without_cache_raises(session: Session) -> None:
     service = MarketService(FakeQuotes(), Broken())
     with pytest.raises(MarketDataSourceError):
         service.turnover(session, years=1)
+
+
+def test_ths_code_rejects_unsafe_characters() -> None:
+    """代码会被拼进上游路径，非法字符必须拒绝（纵深防御）。"""
+    for bad in ("../../x", "sh000001/../..", "abc def", "a", ""):
+        with pytest.raises(TurnoverDataSourceError):
+            ths_code("INDEX", bad)

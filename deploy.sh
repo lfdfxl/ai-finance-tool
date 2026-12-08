@@ -123,6 +123,53 @@ confirm() {
     case "$ans" in y|Y|yes|YES) return 0 ;; *) die "已取消" 1 ;; esac
 }
 
+env_get() {
+    local key=$1 file=$2 line val
+    [ -f "$file" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        case "$line" in
+            "$key="*)
+                val=${line#"$key="}
+                case "$val" in
+                    \"*\") val=${val#\"}; val=${val%\"} ;;
+                    \'*\') val=${val#\'}; val=${val%\'} ;;
+                esac
+                printf '%s' "$val"
+                return 0
+                ;;
+        esac
+    done < "$file"
+    return 1
+}
+
+#: 复用已有 .env 时先查密钥：弱密钥下应用会拒绝启动，装完才发现太晚。
+#: 不自动轮换：换密钥会让已签发的令牌与库里加密的厂商密钥全部失效。
+check_secret_strength() {
+    local file=$1 key
+    key=$(env_get AUTH_SECRET_KEY "$file" || true)
+    case "$key" in
+        dev-only-change-me|change-me|changeme|secret)
+            die "AUTH_SECRET_KEY 仍是公开仓库里的弱值，服务无法启动。
+     生成一个新的写进 $file：
+       openssl rand -hex 32
+     注意：换密钥会让已签发的登录令牌与「模型配置」里加密的厂商密钥失效，
+     换完需要在管理后台重新填写厂商密钥。" 3
+            ;;
+    esac
+    if [ "${#key}" -lt 32 ]; then
+        die "AUTH_SECRET_KEY 缺失或不足 32 位，服务无法启动。
+     生成一个写进 $file：
+       openssl rand -hex 32" 3
+    fi
+    if [ "$(env_get AUTO_CREATE_ADMIN "$file" || true)" = "true" ] \
+        && [ "$(env_get ADMIN_INITIAL_PASSWORD "$file" || true)" = "Admin@123456" ]; then
+        die "AUTO_CREATE_ADMIN=true 时不能沿用默认口令 Admin@123456（已随仓库公开）。
+     在 $file 里设置 ADMIN_INITIAL_PASSWORD，或去掉 AUTO_CREATE_ADMIN 改走初始化引导。" 3
+    fi
+}
+
 # ---------------------------------------------------------------- 计划
 step "1/7" "部署计划"
 info "目标目录  $TARGET_DIR"
@@ -225,6 +272,7 @@ fi
 step "5/7" "生成配置"
 if [ -f "$ENV_FILE" ]; then
     info ".env 已存在，保留原有配置"
+    check_secret_strength "$ENV_FILE"
     # 命令行显式给了监听参数就覆盖，否则静默忽略会让 --port 形同虚设
     if [ "$PORT_SET" = 1 ] || [ "$BIND_SET" = 1 ]; then
         warn "命令行指定了监听参数，覆盖 .env 里的 HOST/PORT"

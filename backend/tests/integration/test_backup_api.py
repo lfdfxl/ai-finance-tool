@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from tests.conftest import TEST_ADMIN_PASSWORD
 import base64
 import io
 import zipfile
@@ -12,7 +14,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_module
 
-ADMIN = ("admin", "Admin@123456")
+ADMIN = ("admin", TEST_ADMIN_PASSWORD)
 
 
 def _login(client: TestClient) -> dict:

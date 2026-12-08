@@ -44,6 +44,8 @@ _HEADERS = {
     "Referer": "http://stockpage.10jqka.com.cn/",
 }
 _DATA_RE = re.compile(r'"data":"([^"]*)"')
+#: 允许拼进上游路径的代码字符：字母数字，4–12 位
+_SAFE_CODE = re.compile(r"[A-Za-z0-9]{4,12}")
 
 #: 上证指数在同花顺的历史代码
 _SH_INDEX_ALIAS = {"SH000001": "hs_1A0001"}
@@ -89,7 +91,14 @@ def ths_code(kind: str, code: str) -> str:
     Note:
         板块指数走 ``bk_881121`` 前缀。行业代码本身以 88 开头，
         与 ``hs_`` 前缀的指数/个股不冲突。
+
+    Raises:
+        TurnoverDataSourceError: 代码含非法字符（会破坏上游 URL 路径）。
     """
+    # 纵深防御：代码最终会被拼进上游路径，只放行字母数字，
+    # 避免 ``../`` 之类的输入穿透路径。调用方仍应先做白名单/格式校验。
+    if not _SAFE_CODE.fullmatch(code or ""):
+        raise TurnoverDataSourceError(f"代码含非法字符：{code!r}")
     if kind == "SECTOR":
         return "bk_" + code
     if kind == "INDEX":

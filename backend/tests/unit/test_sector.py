@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+import inspect
+
 import pytest
 
 from app.datasource.sector import StockValuationPoint
@@ -286,7 +288,9 @@ class TestBackfillCompleteness:
                 ])
 
         service = SectorService(Provider())  # type: ignore[arg-type]
-        assert service._backfill_once(_Session()) == 1  # type: ignore[arg-type]
+        written = service._backfill_once(_Session())  # type: ignore[arg-type]
+        assert len(written) == 1
+        assert written == [ranges[0][1].isoformat()]
 
         start, end = ranges[0]
         assert end == date.fromisoformat(base_first) - timedelta(days=1)
@@ -384,3 +388,410 @@ class TestBackfillCompleteness:
 
         assert kicks == [1]
         assert any("2025-10-24" in w for w in warnings)
+
+
+class TestIncrementalWarm:
+    """预热只补缺的段，覆盖标记取并集 —— 否则每天都要重算 5 年。"""
+
+    @staticmethod
+    def _row(start: str | None, end: str | None):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(code="881155", name="银行", valuation_start=start, valuation_end=end)
+
+    def test_never_computed_returns_full_range(self) -> None:
+        """从没算过就整段算，不要退化成「只算最近一年」。"""
+        gaps = SectorService._valuation_gaps(
+            self._row(None, None), date(2021, 12, 1), date(2026, 12, 1)
+        )
+        assert gaps == [(date(2021, 12, 1), date(2026, 12, 1))]
+
+    def test_history_and_tail_are_two_separate_gaps(self) -> None:
+        """已覆盖中间一段时，只补前面的历史段和后面的增量段。"""
+        gaps = SectorService._valuation_gaps(
+            self._row("2025-10-24", "2026-11-28"), date(2021, 12, 1), date(2026, 12, 1)
+        )
+        assert gaps == [
+            (date(2021, 12, 1), date(2025, 10, 23)),
+            (date(2026, 11, 29), date(2026, 12, 1)),
+        ]
+
+    def test_fully_covered_returns_nothing(self) -> None:
+        gaps = SectorService._valuation_gaps(
+            self._row("2021-01-01", "2026-12-31"), date(2021, 12, 1), date(2026, 12, 1)
+        )
+        assert gaps == []
+
+    def test_merge_days_bridges_weekend(self) -> None:
+        """周五与下周一应当并成一段，不必为它拆两次聚合查询。"""
+        from app.service.sector_service import _merge_days
+
+        assert _merge_days(["2026-11-27", "2026-11-30"]) == [
+            (date(2026, 11, 27), date(2026, 11, 30))
+        ]
+
+    def test_merge_days_splits_distant_days(self) -> None:
+        from app.service.sector_service import _merge_days
+
+        assert _merge_days(["2026-01-05", "2026-03-10"]) == [
+            (date(2026, 1, 5), date(2026, 1, 5)),
+            (date(2026, 3, 10), date(2026, 3, 10)),
+        ]
+
+    def test_merge_segments_dedups_overlap(self) -> None:
+        """历史段与「底座刚写入的日期」重叠时不能算两遍。"""
+        from app.service.sector_service import _merge_segments
+
+        merged = _merge_segments(
+            [(date(2026, 1, 1), date(2026, 6, 1)), (date(2026, 3, 1), date(2026, 12, 1))]
+        )
+        assert merged == [(date(2026, 1, 1), date(2026, 12, 1))]
+
+    def test_mark_valuation_unions_coverage(self) -> None:
+        """增量补算尾部不能让 valuation_start 后退（回归：历史被标成没算）。"""
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        from app.domain.models import SectorCatalogRow
+        from app.repository.sector_repo import SectorRepository
+
+        engine = create_engine("sqlite://")
+        SectorCatalogRow.__table__.create(engine)
+        with Session(engine) as session:
+            session.add(
+                SectorCatalogRow(code="881155", name="银行", sort_order=0, sw_boards="银行")
+            )
+            session.flush()
+            repo = SectorRepository(session)
+            repo.mark_valuation("881155", date(2021, 1, 4), date(2026, 11, 28), 40)
+            repo.mark_valuation("881155", date(2026, 11, 29), date(2026, 12, 1), 42)
+            session.commit()
+
+            row = repo.get_catalog("881155")
+            assert row is not None
+            assert row.valuation_start == "2021-01-04"
+            assert row.valuation_end == "2026-12-01"
+            assert row.valuation_sample_size == 42
+
+
+class TestRequestBudget:
+    """请求路径只补小缺口，大缺口交给后台，不能把 worker 占死。"""
+
+    def test_large_gap_is_deferred_to_backfill(self, monkeypatch) -> None:
+        from types import SimpleNamespace
+
+        from app.service import sector_service as module
+
+        warnings: list = []
+        kicks: list = []
+
+        class FakeRepo:
+            def __init__(self, _session):
+                pass
+
+            def load_valuation_range(self, *_args):
+                return []
+
+            def board_names(self):
+                return ["银行"]
+
+            def valuation_coverage(self):
+                return "2021-09-01", "2026-11-28"
+
+        monkeypatch.setattr(module, "SectorRepository", FakeRepo)
+
+        class _Session:
+            def commit(self):
+                pass
+
+        expected = [
+            (date(2026, 1, 1) + timedelta(days=i)).isoformat() for i in range(200)
+        ]
+
+        service = SectorService(object())  # type: ignore[arg-type]
+        monkeypatch.setattr(service, "_kick_backfill", lambda: kicks.append(1))
+        _, wrote = service._sync_valuation(
+            _Session(),  # type: ignore[arg-type]
+            SimpleNamespace(code="881155", name="银行"),
+            date(2026, 1, 1),
+            date(2026, 11, 28),
+            warnings,
+            boards_all=["银行"],
+            expected_dates=expected,
+        )
+
+        assert wrote is False
+        assert kicks == [1]
+        assert any("待后台补齐" in w for w in warnings)
+
+    def test_small_gap_is_computed_inline(self, monkeypatch) -> None:
+        """日常只缺一两天时必须当场算，不该让用户等后台。"""
+        from types import SimpleNamespace
+
+        from app.service import sector_service as module
+
+        warnings: list = []
+
+        class FakeRepo:
+            def __init__(self, _session):
+                pass
+
+            def load_valuation_range(self, *_args):
+                return []
+
+            def board_names(self):
+                return ["银行"]
+
+            def valuation_coverage(self):
+                return "2021-09-01", "2026-11-28"
+
+            def load_points(self, *_args):
+                return [
+                    StockValuationDailyRow(
+                        code="A",
+                        trade_date="2026-11-28",
+                        board_name="银行",
+                        stock_name="A",
+                        pe_ttm=Decimal("5"),
+                        pb_mrq=Decimal("0.5"),
+                        total_mv=Decimal("100"),
+                    )
+                ]
+
+            def clear_valuation_range(self, *_args):
+                return 0
+
+            def upsert_valuation(self, *_args):
+                return 1
+
+            def mark_valuation(self, *_args):
+                return None
+
+        monkeypatch.setattr(module, "SectorRepository", FakeRepo)
+
+        class _Session:
+            def commit(self):
+                pass
+
+        service = SectorService(object())  # type: ignore[arg-type]
+        monkeypatch.setattr(service, "_kick_backfill", lambda: None)
+        merged, wrote = service._sync_valuation(
+            _Session(),  # type: ignore[arg-type]
+            SimpleNamespace(code="881155", name="银行"),
+            date(2026, 11, 1),
+            date(2026, 11, 28),
+            warnings,
+            boards_all=["银行"],
+            expected_dates=["2026-11-28"],
+        )
+
+        assert wrote is True
+        assert merged == {}
+
+
+class TestBackfillLock:
+    """别人持锁时早退，不能把对方的锁删掉。"""
+
+    def test_early_exit_keeps_other_lock(self, monkeypatch) -> None:
+        from contextlib import contextmanager
+
+        from app.db import session as db_session
+        from app.service import sector_service as module
+
+        deleted: list = []
+        disposed: list = []
+        started: list = []
+
+        class FakeCache:
+            def __init__(self, _session):
+                pass
+
+            def get(self, _key, _ttl):
+                return {"pid": 999}
+
+            def put(self, *_args):
+                raise AssertionError("读到别人的锁时不该覆盖")
+
+            def delete(self, key):
+                deleted.append(key)
+
+        class FakeSession:
+            def commit(self):
+                pass
+
+        class FakeDB:
+            def __init__(self, _settings):
+                pass
+
+            @contextmanager
+            def session(self):
+                yield FakeSession()
+
+            def dispose(self):
+                disposed.append(1)
+
+        monkeypatch.setattr(module, "MarketCacheRepository", FakeCache)
+        monkeypatch.setattr(db_session, "Database", FakeDB)
+        monkeypatch.setattr(
+            SectorService, "_backfill_once", lambda self, session: started.append(1) or []
+        )
+
+        SectorService(object())._run_backfill()  # type: ignore[arg-type]
+
+        assert started == [], "别人持锁时不该开始回填"
+        assert deleted == [], "早退分支不能释放别人的锁"
+        assert disposed == [1], "无论是否持锁都要释放引擎"
+
+
+class TestWarmIncrementalRun:
+    """预热是增量推进：首次全段，之后只补新增段，不会每天重算 5 年。"""
+
+    @staticmethod
+    def _engine():
+        from sqlalchemy import create_engine
+
+        from app.domain.models import (
+            MarketCache,
+            SectorCatalogRow,
+            SectorValuationDailyRow,
+            StockValuationDailyRow,
+        )
+
+        engine = create_engine("sqlite://")
+        tables = [
+            SectorCatalogRow.__table__,
+            StockValuationDailyRow.__table__,
+            SectorValuationDailyRow.__table__,
+            MarketCache.__table__,
+        ]
+        for table in tables:
+            table.create(engine)
+        return engine
+
+    @staticmethod
+    def _seed(session, days: list) -> None:
+        """给「银行」板块铺两只股票在给定交易日的估值。"""
+        from app.domain.models import StockValuationDailyRow
+
+        for day in days:
+            for code, pe in (("A", "5"), ("B", "15")):
+                session.add(
+                    StockValuationDailyRow(
+                        code=code,
+                        trade_date=day,
+                        board_name="银行",
+                        stock_name=code,
+                        pe_ttm=Decimal(pe),
+                        pb_mrq=Decimal("0.5"),
+                        total_mv=Decimal("100"),
+                    )
+                )
+        session.flush()
+
+    def test_first_run_fills_then_second_run_is_noop(self) -> None:
+        from sqlalchemy.orm import Session
+
+        from app.domain.models import SectorCatalogRow, SectorValuationDailyRow
+        from app.repository.sector_repo import SectorRepository
+
+        engine = self._engine()
+        days = ["2026-01-05", "2026-01-06", "2026-01-07"]
+        with Session(engine) as session:
+            session.add(SectorCatalogRow(code="881155", name="银行", sort_order=0, sw_boards="银行"))
+            self._seed(session, days)
+            session.commit()
+
+            service = SectorService(object())  # type: ignore[arg-type]
+            service._warm_sector_valuation(session)
+
+            repo = SectorRepository(session)
+            row = repo.get_catalog("881155")
+            assert row is not None
+            assert row.valuation_start == "2026-01-05"
+            assert row.valuation_end == "2026-01-07"
+            assert len(repo.load_valuation_range("881155", date(2026, 1, 1), date(2026, 1, 31))) == 3
+
+            # 再跑一次不该产生任何新的计算：覆盖区间已经齐了
+            service._warm_sector_valuation(session)
+            assert len(repo.load_valuation_range("881155", date(2026, 1, 1), date(2026, 1, 31))) == 3
+
+    def test_history_push_moves_start_back_without_recomputing_tail(self) -> None:
+        from sqlalchemy.orm import Session
+
+        from app.domain.models import SectorCatalogRow
+        from app.repository.sector_repo import SectorRepository
+
+        engine = self._engine()
+        with Session(engine) as session:
+            session.add(SectorCatalogRow(code="881155", name="银行", sort_order=0, sw_boards="银行"))
+            self._seed(session, ["2026-01-05", "2026-01-06"])
+            session.commit()
+
+            service = SectorService(object())  # type: ignore[arg-type]
+            service._warm_sector_valuation(session)
+
+            # 底座往前补了一段历史
+            self._seed(session, ["2025-12-29", "2025-12-30"])
+            session.commit()
+            service._warm_sector_valuation(session)
+
+            repo = SectorRepository(session)
+            row = repo.get_catalog("881155")
+            assert row is not None
+            assert row.valuation_start == "2025-12-29"
+            assert row.valuation_end == "2026-01-06"
+            # 尾部两天的数据没被「整段重算」清空
+            assert len(repo.load_valuation_range("881155", date(2026, 1, 5), date(2026, 1, 6))) == 2
+
+
+    def test_upsert_overwrites_residual_row_without_pk_conflict(self) -> None:
+        """并发残留的旧行不能让纯 INSERT 撞主键（回归：两个实例同时回填）。
+
+        复现方式：不清空区间，直接对已存在的 (sector_code, trade_date) 再写一次，
+        等价于另一个进程先一步插入了同一天的行。
+        """
+        from sqlalchemy.orm import Session
+
+        from app.repository.sector_repo import SectorRepository
+
+        engine = self._engine()
+        base = {
+            "trade_date": "2026-01-05",
+            "avg_pb": Decimal("1"),
+            "weighted_pe": Decimal("10"),
+            "weighted_pb": Decimal("1"),
+            "sample_size": 2,
+        }
+        with Session(engine) as session:
+            repo = SectorRepository(session)
+            repo.upsert_valuation("881155", [dict(base, avg_pe=Decimal("10"))], "src")
+            session.commit()
+            repo.upsert_valuation("881155", [dict(base, avg_pe=Decimal("12"))], "src")
+            session.commit()
+
+            rows = repo.load_valuation_range("881155", date(2026, 1, 1), date(2026, 1, 31))
+            assert len(rows) == 1
+            assert Decimal(str(rows[0].avg_pe)) == Decimal("12")
+
+
+class TestMarketCodeWhitelist:
+    """对照大盘必须走白名单：非法值会被拼进上游 URL 并落 daily_ohlcv。"""
+
+    def test_whitelist_covers_known_indexes(self) -> None:
+        from app.service.sector_service import MARKET_CODES
+
+        assert "SH000001" in MARKET_CODES
+        assert "SZ399106" in MARKET_CODES
+
+    def test_lowercase_and_traversal_not_in_whitelist(self) -> None:
+        from app.service.sector_service import MARKET_CODES
+
+        # 小写 sh000001 经 ths_code 会变成 hs_000001（平安银行），必须先拦下
+        assert "sh000001" not in MARKET_CODES
+        assert "../../x" not in MARKET_CODES
+
+    def test_controller_rejects_unknown_market_code(self) -> None:
+        from app.controller import sector as controller
+
+        src = inspect.getsource(controller.sector_detail)
+        assert "MARKET_CODES" in src, "详情接口必须校验对照指数白名单"

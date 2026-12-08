@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import logging
 from pathlib import Path
 from typing import List
 
@@ -26,6 +27,14 @@ from app.util.db_url import build_database_url, detect_kind, mask_url
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 # 仓库根目录（.../ai-finance-tool）
 PROJECT_ROOT = BACKEND_ROOT.parent
+
+
+#: 仓库已公开，这些密钥值等于明文：命中即拒绝启动
+WEAK_SECRET_KEYS = frozenset({"dev-only-change-me", "change-me", "changeme", "secret"})
+#: 密钥最小长度（deploy.sh 用 secrets.token_hex(32) 生成 64 位）
+MIN_SECRET_KEY_LEN = 32
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -72,6 +81,8 @@ class Settings(BaseSettings):
     auth_secret_key: str = Field(default="dev-only-change-me")
     admin_username: str = Field(default="admin")
     admin_initial_password: str = Field(default="Admin@123456")
+    # 本地开发/测试可显式放行弱密钥；生产不要开。
+    allow_insecure_secret: bool = Field(default=False)
     # 首次运行是否自动建管理员。默认 False：改为打开管理页由管理员自己设置账号密码
     # （setup 引导页），避免部署脚本生成的随机密码没人知道。
     # 无人值守部署（CI/容器）可设 AUTO_CREATE_ADMIN=true 保留旧的自动创建行为。
@@ -122,14 +133,24 @@ class Settings(BaseSettings):
         ``.env.example`` 里 ``DB_HOST=`` / ``DB_PORT=`` 这类键是留空的，照 README
         复制成 ``.env`` 后空串会直接送进 int 字段，pydantic 抛 ValidationError，
         进程起不来。留空的语义本来就是「用默认值」，因此在入口处丢掉空串键。
+
+        但「被丢掉」这件事不能静默：``AUTH_SECRET_KEY=`` 留空会落到公开仓库里的
+        弱值上（由 :meth:`check_auth_secret` 拒绝启动），其它字段被换回默认值也
+        需要留下痕迹，否则运维改了半天 .env 却不知道改动没生效。
         """
         if not isinstance(values, dict):
             return values
-        return {
-            key: value
+        dropped = [
+            key
             for key, value in values.items()
-            if not (isinstance(value, str) and value.strip() == "")
-        }
+            if isinstance(value, str) and value.strip() == ""
+        ]
+        if dropped:
+            logger.warning(
+                "配置项 %s 在 .env 里是空值，按「未配置」处理并回落到默认值",
+                ", ".join(sorted(dropped)),
+            )
+        return {key: value for key, value in values.items() if key not in dropped}
 
     @model_validator(mode="after")
     def _compose_database_url(self) -> "Settings":
@@ -188,6 +209,33 @@ class Settings(BaseSettings):
         path = self.sqlite_path
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
+
+    def check_auth_secret(self) -> None:
+        """启动守卫：拒绝公开仓库里已知的弱密钥与默认口令。
+
+        仓库公开后 ``dev-only-change-me`` 与 ``Admin@123456`` 等于明文。这个密钥
+        同时用于签发管理员令牌与加密已存的 AI 厂商密钥、备份远端密码，弱密钥等于
+        任何人可伪造管理员令牌、解开库里的密文。``_drop_blank_values`` 又会把留空
+        静默换成默认值，因此必须在启动时拦下，而不是等运行时。
+
+        Raises:
+            RuntimeError: 密钥命中弱值/过短，或自动建管理员时仍用默认口令。
+        """
+        if self.allow_insecure_secret:
+            return
+        key = self.auth_secret_key.strip()
+        if key.lower() in WEAK_SECRET_KEYS or len(key) < MIN_SECRET_KEY_LEN:
+            raise RuntimeError(
+                "AUTH_SECRET_KEY 不可用：命中公开仓库里的弱值或长度不足 "
+                f"{MIN_SECRET_KEY_LEN} 位。请在 backend/.env 里设置随机值："
+                "openssl rand -hex 32（仅本地开发可设 ALLOW_INSECURE_SECRET=true 放行）"
+            )
+        if self.auto_create_admin and self.admin_initial_password == "Admin@123456":
+            raise RuntimeError(
+                "AUTO_CREATE_ADMIN=true 时不能沿用默认口令 Admin@123456（已随仓库公开）。"
+                "请在 backend/.env 里设置 ADMIN_INITIAL_PASSWORD，"
+                "或去掉 AUTO_CREATE_ADMIN 改走 8849 的初始化引导"
+            )
 
 
 @lru_cache(maxsize=1)

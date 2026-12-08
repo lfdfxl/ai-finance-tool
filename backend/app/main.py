@@ -61,6 +61,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         None
     """
     settings = get_settings()
+    # 启动守卫：弱密钥 / 默认口令在公开仓库里等于明文，必须在迁移建表之前拦下
+    settings.check_auth_secret()
     setup_logging(settings.log_level)
     # 连接串含密码（明文或 URL 编码都能还原），日志只输出脱敏版本
     logger.info("服务启动中 DATABASE_URL=%s", settings.masked_database_url)

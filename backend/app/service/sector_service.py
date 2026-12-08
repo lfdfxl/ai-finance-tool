@@ -77,11 +77,34 @@ _BACKFILL_MAX_ROUNDS = 8
 
 #: 后台回填的并发互斥键（两个进程/两次请求只允许一个在跑）
 _BACKFILL_LOCK_KEY = "sector:valuation:backfill"
-_BACKFILL_LOCK_HOURS = 0.25
+#: 锁的兜底过期时间。正常结束会主动删键，这里只管进程崩溃/被 kill 的场景；
+#: 首次部署要回填 5 年底座并完成 90 个板块的聚合，按分钟计，留 1 小时。
+_BACKFILL_LOCK_HOURS = 1.0
 
 #: 估值带分位（与股价/PE/PB 页面保持同一标准）
 _HIGH_PERCENTILE = Decimal("0.8")
 _LOW_PERCENTILE = Decimal("0.2")
+
+#: 请求路径里最多同步补算的交易日数。超过就交给后台回填：
+#: 用户点「5 年」时若底座刚补完历史、聚合还没跟上，缺的是八百多天，
+#: 在请求线程里现算会把 worker 占住几十秒。缺 1~2 天（日常增量）才同步算。
+_REQUEST_SYNC_MAX_DAYS = 30
+
+#: 后台预热不受上面的预算限制（它本来就是后台线程）
+_WARM_SYNC_BUDGET = 1_000_000
+
+#: 「该板块在该区间算不出估值」的负缓存 TTL。key 里带底座日期范围指纹，
+#: 底座一变 key 就变，天然失效；TTL 只兜住「底座中间某天被整日替换」的情况。
+_EMPTY_CACHE_TTL_HOURS = 12
+_EMPTY_CACHE_PREFIX = "sector:valuation:empty:"
+
+#: 板块名清单的进程内缓存时长：底座一天只更新一次，每次请求都 DISTINCT
+#: 147 万行没有任何意义。
+_BOARD_NAMES_TTL_SECONDS = 3600.0
+
+#: 后台回填的最小触发间隔（秒）。列表页在若干行业缺少指数时每次都会触发，
+#: 不加节流就会出现「跑一轮空转 20 秒 → 下次请求再来一轮」的循环。
+_KICK_MIN_INTERVAL_SECONDS = 600.0
 
 _SECTOR_DISCLAIMER = (
     "板块分类沿用同花顺行业，板块指数取自同花顺行业指数；"
@@ -180,6 +203,10 @@ class SectorService:
         self.chart_service = chart_service
         self._backfill_thread: Optional[threading.Thread] = None
         self._backfill_guard = threading.Lock()
+        #: 板块名清单（``board_names()``）的进程内缓存：(取数时刻, 清单)
+        self._boards_cache: Optional[Tuple[float, List[str]]] = None
+        #: 上次触发后台回填的时刻（monotonic），用于节流
+        self._last_kick_at = 0.0
 
     # ------------------------------------------------------------------ 目录
     def catalog(self, session: Session) -> SectorCatalog:
@@ -299,7 +326,7 @@ class SectorService:
         )
         fetched = fetched or val_fetched
 
-        boards = resolve_boards(row.name, repo.board_names())
+        boards = resolve_boards(row.name, self._board_names(session, repo))
         points: List[SectorPoint] = []
         index_vals: List[Optional[Decimal]] = []
         avg_pe_vals: List[Optional[Decimal]] = []
@@ -386,7 +413,8 @@ class SectorService:
                 warnings.append("行业目录本次未能校验，展示的是本地已有分类")
                 return False
             raise
-        boards = repo.board_names()
+        # 目录正在校验，板块名清单必须是最新的（新板块可能已被底座回填）
+        boards = self._board_names(session, repo, refresh=True)
         payload = []
         for item in items:
             targets = resolve_boards(item.name, boards) if boards else ()
@@ -394,6 +422,23 @@ class SectorService:
         repo.upsert_catalog(payload)
         cache.put("sector:catalog:checked", {"count": len(payload)})
         return True
+
+    def _board_names(
+        self, session: Session, repo: SectorRepository, refresh: bool = False
+    ) -> List[str]:
+        """取底座里出现过的申万二级板块名（带进程内缓存）。
+
+        ``SELECT DISTINCT board_name`` 要扫 147 万行；详情页每打开一个板块、
+        预热每循环一个行业都会调一次，缓存一小时足够（底座一天只更新一次）。
+        目录被刷新（``refresh=True``）时强制重取——新的行业可能对应新板块。
+        """
+        now = time.monotonic()
+        cached = self._boards_cache
+        if not refresh and cached is not None and now - cached[0] < _BOARD_NAMES_TTL_SECONDS:
+            return cached[1]
+        names = repo.board_names()
+        self._boards_cache = (now, names)
+        return names
 
     # -------------------------------------------------------------- 指数日线
     def _ensure_series(
@@ -451,14 +496,18 @@ class SectorService:
     def _recent_bars(
         self, session: Session, codes: Sequence[str], days: int = 12
     ) -> Dict[str, List]:
-        """批量读多个板块的近期日线（列表页算涨跌幅用）。"""
+        """批量读多个板块的近期日线（列表页算涨跌幅用）。
+
+        一次 ``IN`` 查询取回全部代码，而不是每个代码一次 ``load_range``：
+        90 个行业就是 90 次往返 + 90 次排序。
+        """
         repo = DailyOhlcvRepository(session)
         start = date.today() - timedelta(days=days * 2 + 10)
-        grouped: Dict[str, List] = {}
-        for code in codes:
-            rows = repo.load_range("SECTOR", code, start, date.today())
-            grouped[code] = rows[-2:] if len(rows) > 2 else rows
-        return grouped
+        grouped = repo.load_range_many("SECTOR", codes, start, date.today())
+        return {
+            code: (rows[-2:] if len(rows) > 2 else rows)
+            for code, rows in grouped.items()
+        }
 
     # -------------------------------------------------------------- 估值聚合
     def _sync_valuation(
@@ -470,6 +519,7 @@ class SectorService:
         warnings: List[str],
         boards_all: Optional[Sequence[str]] = None,
         expected_dates: Optional[Sequence[str]] = None,
+        allow_sync: Optional[int] = None,
     ) -> Tuple[Dict[str, object], bool]:
         """把区间内的板块估值聚合结果准备到 ``sector_valuation_daily``。
 
@@ -483,13 +533,18 @@ class SectorService:
             expected_dates: 该板块的交易日清单（来自板块指数日线）。
                 给了就按「逐日对齐」判断是否缺算——底座补数会让按日聚合失效，
                 用比值容差会漏判成"已覆盖"。
+            allow_sync: 本次允许同步补算的交易日数上限；None 用请求路径的预算，
+                后台预热传 :data:`_WARM_SYNC_BUDGET`。
 
         Returns:
             ``({trade_date: SectorValuationDailyRow}, 是否回源过)``
         """
         repo = SectorRepository(session)
         existing = {r.trade_date: r for r in repo.load_valuation_range(row.code, start, end)}
-        boards = resolve_boards(row.name, boards_all or repo.board_names())
+        boards = resolve_boards(
+            row.name,
+            boards_all if boards_all is not None else self._board_names(session, repo),
+        )
 
         base_first, base_last = repo.valuation_coverage()
         if base_last is None:
@@ -524,6 +579,7 @@ class SectorService:
             for d in existing
             if eff_start.isoformat() <= d <= eff_end.isoformat()
         ]
+        missing: Optional[List[str]] = None
         if expected_dates:
             missing = [
                 d
@@ -537,19 +593,95 @@ class SectorService:
             if len(covered) >= need_days * 0.9:
                 return existing, False
 
+        # 缺得太多就别在请求线程里现算：用户点「5 年」而聚合只跟上了一年，
+        # 这里要算八百多天 × 上百个板块，会把 worker 占住几十秒。
+        budget = _REQUEST_SYNC_MAX_DAYS if allow_sync is None else allow_sync
+        scale = len(missing) if missing is not None else _count_weekdays(eff_start, eff_end)
+        if scale > budget:
+            warnings.append(
+                f"该区间还有约 {scale} 个交易日的板块估值待后台补齐，当前先展示已有部分"
+            )
+            self._kick_backfill()
+            return existing, False
+
+        # 同一底座版本下已经确认过「这块算不出估值」就不要再聚一遍：
+        # 映射到的板块在底座里根本没有成分股（新股/退市板块）时，每次打开
+        # 详情都会把那批行读出来分组，结果还是空。
+        if self._has_empty_mark(session, row.code, eff_start, eff_end, base_first, base_last):
+            return existing, False
+
         aggregates = self._aggregate(repo, boards, eff_start, eff_end)
         if not aggregates:
             warnings.append("区间内没有可用的成分股估值样本，估值序列留空")
+            self._mark_empty(session, row.code, eff_start, eff_end, base_first, base_last)
             return existing, False
 
         repo.clear_valuation_range(row.code, eff_start, eff_end)
         repo.upsert_valuation(row.code, aggregates, _VALUATION_SOURCE)
         sample = max((int(a["sample_size"]) for a in aggregates), default=0)
-        repo.mark_valuation(row.code, eff_start, eff_end, sample)
+        # 覆盖标记按**实际写入**的首末交易日推进：eff_start~eff_end 里可能有些天
+        # 没有样本（停牌/节假），声明成已覆盖会让下次请求把这些天空过去。
+        wrote_dates = [str(a["trade_date"]) for a in aggregates]
+        repo.mark_valuation(
+            row.code,
+            date.fromisoformat(min(wrote_dates)),
+            date.fromisoformat(max(wrote_dates)),
+            sample,
+        )
         session.commit()
 
         merged = {r.trade_date: r for r in repo.load_valuation_range(row.code, start, end)}
         return merged, True
+
+    # ------------------------------------------------------------ 空结果负缓存
+    def _empty_key(
+        self, code: str, base_first: Optional[str], base_last: Optional[str]
+    ) -> str:
+        """负缓存键：带上底座的日期范围指纹，底座一变旧标记自动失效。"""
+        return f"{_EMPTY_CACHE_PREFIX}{code}:{base_first}:{base_last}"
+
+    def _has_empty_mark(
+        self,
+        session: Session,
+        code: str,
+        start: date,
+        end: date,
+        base_first: Optional[str],
+        base_last: Optional[str],
+    ) -> bool:
+        """该板块在此底座版本下是否已确认「这个区间没有样本」。"""
+        try:
+            payload = MarketCacheRepository(session).get(
+                self._empty_key(code, base_first, base_last), _EMPTY_CACHE_TTL_HOURS
+            )
+        except Exception:  # noqa: BLE001 - 缓存不可用只影响性能，不能影响正确性
+            return False
+        if not isinstance(payload, dict):
+            return False
+        return (
+            str(payload.get("start", "")) <= start.isoformat()
+            and str(payload.get("end", "")) >= end.isoformat()
+        )
+
+    def _mark_empty(
+        self,
+        session: Session,
+        code: str,
+        start: date,
+        end: date,
+        base_first: Optional[str],
+        base_last: Optional[str],
+    ) -> None:
+        """记下「该区间无样本」，下次直接跳过聚合。"""
+        try:
+            cache = MarketCacheRepository(session)
+            cache.put(
+                self._empty_key(code, base_first, base_last),
+                {"start": start.isoformat(), "end": end.isoformat()},
+            )
+            session.commit()
+        except Exception:  # noqa: BLE001
+            logger.debug("写入板块估值空结果标记失败 code=%s", code)
 
     def _aggregate(
         self, repo: SectorRepository, boards: Sequence[str], start: date, end: date
@@ -691,10 +823,19 @@ class SectorService:
 
     # -------------------------------------------------------------- 后台回填
     def _kick_backfill(self) -> None:
-        """启动后台回填线程（幂等：已有线程在跑就直接返回）。"""
+        """启动后台回填线程（幂等：已有线程在跑、或刚跑过就直接返回）。
+
+        除了线程存活判断，还要看「上次触发的时刻」：列表页在若干行业缺少
+        指数时每次请求都会调用这里，不加节流就会出现「跑一轮空转 → 下一次
+        请求再来一轮」的循环，白白刷上游请求。
+        """
         with self._backfill_guard:
             if self._backfill_thread is not None and self._backfill_thread.is_alive():
                 return
+            now = time.monotonic()
+            if self._last_kick_at and now - self._last_kick_at < _KICK_MIN_INTERVAL_SECONDS:
+                return
+            self._last_kick_at = now
             thread = threading.Thread(
                 target=self._run_backfill,
                 name="sector-backfill",
@@ -704,85 +845,154 @@ class SectorService:
             thread.start()
 
     def _run_backfill(self) -> None:
-        """把估值底座补到最近交易日，并把各板块指数补齐。
+        """把估值底座补到最近交易日，并把各板块指数与估值聚合补齐。
 
         独立线程 + 独立会话：不占用请求上下文，失败只记日志，
-        下一轮请求会再次触发（进程内互斥靠 ``_backfill_lock``）。
+        下一轮请求会再次触发（进程内互斥靠 ``_backfill_guard``，
+        跨进程靠 ``market_cache`` 里的锁键）。
         """
         from app.db.session import Database
         from app.config import get_settings
 
         database = Database(get_settings())
+        #: 是否**真正持有**锁。早退分支（别人已在跑）不能进 finally 删锁，
+        #: 否则会把正在干活那个进程的锁删掉，跨进程互斥直接失效。
+        acquired = False
         try:
             with database.session() as session:
                 cache = MarketCacheRepository(session)
                 if cache.get(_BACKFILL_LOCK_KEY, _BACKFILL_LOCK_HOURS) is not None:
                     return
-            with database.session() as session:
-                MarketCacheRepository(session).put(
-                    _BACKFILL_LOCK_KEY, {"pid": id(self)}
-                )
-                session.commit()
+                # get 与 put 放进同一个事务：SQLite 升级写锁时另一个进程会等，
+                # 抢不到就抛错退出，不会两边都以为自己是唯一的执行者。
+                try:
+                    cache.put(
+                        _BACKFILL_LOCK_KEY,
+                        {"pid": id(self), "at": datetime.now().isoformat()},
+                    )
+                    session.commit()
+                except Exception:  # noqa: BLE001 - 锁竞争失败直接放弃本轮
+                    logger.warning("板块回填锁竞争失败，本轮跳过")
+                    session.rollback()
+                    return
+                acquired = True
+
                 # 末端 + 历史按年推进：一轮里能补几段就补几段，避免让用户
                 # 自己刷新五次才看到 5 年估值。最多 8 轮防上游异常时无限跑。
-                written = 0
+                written_dates: List[str] = []
                 for _ in range(_BACKFILL_MAX_ROUNDS):
-                    count = self._backfill_once(session)
-                    if not count:
+                    dates = self._backfill_once(session)
+                    if not dates:
                         break
-                    written += count
-                filled = self._warm_sector_index(session)
-                # 底座有新数据时聚合结果已经按日失效，必须整轮重算；
-                # 没有任何新数据就只补还算不出来的板块，避免每次空转 20 秒
-                self._warm_sector_valuation(session, force=bool(written))
+                    written_dates.extend(dates)
+
+                if written_dates:
+                    # 底座补进了新数据，之前「这块算不出估值」的结论不再成立
+                    removed = MarketCacheRepository(session).delete_prefix(_EMPTY_CACHE_PREFIX)
+                    session.commit()
+                    if removed:
+                        logger.info("底座更新，已作废 %s 条板块估值空结果标记", removed)
+
+                self._warm_sector_index(session)
+                # 只重算缺的段 + 刚被覆盖的交易日，不做全量重算
+                self._warm_sector_valuation(session, dirty_dates=written_dates)
         except Exception:  # noqa: BLE001 - 后台任务不能把异常抛到请求线程
             logger.exception("板块估值后台回填失败")
         finally:
             # 主动释放：只靠 TTL 回收会让跑完的任务把锁再占十几分钟，
             # 这段时间里新进程/新请求都以为还有人在跑
-            try:
-                with database.session() as session:
-                    MarketCacheRepository(session).delete(_BACKFILL_LOCK_KEY)
-                    session.commit()
-            except Exception:  # noqa: BLE001
-                logger.warning("释放板块回填锁失败，等 TTL 自动过期")
+            if acquired:
+                try:
+                    with database.session() as session:
+                        MarketCacheRepository(session).delete(_BACKFILL_LOCK_KEY)
+                        session.commit()
+                except Exception:  # noqa: BLE001
+                    logger.warning("释放板块回填锁失败，等 TTL 自动过期")
             database.dispose()
 
-    def _warm_sector_valuation(self, session: Session, force: bool = False) -> None:
-        """把全部行业的估值聚合算到本地最新交易日。
+    def _warm_sector_valuation(
+        self, session: Session, dirty_dates: Optional[Sequence[str]] = None
+    ) -> None:
+        """把全部行业的估值聚合算到本地底座覆盖的完整区间。
 
         聚合只读本地底座，不回源；预热之后列表的「估值可用」标记与详情首屏
         都是即时的，不必等用户逐个点开。
+
+        只补**缺的段**（历史推进段 + 尾部增量段 + 底座刚被整日替换的日期），
+        不整段重算：底座已经覆盖 5 年时，每天新增 1~2 天，全量重算 90 个板块
+        × 1250 天纯粹是浪费，还会把回填锁占满。
+
+        Args:
+            session: 数据库会话。
+            dirty_dates: 本次底座新写入/覆盖的交易日（YYYY-MM-DD），这些日期的
+                聚合行已被 ``replace_day`` 删除，必须重算。
         """
         repo = SectorRepository(session)
         base_first, base_last = repo.valuation_coverage()
         if base_last is None or base_first is None:
             return
-        start = max(
+        target_start = max(
             date.fromisoformat(base_first),
-            date.today() - timedelta(days=_calendar_span(SECTOR_DEFAULT_DAYS)),
+            date.today() - timedelta(days=_calendar_span(_HISTORY_TARGET_DAYS)),
         )
-        end = date.fromisoformat(base_last)
-        if start > end:
+        target_end = date.fromisoformat(base_last)
+        if target_start > target_end:
             return
 
-        boards_all = repo.board_names()
+        # 目录刚校验过，板块名清单可能新增，强制重取一次
+        boards_all = self._board_names(session, repo, refresh=True)
+        dirty = _merge_days(dirty_dates or ())
         done = 0
         for row in repo.list_catalog():
-            if not force and row.valuation_end and row.valuation_end >= base_last:
-                continue
-            try:
-                rows, _ = self._sync_valuation(session, row, start, end, [], boards_all)
-                if rows:
-                    done += 1
-            except Exception:  # noqa: BLE001 - 单个行业失败不能拖垮整轮预热
-                logger.exception("板块估值预热失败 code=%s", row.code)
-                session.rollback()
+            segments = _merge_segments(self._valuation_gaps(row, target_start, target_end) + dirty)
+            for seg_start, seg_end in segments:
+                lo = max(seg_start, target_start)
+                hi = min(seg_end, target_end)
+                if lo > hi:
+                    continue
+                try:
+                    _, wrote = self._sync_valuation(
+                        session,
+                        row,
+                        lo,
+                        hi,
+                        [],
+                        boards_all,
+                        allow_sync=_WARM_SYNC_BUDGET,
+                    )
+                    if wrote:
+                        done += 1
+                except Exception:  # noqa: BLE001 - 单个行业失败不能拖垮整轮预热
+                    logger.exception("板块估值预热失败 code=%s", row.code)
+                    session.rollback()
         if done:
             logger.info("板块估值预热完成，本次计算 %s 个行业", done)
 
-    def _backfill_once(self, session: Session) -> int:
-        """把估值底座补一段，返回本次写入的交易日数量。
+    @staticmethod
+    def _valuation_gaps(
+        row, target_start: date, target_end: date
+    ) -> List[Tuple[date, date]]:
+        """按目录上记录的覆盖区间，算出该板块还缺哪几段。
+
+        覆盖区间只记首末，中间的空洞由详情请求的逐日对齐兜住（那里有
+        ``expected_dates``，能精确到天）。
+        """
+        have_start = _parse_day(row.valuation_start)
+        have_end = _parse_day(row.valuation_end)
+        if have_start is None or have_end is None:
+            return [(target_start, target_end)]
+        gaps: List[Tuple[date, date]] = []
+        if have_start > target_start:
+            gaps.append((target_start, have_start - timedelta(days=1)))
+        if have_end < target_end:
+            gaps.append((max(target_start, have_end + timedelta(days=1)), target_end))
+        return [(s, e) for s, e in gaps if s <= e]
+
+    def _backfill_once(self, session: Session) -> List[str]:
+        """把估值底座补一段，返回本次写入的交易日清单。
+
+        返回日期而不只是天数：下游要按这些日期让聚合结果失效并重算，
+        否则「底座补了近两年、聚合却只重算最近 402 天」的老问题会重现。
 
         两个方向，优先级从近到远：
 
@@ -830,7 +1040,7 @@ class SectorService:
                 )
 
         if tail_start is None and history_start is None:
-            return 0
+            return []
         if tail_start is not None:
             assert tail_end is not None
             start, end, direction = tail_start, tail_end, "末端"
@@ -839,7 +1049,7 @@ class SectorService:
             start, end, direction = history_start, history_end, "历史"
 
         buffer: Dict[str, List] = {}
-        stats = {"rows": 0, "days": 0}
+        stats = {"rows": 0, "days": 0, "dates": set()}
 
         def flush(day: str) -> None:
             rows = buffer.pop(day, None)
@@ -848,6 +1058,7 @@ class SectorService:
             repo.replace_day(day, rows)
             stats["days"] += 1
             stats["rows"] += len(rows)
+            stats["dates"].add(day)
 
         def handle(batch) -> None:
             if not batch:
@@ -877,13 +1088,16 @@ class SectorService:
             first,
             last,
         )
-        return stats["days"]
+        return sorted(stats["dates"])
 
     def _warm_sector_index(self, session: Session) -> int:
         """把全部行业的板块指数补到最近交易日。
 
         列表页的涨跌幅要靠它：只补估值不补指数的话，用户会看到满屏「—」。
         逐个行业按年补齐，失败只跳过该行业，不影响其它板块。
+
+        先用一次 ``IN`` 查询把「近期已经有日线」的行业捞出来，已齐的直接跳过，
+        不必再为 90 个行业各查一次覆盖区间。
         """
         if self.turnover_provider is None:
             return 0
@@ -893,10 +1107,18 @@ class SectorService:
         required = required_last_trading_day(today, datetime.now())
         start = today - timedelta(days=_calendar_span(SECTOR_DEFAULT_DAYS))
 
+        catalog = repo.list_catalog()
+        recent = ohlcv.load_range_many(
+            "SECTOR",
+            [row.code for row in catalog],
+            required - timedelta(days=10),
+            today,
+        )
+
         filled = 0
-        for row in repo.list_catalog():
-            _, last = ohlcv.coverage("SECTOR", row.code)
-            if last is not None and last >= required:
+        for row in catalog:
+            rows = recent.get(row.code) or []
+            if rows and date.fromisoformat(rows[-1].trade_date) >= required:
                 continue
             try:
                 if self._ensure_series(session, "SECTOR", row.code, row.name, start, []):
@@ -920,6 +1142,12 @@ _MARKET_NAMES = {
     "SZ399006": "创业板指",
 }
 
+#: 允许作为对照大盘的指数代码白名单。
+#: 不做白名单时 ``market`` 会被原样拼进上游 URL 与 ``daily_ohlcv``：
+#: 小写 ``sh000001`` 会变成 ``hs_000001``（平安银行）静默入库，``../../x`` 之类
+#: 还能穿透路径；每个新 code 还会放大成最多 6 个年文件的上游请求。
+MARKET_CODES = frozenset(_MARKET_NAMES)
+
 
 def _count_weekdays(start: date, end: date) -> int:
     """区间内的工作日数量（用来判断聚合结果是否已覆盖区间）。"""
@@ -927,3 +1155,48 @@ def _count_weekdays(start: date, end: date) -> int:
         return 0
     days = (end - start).days + 1
     return sum(1 for i in range(days) if (start + timedelta(days=i)).weekday() < 5)
+
+
+def _parse_day(value: Optional[str]) -> Optional[date]:
+    """``YYYY-MM-DD`` → date；空值/脏值返回 None（不抛）。"""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _merge_days(days: Sequence[str]) -> List[Tuple[date, date]]:
+    """把零散的交易日合并成连续区间。
+
+    同一轮底座回填写入的日期基本是连续的；间隔 ≤ 4 天的（跨周末）并成一段，
+    避免为「周五 + 下周一」拆成两次聚合查询。
+    """
+    parsed = sorted({d for d in (_parse_day(x) for x in days) if d is not None})
+    if not parsed:
+        return []
+    out: List[Tuple[date, date]] = []
+    seg_start = prev = parsed[0]
+    for day in parsed[1:]:
+        if (day - prev).days <= 4:
+            prev = day
+            continue
+        out.append((seg_start, prev))
+        seg_start = prev = day
+    out.append((seg_start, prev))
+    return out
+
+
+def _merge_segments(
+    segments: Sequence[Tuple[date, date]]
+) -> List[Tuple[date, date]]:
+    """合并重叠/相邻的区间，保证同一段不会被重复聚合。"""
+    items = sorted((s, e) for s, e in segments if s <= e)
+    out: List[Tuple[date, date]] = []
+    for seg_start, seg_end in items:
+        if out and seg_start <= out[-1][1] + timedelta(days=1):
+            out[-1] = (out[-1][0], max(out[-1][1], seg_end))
+            continue
+        out.append((seg_start, seg_end))
+    return out

@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.domain.models import MarketCache
@@ -54,3 +54,15 @@ class MarketCacheRepository:
         if row is not None:
             self.session.delete(row)
             self.session.flush()
+
+    def delete_prefix(self, prefix: str) -> int:
+        """按前缀批量删除缓存键，返回删除行数。
+
+        用于让「派生结果」随上游变化整体失效：底座补进新数据后，之前算不出
+        估值而记下的空结果标记全部作废，否则那些板块会一直显示「无样本」。
+        """
+        result = self.session.execute(
+            delete(MarketCache).where(MarketCache.cache_key.startswith(prefix))
+        )
+        self.session.flush()
+        return int(result.rowcount or 0)

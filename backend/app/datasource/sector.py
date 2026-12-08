@@ -223,6 +223,22 @@ class SectorDataSource:
                 logger.info(
                     "板块估值回源 %s~%s：%s 行 / %s 页", start, end, total_rows, total_pages
                 )
+            elif not rows and page <= total_pages:
+                # 中间页偶发空结果（上游抖动/分页游标错位）：静默跳过会让该段
+                # 成分股少一大块，聚合出来的加权 PE/PB 全偏。重试一次再判断。
+                logger.warning(
+                    "板块估值第 %s/%s 页为空（%s~%s），重试一次",
+                    page, total_pages, start, end,
+                )
+                retry = self._get_json(
+                    _EM_DATA_URL, dict(base, pageNumber=page), headers=_EM_HEADERS
+                )
+                rows = ((retry or {}).get("result") or {}).get("data") or []
+                if not rows:
+                    logger.warning(
+                        "板块估值第 %s/%s 页重试仍为空，该页数据缺失（%s~%s）",
+                        page, total_pages, start, end,
+                    )
             batch: List[StockValuationPoint] = []
             for row in rows:
                 trade_date = str(row.get("TRADE_DATE") or "")[:10]

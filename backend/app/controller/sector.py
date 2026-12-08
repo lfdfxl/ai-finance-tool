@@ -20,6 +20,7 @@ from app.datasource.sector import SectorDataSourceError
 from app.deps import Container, get_container, get_request_id, get_session, require_module
 from app.errors import DataSourceUnavailableError, InvalidParamError
 from app.service.sector_service import (
+    MARKET_CODES,
     SECTOR_DEFAULT_DAYS,
     SECTOR_MAX_DAYS,
     SECTOR_MIN_DAYS,
@@ -123,6 +124,13 @@ def sector_detail(
         overlay = overlay.strip()
     if overlay and not _A_SHARE_CODE.match(overlay):
         raise InvalidParamError("叠加个股需要 6 位 A 股代码")
+    # 对照大盘必须走白名单：这个值会被拼进上游 URL 并落 daily_ohlcv，
+    # 不校验时小写代码会静默变成另一只标的，非法字符还能穿透路径
+    market = (market or "").strip().upper()
+    if market not in MARKET_CODES:
+        raise InvalidParamError(
+            "不支持的对照指数代码：" + market[:16] + "；可选：" + "、".join(sorted(MARKET_CODES))
+        )
 
     try:
         data = container.sector_service.detail(

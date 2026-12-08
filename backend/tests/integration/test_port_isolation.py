@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from tests.conftest import TEST_ADMIN_PASSWORD
 import pytest
 from fastapi.testclient import TestClient
 
@@ -20,7 +22,7 @@ class TestPortIsolation:
         with _client(make_settings, monkeypatch, "public") as c:
             assert c.get("/api/v1/admin/users").status_code == 404
             assert c.post("/api/v1/auth/login", json={
-                "username": "admin", "password": "Admin@123456"
+                "username": "admin", "password": TEST_ADMIN_PASSWORD
             }).status_code == 404
             assert c.get("/api/v1/admin/service/control").status_code == 404
 
@@ -38,7 +40,7 @@ class TestPortIsolation:
         # 先在 admin 模式造一个管理员令牌
         with _client(make_settings, monkeypatch, "admin") as admin_c:
             login = admin_c.post("/api/v1/auth/login", json={
-                "username": "admin", "password": "Admin@123456"
+                "username": "admin", "password": TEST_ADMIN_PASSWORD
             })
             assert login.status_code == 200
             token = login.json()["data"]["token"]

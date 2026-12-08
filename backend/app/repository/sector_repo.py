@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import delete, func, insert, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, load_only
 
 from app.datasource.sector import StockValuationPoint
@@ -83,14 +84,28 @@ class SectorRepository:
         sample_size: int,
         when: Optional[datetime] = None,
     ) -> None:
-        """记录估值序列的覆盖区间与样本数。"""
+        """记录估值序列的覆盖区间与样本数。
+
+        覆盖区间取**并集**而不是直接赋值：增量补算只算「缺的那一段」（尾部
+        增量或历史推进），若照旧无条件覆盖，补完尾部就会把 ``valuation_start``
+        推到最近 400 天，历史段明明已经算过却被标成没算，下次请求又要整段
+        重算一遍。
+        """
         row = self.get_catalog(code)
-        if row is not None:
-            row.valuation_start = start.isoformat()
-            row.valuation_end = end.isoformat()
-            row.valuation_updated_at = when or utcnow()
-            row.valuation_sample_size = sample_size
-            self.session.flush()
+        if row is None:
+            return
+        new_start = start.isoformat()
+        new_end = end.isoformat()
+        if row.valuation_start:
+            new_start = min(row.valuation_start, new_start)
+        if row.valuation_end:
+            new_end = max(row.valuation_end, new_end)
+        row.valuation_start = new_start
+        row.valuation_end = new_end
+        row.valuation_updated_at = when or utcnow()
+        # 样本数保持「最近一次聚合」的语义，不做并集
+        row.valuation_sample_size = sample_size
+        self.session.flush()
 
     # -------------------------------------------------------- 个股估值底座
     def valuation_coverage(self) -> Tuple[Optional[str], Optional[str]]:
@@ -226,11 +241,56 @@ class SectorRepository:
     def upsert_valuation(
         self, sector_code: str, rows: Iterable[Dict[str, object]], source: str
     ) -> int:
-        """批量写入板块估值日序列，返回写入/更新行数。"""
+        """批量写入板块估值日序列，返回写入/更新行数。
+
+        走 ``INSERT ... ON CONFLICT DO UPDATE`` 而不是「先按天查再逐行 add」：
+        两个进程（public / admin 两个实例的后台回填）同时算同一板块时，先删后插
+        之间会留下窗口，另一方的残留行会让纯 INSERT 撞主键、整轮预热回滚。
+        冲突时直接覆盖，结果与「后写者胜」一致，也与先删后插的语义相同。
+        """
         items = list(rows)
         if not items:
             return 0
-        dates = [str(item["trade_date"]) for item in items]
+        now = utcnow()
+        payload = [
+            {
+                "sector_code": sector_code,
+                "trade_date": str(item["trade_date"]),
+                "avg_pe": _text(item.get("avg_pe")),
+                "avg_pb": _text(item.get("avg_pb")),
+                "weighted_pe": _text(item.get("weighted_pe")),
+                "weighted_pb": _text(item.get("weighted_pb")),
+                "sample_size": int(item.get("sample_size") or 0),
+                "source": source,
+                "updated_at": now,
+            }
+            for item in items
+        ]
+        if self._dialect() == "sqlite":
+            stmt = sqlite_insert(SectorValuationDailyRow).values(payload)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["sector_code", "trade_date"],
+                set_={
+                    "avg_pe": stmt.excluded.avg_pe,
+                    "avg_pb": stmt.excluded.avg_pb,
+                    "weighted_pe": stmt.excluded.weighted_pe,
+                    "weighted_pb": stmt.excluded.weighted_pb,
+                    "sample_size": stmt.excluded.sample_size,
+                    "source": stmt.excluded.source,
+                    "updated_at": stmt.excluded.updated_at,
+                },
+            )
+            self.session.execute(stmt)
+        else:
+            self._merge_valuation_ormented(sector_code, payload)
+        self.session.flush()
+        return len(items)
+
+    def _merge_valuation_ormented(
+        self, sector_code: str, payload: Sequence[Dict[str, object]]
+    ) -> None:
+        """非 SQLite 后端的逐行 upsert（MySQL/PG 由 SQLAlchemy 自行处理冲突策略）。"""
+        dates = [str(item["trade_date"]) for item in payload]
         existing = {
             row.trade_date: row
             for row in self.session.execute(
@@ -240,27 +300,35 @@ class SectorRepository:
                 )
             ).scalars()
         }
-        now = utcnow()
-        for item in items:
+        for item in payload:
             trade_date = str(item["trade_date"])
             row = existing.get(trade_date)
             if row is None:
                 row = SectorValuationDailyRow(
                     sector_code=sector_code,
                     trade_date=trade_date,
-                    source=source,
-                    updated_at=now,
+                    source=str(item["source"]),
+                    updated_at=item["updated_at"],  # type: ignore[arg-type]
                 )
                 self.session.add(row)
-            row.avg_pe = _text(item.get("avg_pe"))
-            row.avg_pb = _text(item.get("avg_pb"))
-            row.weighted_pe = _text(item.get("weighted_pe"))
-            row.weighted_pb = _text(item.get("weighted_pb"))
-            row.sample_size = int(item.get("sample_size") or 0)
-            row.source = source
-            row.updated_at = now
-        self.session.flush()
-        return len(items)
+            row.avg_pe = item["avg_pe"]  # type: ignore[assignment]
+            row.avg_pb = item["avg_pb"]  # type: ignore[assignment]
+            row.weighted_pe = item["weighted_pe"]  # type: ignore[assignment]
+            row.weighted_pb = item["weighted_pb"]  # type: ignore[assignment]
+            row.sample_size = int(item["sample_size"] or 0)
+            row.source = str(item["source"])
+            row.updated_at = item["updated_at"]  # type: ignore[assignment]
+
+    def _dialect(self) -> str:
+        """当前会话绑定的方言名；取不到时按非 SQLite 处理（走通用分支）。"""
+        getter = getattr(self.session, "get_bind", None)
+        if getter is None:
+            return ""
+        try:
+            bind = getter()
+        except Exception:  # noqa: BLE001 - 假会话/未绑定引擎时不该抛给业务层
+            return ""
+        return getattr(getattr(bind, "dialect", None), "name", "")
 
 
 def _text(value: object) -> Optional[str]:

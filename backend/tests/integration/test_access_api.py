@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+
+from tests.conftest import TEST_ADMIN_PASSWORD
 from fastapi.testclient import TestClient
 
-ADMIN = ("admin", "Admin@123456")
+ADMIN = ("admin", TEST_ADMIN_PASSWORD)
 
 
 def _login(client: TestClient, username: str, password: str) -> str:

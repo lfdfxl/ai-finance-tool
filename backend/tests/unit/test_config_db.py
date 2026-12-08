@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from app.config import Settings
 
 
@@ -70,3 +72,58 @@ def test_env_example_is_loadable(monkeypatch) -> None:
     settings = Settings(_env_file=str(sample))
     assert settings.db_backend == "sqlite"
     assert settings.db_port == 0
+
+
+# --------------------------------------------------------------------------- 启动守卫
+_STRONG = "0123456789abcdef" * 4  # 64 位，仅测试用
+
+
+def test_default_secret_is_rejected() -> None:
+    """仓库已公开，默认密钥等于明文：必须拒绝启动。"""
+    settings = Settings(auth_secret_key="dev-only-change-me")
+    with pytest.raises(RuntimeError, match="AUTH_SECRET_KEY"):
+        settings.check_auth_secret()
+
+
+def test_short_secret_is_rejected() -> None:
+    settings = Settings(auth_secret_key="short-key")
+    with pytest.raises(RuntimeError, match="AUTH_SECRET_KEY"):
+        settings.check_auth_secret()
+
+
+def test_blank_secret_falls_back_to_default_and_is_rejected(tmp_path: Path) -> None:
+    """留空会被 _drop_blank_values 换成公开默认值，同样必须拦住。"""
+    env = _write(tmp_path, "AUTH_SECRET_KEY=\n")
+    settings = Settings(_env_file=str(env))
+    assert settings.auth_secret_key == "dev-only-change-me"
+    with pytest.raises(RuntimeError, match="AUTH_SECRET_KEY"):
+        settings.check_auth_secret()
+
+
+def test_strong_secret_passes() -> None:
+    Settings(auth_secret_key=_STRONG).check_auth_secret()
+
+
+def test_insecure_escape_hatch_allows_weak_secret() -> None:
+    """本地开发可显式放行，但必须主动声明。"""
+    Settings(
+        auth_secret_key="dev-only-change-me", allow_insecure_secret=True
+    ).check_auth_secret()
+
+
+def test_auto_create_admin_with_default_password_is_rejected() -> None:
+    settings = Settings(
+        auth_secret_key=_STRONG,
+        auto_create_admin=True,
+        admin_initial_password="Admin@123456",
+    )
+    with pytest.raises(RuntimeError, match="Admin@123456"):
+        settings.check_auth_secret()
+
+
+def test_auto_create_admin_with_custom_password_passes() -> None:
+    Settings(
+        auth_secret_key=_STRONG,
+        auto_create_admin=True,
+        admin_initial_password="Another#Passw0rd",
+    ).check_auth_secret()
