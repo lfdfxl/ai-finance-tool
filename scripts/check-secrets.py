@@ -52,7 +52,7 @@ CONTENT_RULES: Tuple[Tuple[str, "re.Pattern[str]", str], ...] = (
     ("AWS Access Key", re.compile(r"AKIA[0-9A-Z]{16}"), "BLOCK"),
     ("私钥块", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "BLOCK"),
     ("长访问令牌", re.compile(r"Bearer [A-Za-z0-9_\-\.]{24,}"), "BLOCK"),
-    ("疑似真实口令", re.compile(r"(?i)(password|passwd|pwd|secret)\s*[:=]\s*[\"'][^\"']{10,}[\"']"), "WARN"),
+    ("疑似真实口令", re.compile(r"(?i)(password|passwd|pwd|secret)\s*[:=]\s*[\"']([^\"']{10,})[\"']"), "WARN"),
     ("本机用户目录", re.compile(r"[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9_.\-]+"), "WARN"),
     ("私人邮箱", re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})"), "WARN"),
 )
@@ -71,7 +71,13 @@ PASSWORD_ALLOW = {
     "Vip@12345678x",
     "TestOnly#Admin2026",  # tests/conftest.py 测试夹具
     "Another#Passw0rd",    # test_config_db.py 校验「自定义口令可通过」
+    "super-secret",        # test_db_admin_service.py 假口令
+    "p@ss:word#1",         # test_db_url.py URL 编码用例
+    "TopSecret1",          # test_transfer.py 假口令
 }
+
+#: 第三方原样引入的目录：库文件里带作者联系邮箱属正常，不做邮箱检查
+VENDOR_PREFIXES = ("frontend/vendor/", "frontend/node_modules/", "node_modules/")
 
 
 def git(*args: str) -> str:
@@ -122,11 +128,15 @@ def check_content(path: str, text: str) -> List[Tuple[str, str, int, str]]:
             if not match:
                 continue
             if name == "私人邮箱":
+                if path.startswith(VENDOR_PREFIXES):
+                    continue
                 domain = match.group(1).lower()
                 if domain in EMAIL_ALLOW or domain.endswith(".local"):
                     continue
             if name == "疑似真实口令":
-                value = line.split("=", 1)[-1].split(":", 1)[-1].strip().strip("\"'")
+                # 直接取正则捕获的引号内值。按 = / : 切行在
+                # `f(host=..., password="x")` 这类多参数调用上会切错位置。
+                value = match.group(2)
                 if value in PASSWORD_ALLOW:
                     continue
             issues.append((level, name, lineno, path))
