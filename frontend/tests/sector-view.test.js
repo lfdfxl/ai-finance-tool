@@ -79,7 +79,7 @@ test("板块视图调用两个板块接口", () => {
   assert.ok(sectorJs.includes('"/market/sectors/"'), "详情接口未调用");
 });
 
-test("单指标图：三条参考线按分位值画出，标签为高估/均值/低估", () => {
+test("单指标图：三条参考线按分位值画出，标签为高估/中位/低估", () => {
   const points = [
     { date: "2026-01-05", avgPe: 20 },
     { date: "2026-01-06", avgPe: 25 }
@@ -88,7 +88,7 @@ test("单指标图：三条参考线按分位值画出，标签为高估/均值/
   const option = buildSectorMetricOption(points, "avgPe", band, { name: "平均 PE" });
   const line = option.series[0];
   const names = line.markLine.data.map((d) => d.name);
-  assert.deepEqual(names, ["高估线", "均值线", "低估线"]);
+  assert.deepEqual(names, ["高估线", "中位线", "低估线"]);
   assert.deepEqual(
     line.markLine.data.map((d) => d.yAxis),
     [40, 25, 10]

@@ -82,7 +82,7 @@ test("估值线行只取当前指标, 且三条齐全", () => {
   assert.equal(price.length, 3);
   assert.deepEqual(
     price.map(function (r) { return r.label; }),
-    ["高估线 P80", "平均线 P50", "低估线 P20"]
+    ["高估线 P80", "中位线 P50", "低估线 P20"]
   );
   assert.equal(price[0].value, "1900.00");
   assert.equal(price[2].value, "1400.00");

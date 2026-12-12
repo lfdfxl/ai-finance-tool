@@ -200,7 +200,7 @@ function renderMetric(chartId, hintId, key, opts) {
   if (typeof band.high === "number") {
     parts.push(
       "高估 " + band.high.toFixed(digits) +
-        " · 均值 " + (typeof band.avg === "number" ? band.avg.toFixed(digits) : "—") +
+        " · 中位 " + (typeof band.avg === "number" ? band.avg.toFixed(digits) : "—") +
         " · 低估 " + (typeof band.low === "number" ? band.low.toFixed(digits) : "—")
     );
   } else {

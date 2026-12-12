@@ -88,8 +88,19 @@ export const BAND_KINDS = Object.freeze(["high", "avg", "low"]);
 /** 估值线图例名的前缀文案。分位数值由 meta 提供, 不再写死 80/50/20。 */
 export const BAND_LABEL = Object.freeze({
   high: "高估线",
-  avg: "平均线",
+  // 中位数, 不是算术平均 —— 位置由分布偏度决定, 不保证居中于 P20–P80
+  avg: "中位线",
   low: "低估线"
+});
+
+/**
+ * 股价 tab 用 PE Band 曲线时的轨道名。
+ * 曲线是「EPS × 固定 PE 倍数」, 语义是三档倍数轨道, 不是分位线, 文案必须区分。
+ */
+export const BAND_BAND_LABEL = Object.freeze({
+  high: "上轨",
+  avg: "中轨",
+  low: "下轨"
 });
 
 /** 界面文案。集中管理, 避免同一句话在多个文件里各写一遍。 */

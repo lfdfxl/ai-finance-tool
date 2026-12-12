@@ -90,11 +90,22 @@ export {};
  */
 
 /**
+ * 股价空间的 PE Band 曲线, 与 points 等长, null 表示该点无有效 PE。
+ * 与 BandSet 的区别: BandSet 是三条常数(区间分位), 这里是三条曲线。
+ * @typedef {object} BandCurve
+ * @property {ReadonlyArray<string|null>} high 高估倍数对应的价格
+ * @property {ReadonlyArray<string|null>} avg 中位倍数对应的价格
+ * @property {ReadonlyArray<string|null>} low 低估倍数对应的价格
+ * @property {Record<string, string|null>} [peMultiples] 三条曲线所用的 PE 倍数
+ */
+
+/**
  * 校验并归一化之后的图表响应, 结构上等价于后端 ValuationChartData.data。
  * @typedef {object} ChartPayload
  * @property {ChartStock} stock
  * @property {ReadonlyArray<ChartPoint>} points
  * @property {BandSet} bands
+ * @property {BandCurve|null} [priceBands] PE Band 曲线, 旧响应可能缺失
  * @property {ChartMeta} meta
  */
 

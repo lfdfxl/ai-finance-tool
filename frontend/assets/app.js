@@ -1107,14 +1107,18 @@ import { initAccessView } from "./access-view.js";
   /**
    * 拼装当前指标的位置统计文案。
    *
+   * 股价 tab 画的是 PE Band 曲线，曲线由 PE 水平决定，因此那里的统计量报 PE
+   * 而不是股价分位 —— 否则会出现「角标说 62% 分位，曲线上却是贴着上轨」的对不上。
+   *
    * @param {import("./chart/option.js").ChartState} chartState 图表状态
    * @returns {string} 形如 "当前 12.34 · 分位 63% · z +1.24 · 样本 236"；无可用数据时为空串
    */
   function bandStatText(chartState) {
     var parts = [];
+    var prefix = chartState.bandStatMetric === "PE" ? "PE " : "";
     if (chartState.bandCurrent !== null && chartState.bandCurrent !== undefined) {
       var current = Number(chartState.bandCurrent);
-      if (Number.isFinite(current)) parts.push("当前 " + current.toFixed(2));
+      if (Number.isFinite(current)) parts.push("当前 " + prefix + current.toFixed(2));
     }
     if (chartState.bandPercentile !== null && chartState.bandPercentile !== undefined) {
       var pct = Number(chartState.bandPercentile);

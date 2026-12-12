@@ -16,10 +16,11 @@
    =========================================================================== */
 
 import { BAND_COLOR, METRIC_ORDER, UI_COLOR } from "./constants.js";
-import { formatFixed } from "./decimal.js";
+import { formatFixed, toDecimalOrNull } from "./decimal.js";
 import {
   bandLegendName,
   bandValue,
+  curveHasValues,
   formatMetricValue,
   metricDecimals,
   metricTooltipLabel
@@ -107,23 +108,43 @@ function metricFieldOf(metric) {
 /**
  * 构造当前激活指标的估值线行。取不到值的估值线不出现。
  *
+ * 股价 tab 画的是 PE Band 曲线, 每一日的轨道值都不同 —— 因此必须按悬停
+ * 当天的曲线取值, 而不是显示区间常数。若显示常数, 用户对照图上曲线读到的
+ * 位置与 tooltip 的数字会对不上, 反而更困惑。
+ *
  * @param {BandSet} bands 估值带集合
  * @param {MetricId} activeMetric 当前激活指标
  * @param {ChartMeta} meta 元信息
  * @param {MetricContext} ctx 渲染上下文(决定数值小数位)
+ * @param {object} [options] 可选: 当日曲线
+ * @param {import("./types.js").BandCurve|null} [options.priceBands] PE Band 曲线
+ * @param {number} [options.index] 当前数据点下标
  * @returns {TooltipRow[]} 0 ~ 3 行
  */
-export function buildBandRows(bands, activeMetric, meta, ctx) {
+export function buildBandRows(bands, activeMetric, meta, ctx, options) {
+  const opts = options || {};
   const dp = metricDecimals(activeMetric, ctx);
+  const curve = activeMetric === "PRICE" ? opts.priceBands || null : null;
+  const index = typeof opts.index === "number" ? opts.index : -1;
   /** @type {TooltipRow[]} */
   const rows = [];
   /** @type {Array<import("./types.js").BandKind>} */
   const kinds = ["high", "avg", "low"];
   for (const kind of kinds) {
+    if (curveHasValues(curve, kind) && index >= 0 && index < curve[kind].length) {
+      const point = toDecimalOrNull(curve[kind][index]);
+      if (point === null) continue;
+      rows.push({
+        label: bandLegendName(kind, meta, true),
+        value: formatFixed(point, dp),
+        color: BAND_COLOR[kind]
+      });
+      continue;
+    }
     const value = bandValue(bands, activeMetric, kind);
     if (value === null) continue;
     rows.push({
-      label: bandLegendName(kind, meta),
+      label: bandLegendName(kind, meta, false),
       value: formatFixed(value, dp),
       color: BAND_COLOR[kind]
     });
@@ -140,11 +161,16 @@ export function buildBandRows(bands, activeMetric, meta, ctx) {
  * @param {ChartMeta} input.meta 元信息
  * @param {MetricId} input.activeMetric 当前激活指标
  * @param {MetricContext} input.ctx 渲染上下文
+ * @param {import("./types.js").BandCurve|null} [input.priceBands] PE Band 曲线
+ * @param {number} [input.index] 当前数据点下标
  * @returns {string} 可直接交给 ECharts formatter 的 HTML 片段
  */
 export function buildTooltipHtml(input) {
   const pointRows = buildPointRows(input.point, input.ctx);
-  const bandRows = buildBandRows(input.bands, input.activeMetric, input.meta, input.ctx);
+  const bandRows = buildBandRows(input.bands, input.activeMetric, input.meta, input.ctx, {
+    priceBands: input.priceBands || null,
+    index: input.index
+  });
 
   let html = "";
   html += '<div style="font-weight:600;margin-bottom:6px">' + esc(pointRows[0] ? pointRows[0].value : "") + "</div>";
@@ -160,7 +186,9 @@ export function buildTooltipHtml(input) {
       '">' +
       '<div style="color:' +
       UI_COLOR.text3 +
-      ';font-size:11.5px;margin-bottom:3px">当前指标估值线</div>';
+      ';font-size:11.5px;margin-bottom:3px">' +
+      (input.activeMetric === "PRICE" && input.priceBands ? "PE Band 轨道（当日）" : "当前指标估值线") +
+      "</div>";
     for (const row of bandRows) {
       html += renderRow(row.label, row.value, row.color);
     }

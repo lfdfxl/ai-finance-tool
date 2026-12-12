@@ -126,6 +126,45 @@ function validateBandValues(raw, path) {
 }
 
 /**
+ * 校验价格空间的三条 PE Band 曲线。
+ *
+ * 契约里这是**可选**字段: 旧响应没有它, PE 数据不可用时后端也返回 null。
+ * 因此结构不合法时按「没有曲线」处理(降级回水平分位线), 不抛错 ——
+ * 曲线是增强信息, 缺了不该让整张图挂掉。
+ *
+ * 与 points 的长度必须一致, 否则曲线与横轴会错位; 不一致时同样降级。
+ *
+ * @param {unknown} raw 原始对象
+ * @param {number} pointCount 数据点数量
+ * @returns {import("./types.js").BandCurve|null} 归一化后的曲线
+ */
+function validateBandCurve(raw, pointCount) {
+  if (!isRecord(raw)) return null;
+  const out = {};
+  for (const kind of ["high", "avg", "low"]) {
+    const list = pick(raw, kind);
+    if (!Array.isArray(list) || list.length !== pointCount) return null;
+    /** @type {Array<string|null>} */
+    const values = [];
+    for (const item of list) {
+      if (item === null || item === undefined) {
+        values.push(null);
+      } else if (typeof item === "string") {
+        values.push(item);
+      } else {
+        return null;
+      }
+    }
+    out[kind] = Object.freeze(values);
+  }
+  const rawMultiples = pick(raw, "peMultiples");
+  out.peMultiples = Object.freeze(
+    isRecord(rawMultiples) ? { ...rawMultiples } : {}
+  );
+  return Object.freeze(out);
+}
+
+/**
  * 校验单个数据点。
  *
  * @param {unknown} raw 原始数据点
@@ -213,6 +252,9 @@ export function validateChartPayload(input) {
     pb: validateBandValues(pick(rawBands, "pb") === undefined ? emptyBand : pick(rawBands, "pb"), "bands.pb")
   });
 
+  // ---- priceBands（可选：缺失或结构不符时降级为水平分位线）
+  const priceBands = validateBandCurve(pick(input, "priceBands"), points.length);
+
   // ---- meta
   const rawMeta = pick(input, "meta");
   if (!isRecord(rawMeta)) {
@@ -249,6 +291,7 @@ export function validateChartPayload(input) {
     }),
     points: Object.freeze(points),
     bands: bands,
+    priceBands: priceBands,
     meta: meta
   });
 }

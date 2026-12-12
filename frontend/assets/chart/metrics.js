@@ -17,6 +17,7 @@
    =========================================================================== */
 
 import {
+  BAND_BAND_LABEL,
   BAND_LABEL,
   LINE_COLOR,
   SETTINGS,
@@ -299,16 +300,49 @@ export function percentileLabel(meta, kind) {
 /**
  * 取估值线的图例名。
  *
+ * 三种形态的命名必须能让人一眼看出「这条线是什么」:
+ *   - 股价 + PE Band 曲线: 「PE Band 上轨 P80」—— 曲线是倍数轨道, 不是分位线;
+ *   - PE / PB: 「高估线 P80」/「中位线 P50」/「低估线 P20」—— 水平分位线;
+ *   - NORMAL 口径: 「均值 +1.5σ」等。
+ *
+ * 「中位线」而非「平均线」: P50 是中位数, 与算术平均不是一回事。
+ * 叫成平均线会让人以为它理应居中于 P20–P80 之间, 而实际上它的位置由分布
+ * 偏度决定(中国平安 3 年区间里 P50 落在区间的 76% 处), 从而误判为缺陷。
+ *
  * @param {BandKind} kind 估值线种类
  * @param {ChartMeta} meta 元信息(提供分位数值)
- * @returns {string} 例如 "高估线 P80" / "平均线 P50" / "低估线 P20"
+ * @param {boolean} [isCurve] 该线是否为 PE Band 曲线; 只有真画曲线时才用曲线命名
+ * @returns {string} 例如 "PE Band 上轨 P80" / "中位线 P50" / "均值 +1.5σ"
  */
-export function bandLegendName(kind, meta) {
+export function bandLegendName(kind, meta, isCurve) {
   if (meta.bandMethod === "NORMAL") {
     if (kind === "avg") return "均值";
     return kind === "high" ? "均值 +1.5σ" : "均值 -1.5σ";
   }
+  if (isCurve) {
+    return "PE Band " + BAND_BAND_LABEL[kind] + " P" + percentileLabel(meta, kind);
+  }
   return BAND_LABEL[kind] + " P" + percentileLabel(meta, kind);
+}
+
+/**
+ * 判断某条 PE Band 曲线是否真有数据可画。
+ *
+ * 只有「曲线存在且至少有一个非空点」才算数 —— 亏损年份整段 PE ≤ 0 时
+ * 曲线全为 null, 此时必须降级回水平分位线, 否则会画出三条不存在的空轨道,
+ * 图例却写着「PE Band 上轨」。
+ *
+ * @param {import("./types.js").BandCurve|null} curve 曲线对象
+ * @param {BandKind} kind 轨道种类
+ * @returns {boolean} 可画曲线时返回 true
+ */
+export function curveHasValues(curve, kind) {
+  if (!curve) return false;
+  const list = curve[kind];
+  if (!Array.isArray(list)) return false;
+  return list.some(function (raw) {
+    return raw !== null && raw !== undefined && raw !== "";
+  });
 }
 
 /**

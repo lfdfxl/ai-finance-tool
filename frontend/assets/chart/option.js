@@ -19,8 +19,16 @@
    =========================================================================== */
 
 import { BAND_KINDS, METRIC_AXIS_INDEX, METRIC_ORDER, UI_COLOR } from "./constants.js";
-import { bandSampleSize, bandStat, bandValue, displayValuesOf, metricHintText } from "./metrics.js";
+import {
+  bandSampleSize,
+  bandStat,
+  bandValue,
+  curveHasValues,
+  displayValuesOf,
+  metricHintText
+} from "./metrics.js";
 import { computeAxisRange, buildYAxis, buildReferenceYAxis } from "./axis.js";
+import { toDecimalOrNull } from "./decimal.js";
 import {
   buildBandSeries,
   buildLegendData,
@@ -47,10 +55,26 @@ import { buildTooltipHtml } from "./tooltip.js";
  * @property {number} pointCount 数据点总数
  * @property {number} visiblePointCount 当前激活指标可展示的点数
  * @property {number} bandSampleSize 当前激活指标估值线的有效样本数
- * @property {string|null} bandCurrent 当前激活指标的最后一个有效值
+ * @property {string|null} bandCurrent 统计口径指标的最后一个有效值
  * @property {string|null} bandPercentile 该值在样本中的分位(0~1)
  * @property {string|null} bandZScore 该值相对样本均值的标准差倍数
+ * @property {MetricId} bandStatMetric 上面三个统计量取自哪个指标
  */
+
+/**
+ * 取角标统计量应使用的指标。
+ *
+ * 股价 tab 画的是 PE Band 曲线, 曲线完全由 PE 的水平决定; 若角标仍报股价分位,
+ * 用户会拿一个与曲线无关的数字去对照曲线位置。因此股价 tab 改为报 PE 的
+ * 当前值与分位 —— 那才是「现在处在什么估值水平」的直接答案。
+ *
+ * @param {MetricId} activeMetric 当前激活指标
+ * @param {ChartPayload} payload 已校验的响应
+ * @returns {MetricId} 统计量来源指标
+ */
+function bandStatMetricOf(activeMetric, payload) {
+  return activeMetric === "PRICE" && payload.priceBands ? "PE" : activeMetric;
+}
 
 /**
  * 由响应里的标的信息与口径元信息构造渲染上下文。
@@ -68,13 +92,30 @@ export function buildContext(payload) {
 }
 
 /**
- * 取当前激活指标的每条估值线值, 用于范围推导。
+ * 取当前激活指标的估值线值, 用于范围推导。
+ *
+ * 股价 tab 若存在 PE Band 曲线, 必须把**曲线上每一个点**纳入范围 ——
+ * 曲线在财报台阶上可能远超折线的极值(尤其 EPS 低而倍数高的年份),
+ * 只取三条常数的位置会让曲线顶部被裁掉。
  *
  * @param {ChartPayload} payload 已校验的响应
  * @param {MetricId} activeMetric 当前激活指标
- * @returns {Array<Decimal|null>} 长度恒为 3(高估/平均/低估)
+ * @returns {Array<Decimal|null>} 参与范围推导的估值线数值
  */
 function collectBandValues(payload, activeMetric) {
+  const curve = activeMetric === "PRICE" ? payload.priceBands : null;
+  if (curve) {
+    const out = [];
+    for (const kind of BAND_KINDS) {
+      const list = curve[kind];
+      if (!list) continue;
+      for (const raw of list) {
+        const parsed = toDecimalOrNull(raw);
+        if (parsed !== null) out.push(parsed);
+      }
+    }
+    return out;
+  }
   return BAND_KINDS.map(function (kind) {
     return bandValue(payload.bands, activeMetric, kind);
   });
@@ -137,8 +178,14 @@ export function axisOfMetric(axes, metric) {
 function availableBandKinds(payload, activeMetric) {
   /** @type {BandKind[]} */
   const out = [];
+  const curve = activeMetric === "PRICE" ? payload.priceBands : null;
   for (const kind of BAND_KINDS) {
-    if (bandValue(payload.bands, activeMetric, kind) !== null) out.push(kind);
+    // 股价 tab 只要有曲线数据就算「有估值线」: 曲线由 PE 分位换算而来,
+    // 与价格序列自身的分位是否为空无关。
+    const present = curve
+      ? curveHasValues(curve, kind)
+      : bandValue(payload.bands, activeMetric, kind) !== null;
+    if (present) out.push(kind);
   }
   return out;
 }
@@ -162,6 +209,7 @@ export function describeChartState(payload, activeMetric) {
   const ctx = buildContext(payload);
   const values = displayValuesOf(payload.points, activeMetric);
   const bandKinds = availableBandKinds(payload, activeMetric);
+  const statMetric = bandStatMetricOf(activeMetric, payload);
   return {
     ctx: ctx,
     hint: metricHintText(activeMetric, ctx),
@@ -176,10 +224,11 @@ export function describeChartState(payload, activeMetric) {
     }).length,
     pointCount: payload.points.length,
     visiblePointCount: values.length,
-    bandSampleSize: bandSampleSize(payload.bands, activeMetric),
-    bandCurrent: bandStat(payload.bands, activeMetric, "current"),
-    bandPercentile: bandStat(payload.bands, activeMetric, "currentPercentile"),
-    bandZScore: bandStat(payload.bands, activeMetric, "zScore")
+    bandSampleSize: bandSampleSize(payload.bands, statMetric),
+    bandCurrent: bandStat(payload.bands, statMetric, "current"),
+    bandPercentile: bandStat(payload.bands, statMetric, "currentPercentile"),
+    bandZScore: bandStat(payload.bands, statMetric, "zScore"),
+    bandStatMetric: statMetric
   };
 }
 
@@ -205,7 +254,9 @@ export function makeTooltipFormatter(payload, activeMetric, ctx) {
       bands: payload.bands,
       meta: payload.meta,
       activeMetric: activeMetric,
-      ctx: ctx
+      ctx: ctx,
+      priceBands: payload.priceBands || null,
+      index: index
     });
   };
 }
@@ -248,8 +299,19 @@ export function buildChartOption(payload, activeMetric) {
   });
 
   const lineSeries = buildLineSeries(points, activeMetric);
-  const bandSeries = buildBandSeries(dates, payload.bands, activeMetric, payload.meta);
-  const legendData = buildLegendData(activeMetric, payload.meta, availableBandKinds(payload, activeMetric));
+  const bandSeries = buildBandSeries(
+    dates,
+    payload.bands,
+    activeMetric,
+    payload.meta,
+    payload.priceBands || null
+  );
+  const legendData = buildLegendData(
+    activeMetric,
+    payload.meta,
+    availableBandKinds(payload, activeMetric),
+    payload.priceBands || null
+  );
 
   return {
     // 入场动画 380ms, 指标切换的更新动画 340ms(略短于入场)。

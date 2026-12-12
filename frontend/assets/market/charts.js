@@ -477,7 +477,7 @@ export function buildTurnoverOption(points, overlayLabel) {
         再共用一个比例尺 —— 点位、股价、PE、PB 量级差几个数量级，不归一化没法同框。
         图例可点击开关，默认只开「板块指数 / 大盘指数 / 个股股价」。
      2) 单指标图：指数、平均 PE/PB、加权 PE/PB 各一张，画自己的折线
-        和三条参考线（高估 P80 / 均值 P50 / 低估 P20），与股价 PE/PB 页面同标准。
+        和三条参考线（高估 P80 / 中位 P50 / 低估 P20），与股价 PE/PB 页面同标准。
    =========================================================================== */
 
 /** 板块图配色。 */
@@ -499,7 +499,7 @@ export const SECTOR_COLOR = Object.freeze({
 });
 
 /**
- * 单指标折线图（带高估/均值/低估三条参考线）。
+ * 单指标折线图（带高估/中位/低估三条参考线）。
  *
  * @param {Array<Record<string, any>>} points 板块数据点
  * @param {string} key 取值字段：close / avgPe / avgPb / weightedPe / weightedPb
@@ -538,7 +538,7 @@ export function buildSectorMetricOption(points, key, band, opts) {
 
   const bandStyle = {
     high: { color: SECTOR_COLOR.high, label: "高估线" },
-    avg: { color: SECTOR_COLOR.mid, label: "均值线" },
+    avg: { color: SECTOR_COLOR.mid, label: "中位线" },
     low: { color: SECTOR_COLOR.low, label: "低估线" }
   };
 
@@ -558,7 +558,7 @@ export function buildSectorMetricOption(points, key, band, opts) {
         lines.push((opts && opts.name ? opts.name : key) + "：" + fmt(values[idx], ""));
         if (band && typeof band.high === "number") {
           lines.push(
-            "高估 " + band.high.toFixed(digits) + " · 均值 " +
+            "高估 " + band.high.toFixed(digits) + " · 中位 " +
               (typeof band.avg === "number" ? band.avg.toFixed(digits) : "—") +
               " · 低估 " + (typeof band.low === "number" ? band.low.toFixed(digits) : "—")
           );

@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
@@ -85,6 +85,7 @@ from app.domain.valuation import (
     zscore,
 )
 from app.dto.chart import (
+    BandCurve,
     BandSet,
     BandValues,
     ChartMeta,
@@ -230,7 +231,12 @@ class ChartService:
             session, band_repo, stock, query, rows, hfq_series
         )
 
-        meta = self._build_meta(stock, query, rows, hfq_series)
+        # 股价 tab 画 PE Band 曲线：EPS 在每个财报期内恒定，曲线只在财报披露日
+        # 台阶移动。水平分位线在趋势股上没有判别力（三年整段「低估」、后两年整段
+        # 「高估」），曲线才能回答「现在这个 PE 倍数该值多少钱」。
+        price_bands = _build_price_bands(points, bands.pe)
+
+        meta = self._build_meta(stock, query, rows, hfq_series, price_bands is not None)
         # fromCache 表达的是「用户看到的价格/估值序列是否原样来自本地缓存、
         # 未向上游校验过」。此前把它写成 metrics_from_cache and bands_hit，
         # 会导致「行情确实是缓存里的旧数据、只是估值带重算了一次」时也显示「回源」，
@@ -244,6 +250,7 @@ class ChartService:
             activeMetric=query.activeMetric,
             points=points,
             bands=bands,
+            priceBands=price_bands,
             meta=meta,
             disclaimer=DISCLAIMER,
         )
@@ -659,6 +666,7 @@ class ChartService:
         query: ValuationChartQuery,
         rows: Sequence[DailyMetric],
         hfq_series: Dict[date, Decimal],
+        has_curve: bool,
     ) -> ChartMeta:
         """组装口径与来源元信息。"""
         adjust = Adjust(query.adjust)
@@ -681,24 +689,111 @@ class ChartService:
             fromCache=False,
             tzOffsetMinutes=query.tzOffsetMinutes,
             dataDate=max((r.trade_date for r in rows)).strftime("%Y-%m-%d") if rows else None,
-            bandNote=_band_note(BandMethod(query.bandMethod), len(rows)),
+            bandNote=_band_note(BandMethod(query.bandMethod), len(rows), has_curve),
         )
 
 
 # ---------------------------------------------------------------------- 工具
 
 
-def _band_note(method: BandMethod, days: int) -> str:
+def _build_price_bands(
+    points: Sequence[ChartPoint], pe_bands: BandValues
+) -> Optional[BandCurve]:
+    """把 PE 的区间分位换算成价格空间的三条曲线（PE Band）。
+
+    定义: ``价格曲线_k(t) = 价格(t) × PE_k / PE(t)``，等价于 ``EPS(t) × PE_k``，
+    其中 ``EPS(t) = 价格(t) / PE(t)``。
+
+    为什么用这个形式而不是直接拿 EPS 乘: ``points.price`` 是**当前复权口径**的
+    价格，而 PE 基于总市值、与复权无关。两者相除会把复权因子带进 EPS，再乘回去
+    恰好抵消 —— 曲线因此与复权价格折线落在同一坐标系，除权日不会错位。
+
+    为什么曲线会呈台阶: A 股 PE(TTM) 的分母在每个财报披露日整体替换，
+    相邻交易日之间 EPS 恒定，曲线因此只在半年报 / 三季报 / 年报的公告日跳变。
+    这是真实业绩变化，不是数据质量问题（已验证: 601318 的三次跳变精确对应
+    2026 一季报 4-29、半年报 8-21、三季报 10-29，手算 TTM 与接口反推逐位吻合）。
+
+    Args:
+        points: 已排序（可能已抽稀）的数据点。
+        pe_bands: PE 的区间分位（high/avg/low 即固定倍数）。
+
+    Returns:
+        三条曲线与所用倍数；PE 分位缺失或全部点无有效 PE 时返回 None。
+    """
+    multiples: Dict[str, Optional[Decimal]] = {
+        "high": _dec(pe_bands.high),
+        "avg": _dec(pe_bands.avg),
+        "low": _dec(pe_bands.low),
+    }
+    if all(v is None for v in multiples.values()):
+        return None
+
+    curves: Dict[str, List[Optional[str]]] = {"high": [], "avg": [], "low": []}
+    usable = 0
+    for point in points:
+        price = _dec(point.price)
+        pe = _dec(point.pe)
+        # 亏损股 PE 为负：EPS 为负，任何「合理估值倍数」都失去意义，断线处理
+        if price is None or pe is None or pe <= 0:
+            for kind in curves:
+                curves[kind].append(None)
+            continue
+        usable += 1
+        for kind, multiple in multiples.items():
+            curves[kind].append(
+                None if multiple is None else _s(price * multiple / pe)
+            )
+
+    if usable == 0:
+        return None
+    return BandCurve(
+        high=curves["high"],
+        avg=curves["avg"],
+        low=curves["low"],
+        peMultiples={k: _s(v) for k, v in multiples.items()},
+    )
+
+
+def _dec(value: Optional[str]) -> Optional[Decimal]:
+    """字符串 -> Decimal；None 或无法解析时返回 None。"""
+    if value is None:
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _band_note(method: BandMethod, days: int, has_curve: bool) -> str:
     """估值线口径说明。
 
-    必须讲清两件事，否则用户会把分位线当成「全历史分位」：
+    必须讲清三件事，否则用户会误读参考线：
         1. 参考区间就是图上所选区间，换区间参考线会变；
-        2. 价格线与 PE/PB 线的样本处理不同，不能混着解读。
+        2. 有 PE 数据时股价线是曲线（EPS×固定倍数），否则退回水平线，
+           两者语义不同，说明必须与实际画法一致；
+        3. 分位统计包含区间内后续数据，属事后回看，不是当时可见的信息。
+
+    Args:
+        method: 估值带算法。
+        days: 参考区间的交易日数。
+        has_curve: 是否下发了 PE Band 曲线（港股、全亏损标的没有）。
     """
-    algorithm = "均值±1.5σ" if method is BandMethod.NORMAL else "分位数 P80/P50/P20"
+    if method is BandMethod.NORMAL:
+        return (
+            f"参考区间即所选区间（{days} 个交易日）；"
+            "三条线为区间均值与均值±1.5σ，样本每 5 个交易日取点、1.5 倍 IQR 去极值"
+        )
+    pe_part = "PE/PB 为区间分位水平线（每 5 个交易日取点、1.5 倍 IQR 去极值）"
+    if has_curve:
+        price_part = (
+            "股价为 PE Band 曲线（各时点每股收益 × 区间 PE 的 P80/P50/P20，"
+            "随财报台阶移动）"
+        )
+    else:
+        price_part = "股价为区间分位水平线（逐日全样本，该标的无可用 PE 时序）"
     return (
-        f"参考区间即所选区间（{days} 个交易日）；PE/PB 用{algorithm}，"
-        "每 5 个交易日取点、1.5 倍 IQR 去极值；股价线逐日全样本"
+        f"参考区间即所选区间（{days} 个交易日）；{price_part}，{pe_part}；"
+        "分位含区间内后续数据，属事后回看"
     )
 
 

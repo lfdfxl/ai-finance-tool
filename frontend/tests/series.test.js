@@ -173,7 +173,7 @@ test("图例项: 正常情况为 3 条折线 + 3 条估值线", () => {
   const payload = validateChartPayload(A_SHARE);
   const legend = buildLegendData("PRICE", payload.meta, BAND_KINDS);
   assert.equal(legend.length, 6);
-  assert.deepEqual(legend, ["股价", "PE", "PB", "高估线 P80", "平均线 P50", "低估线 P20"]);
+  assert.deepEqual(legend, ["股价", "PE", "PB", "高估线 P80", "中位线 P50", "低估线 P20"]);
 });
 
 test("图例文案: 激活项标「当前 Y 轴」, 另外两条参考折线标「（参考）」", () => {
@@ -199,4 +199,45 @@ test("系列 id 稳定 —— 合并更新时 ECharts 不会把折线当成新�
   assert.deepEqual(after, before);
   const bandIds = buildBandSeries(dates, payload.bands, "PE", payload.meta).map(function (s) { return s["id"]; });
   assert.deepEqual(bandIds, ["band-high", "band-avg", "band-low"]);
+});
+
+test("股价 tab 有 PE Band 曲线时按曲线绘制, 财报台阶逐点不同", () => {
+  // 曲线长度必须与 points 等长, 否则 validate 会判结构不符并降级
+  const pad = function (head) {
+    const out = new Array(A_SHARE.points.length).fill(null);
+    head.forEach(function (v, i) { out[i] = v; });
+    return out;
+  };
+  const payload = validateChartPayload(Object.assign({}, A_SHARE, {
+    priceBands: {
+      high: pad(["60.00", "72.00"]),
+      avg: pad(["50.00", "60.00"]),
+      low: pad(["40.00", "48.00"]),
+      peMultiples: { high: "9.07", avg: "8.51", low: "7.56" }
+    }
+  }));
+  const dates = payload.points.map(function (p) { return p.date; });
+  const bands = buildBandSeries(dates, payload.bands, "PRICE", payload.meta, payload.priceBands);
+
+  const high = /** @type {Array<number|null>} */ (prop(bands[0], "data"));
+  assert.equal(high[0], 60, "曲线必须逐点取自后端, 不是常数");
+  assert.equal(high[1], 72);
+  assert.equal(prop(bands[0], "connectNulls"), false, "曲线缺口必须断开, 不能连成直线误导读数");
+  assert.equal(prop(bands[0], "name"), "PE Band 上轨 P80");
+
+  // PE / PB tab 不受曲线影响, 仍是水平分位线
+  const peBands = buildBandSeries(dates, payload.bands, "PE", payload.meta, payload.priceBands);
+  const peHigh = /** @type {Array<number|null>} */ (prop(peBands[0], "data"));
+  assert.ok(peHigh.every(function (v) { return v === peHigh[0]; }), "PE 的估值线必须是水平线");
+  assert.equal(prop(peBands[0], "name"), "高估线 P80");
+});
+
+test("曲线缺失时股价 tab 降级为水平分位线, 图例也跟着改回分位线", () => {
+  const payload = validateChartPayload(A_SHARE);
+  const dates = payload.points.map(function (p) { return p.date; });
+  const bands = buildBandSeries(dates, payload.bands, "PRICE", payload.meta, null);
+  assert.equal(prop(bands[0], "name"), "高估线 P80");
+  assert.equal(prop(bands[0], "connectNulls"), true);
+  const legend = buildLegendData("PRICE", payload.meta, BAND_KINDS, null);
+  assert.deepEqual(legend, ["股价", "PE", "PB", "高估线 P80", "中位线 P50", "低估线 P20"]);
 });
