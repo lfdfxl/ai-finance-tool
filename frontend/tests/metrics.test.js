@@ -108,7 +108,7 @@ test("格式化: 股价带币种, PE/PB 不带单位", () => {
 test("估值线图例名用 meta 里的分位数值", () => {
   const meta = { highPercentile: "0.8", lowPercentile: "0.2" };
   assert.equal(bandLegendName("high", meta), "高估线 P80");
-  assert.equal(bandLegendName("avg", meta), "中位线 P50");
+  assert.equal(bandLegendName("avg", meta), "中位线");
   assert.equal(bandLegendName("low", meta), "低估线 P20");
 });
 

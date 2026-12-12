@@ -30,7 +30,7 @@ export const NAV_FIELD = Object.freeze({
 export const BAND_KINDS = Object.freeze(["high", "avg", "low"]);
 export const BAND_LABEL = Object.freeze({
   high: "P80 偏高线",
-  avg: "P50 中位线",
+  avg: "中位线",
   low: "P20 偏低线"
 });
 

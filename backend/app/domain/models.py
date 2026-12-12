@@ -183,7 +183,7 @@ class SearchHistory(Base):
 
 
 class ValuationBandCache(Base):
-    """估值带（P20/P50/P80）计算结果缓存。
+    """估值带（P20/中位/P80）计算结果缓存。
 
     缓存键: (stock_id, metric, start_date, end_date, adjust, method,
              high_percentile, low_percentile)。
@@ -205,7 +205,7 @@ class ValuationBandCache(Base):
         high_percentile: 高分位点，默认 0.8。
         low_percentile: 低分位点，默认 0.2。
         high_value: 高分位计算结果。
-        avg_value: 中分位（P50）计算结果。
+        avg_value: 中位线（高低轨中点）计算结果。
         low_value: 低分位计算结果。
         sample_size: 参与计算的有效样本数。
         filtered_out: 被剔除的样本数。

@@ -163,7 +163,7 @@ class BandTriple:
 
     Attributes:
         high: 高估线（默认 P80）。
-        avg: 平均线（默认 P50）。
+        avg: 中位线（高低轨中点，保证三条线等距）。
         low: 低估线（默认 P20）。
         sample_size: 参与计算的有效样本数。
         filtered_out: 因非正/缺失被排除的样本数。
@@ -330,7 +330,11 @@ def compute_bands(
     iqr_k: Optional[Decimal] = None,
     stride: int = 1,
 ) -> BandTriple:
-    """按分位数法计算高估/平均/低估三条水平线。
+    """按分位数法计算高估/中位/低估三条水平线。
+
+    三条线在图上必须等距：中位线取高估线与低估线的中点，而不是样本的 P50。
+    分位值之间天然不等距（分布偏斜时 P50 会贴向一侧），用户看到的中位线
+    就会一会儿靠上轨、一会儿靠下轨，读图时无法作为基准。
 
     Args:
         raw_values: 原始指标序列（按时间升序），可含 None 与非正值。
@@ -342,7 +346,8 @@ def compute_bands(
             函数本身不预设，否则每个调用点都会被静默改变。
 
     Returns:
-        BandTriple。样本为空时三值均为 None 且 sample_size=0。
+        BandTriple。``avg`` 为 ``(high + low) / 2``；样本为空时三值均为 None
+        且 sample_size=0。
 
     Raises:
         ValueError: 分位点越界，或 ``low_percentile >= high_percentile``。
@@ -365,10 +370,17 @@ def compute_bands(
     if not values:
         return BandTriple(None, None, None, 0, removed)
 
+    high = quantile(values, high_percentile)
+    low = quantile(values, low_percentile)
+    avg = (
+        ((high + low) / _TWO).quantize(_QUANT_RESULT, rounding=ROUND_HALF_UP)
+        if high is not None and low is not None
+        else None
+    )
     return BandTriple(
-        high=quantile(values, high_percentile),
-        avg=quantile(values, Decimal("0.5")),
-        low=quantile(values, low_percentile),
+        high=high,
+        avg=avg,
+        low=low,
         sample_size=len(values),
         filtered_out=removed,
     )

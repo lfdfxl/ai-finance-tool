@@ -372,9 +372,9 @@ class TestBandCacheRepository:
     def test_policy_key_separates_calibers(self) -> None:
         from app.repository.band_cache_repo import policy_key
 
-        assert policy_key("QUANTILE") == "quantile"          # 默认口径保持旧键
-        assert policy_key("QUANTILE", 1.5, 5) == "quantile|k1.5|s5"
-        assert policy_key("QUANTILE", None, 5) == "quantile|k-|s5"
+        assert policy_key("QUANTILE") == "quantile|v2"        # 含算法版本，旧行不命中
+        assert policy_key("QUANTILE", 1.5, 5) == "quantile|v2|k1.5|s5"
+        assert policy_key("QUANTILE", None, 5) == "quantile|v2|k-|s5"
         assert policy_key("NORMAL", 1.5, 5) != policy_key("QUANTILE", 1.5, 5)
 
     def test_put_is_idempotent_and_repeatable(self, session: Session) -> None:

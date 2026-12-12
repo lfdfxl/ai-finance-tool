@@ -15,7 +15,7 @@
         也都能看清走势。**只有激活指标那根轴可见**(唯一一套刻度); 激活折线用
         固定本色, 另外两条压成灰色低透明度参考线, 各自按自身区间缩放。
      8. 指标按钮: 切换"哪根轴可见 / 哪套刻度生效", 并只显示当前指标的三条
-        估值线(P80/P50/P20, 与板块、基金同口径)
+        估值线(P80/中位/P20, 三条线等距, 与板块、基金同口径)
      9. 悬停: 垂直虚线 + 日期 + 股价/PE/PB 三值(与激活指标无关, 空值显示「—」)
     10. 免责声明常驻
 
@@ -949,7 +949,7 @@ import { initAccessView } from "./access-view.js";
   function bandMethodText(meta) {
     if (meta.bandMethod === "NORMAL") return "均值±1.5σ";
     return "分位法 P" + percentileText(meta.highPercentile, 80) +
-           "/P50/P" + percentileText(meta.lowPercentile, 20);
+           "/中位/P" + percentileText(meta.lowPercentile, 20);
   }
 
   /**
@@ -1492,7 +1492,7 @@ import { initAccessView } from "./access-view.js";
     var key = state.activeMetric === "PE" ? "pe" : (state.activeMetric === "PB" ? "pb" : "price");
     var band = bands[key];
     if (band && band.high) {
-      parts.push("当前指标估值带 P80=" + band.high + " / P50=" + band.avg + " / P20=" + band.low);
+      parts.push("当前指标估值带 P80=" + band.high + " / 中位=" + band.avg + " / P20=" + band.low);
     }
     var meta = payload.meta || {};
     var extra = [];

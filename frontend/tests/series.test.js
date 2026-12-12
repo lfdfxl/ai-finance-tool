@@ -173,7 +173,7 @@ test("图例项: 正常情况为 3 条折线 + 3 条估值线", () => {
   const payload = validateChartPayload(A_SHARE);
   const legend = buildLegendData("PRICE", payload.meta, BAND_KINDS);
   assert.equal(legend.length, 6);
-  assert.deepEqual(legend, ["股价", "PE", "PB", "高估线 P80", "中位线 P50", "低估线 P20"]);
+  assert.deepEqual(legend, ["股价", "PE", "PB", "高估线 P80", "中位线", "低估线 P20"]);
 });
 
 test("图例文案: 激活项标「当前 Y 轴」, 另外两条参考折线标「（参考）」", () => {

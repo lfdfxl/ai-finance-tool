@@ -118,7 +118,7 @@ class BandValues(BaseModel):
     """单个指标的三条估值线。"""
 
     high: Optional[str] = Field(default=None, description="高估线（默认 P80）")
-    avg: Optional[str] = Field(default=None, description="平均线（默认 P50 / 均值）")
+    avg: Optional[str] = Field(default=None, description="中位线（高低轨中点；NORMAL 口径为均值）")
     low: Optional[str] = Field(default=None, description="低估线（默认 P20）")
     sampleSize: int = Field(default=0, description="参与计算的有效样本数")
     filteredOut: int = Field(

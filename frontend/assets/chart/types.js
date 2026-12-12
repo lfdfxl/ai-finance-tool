@@ -53,7 +53,7 @@ export {};
  * 单个指标的三条估值线。
  * @typedef {object} BandValues
  * @property {string|null} high 高估线(P80)
- * @property {string|null} avg 平均线(P50)
+ * @property {string|null} avg 中位线(高低轨中点, 三条线等距)
  * @property {string|null} low 低估线(P20)
  * @property {number} sampleSize 参与计算的有效样本数
  * @property {number} filteredOut 被剔除的样本数(非正/缺失/抽样/极端值)

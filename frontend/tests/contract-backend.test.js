@@ -312,7 +312,7 @@ test("真实响应: 图例含 3 条折线 + 3 条估值线, 激活项标当前 Y
       const expected = other === metric ? label + "（当前 Y 轴）" : label + "（参考）";
       assert.equal(option.legend.formatter(label), expected);
     }
-    assert.equal(option.legend.formatter("中位线 P50"), "中位线 P50", "估值线文案不变");
+    assert.equal(option.legend.formatter("中位线"), "中位线", "估值线文案不变");
   }
 });
 

@@ -299,15 +299,19 @@ export function percentileLabel(meta, kind) {
 /**
  * 取估值线的图例名。
  *
+ * 中位线取高估线与低估线的中点(见后端 compute_bands), 不对应某个分位点,
+ * 所以不带 P 数字 —— 写成 P50 会让人以为那是样本中位数。
+ *
  * @param {BandKind} kind 估值线种类
  * @param {ChartMeta} meta 元信息(提供分位数值)
- * @returns {string} 例如 "高估线 P80" / "平均线 P50" / "低估线 P20"
+ * @returns {string} 例如 "高估线 P80" / "中位线" / "低估线 P20"
  */
 export function bandLegendName(kind, meta) {
   if (meta.bandMethod === "NORMAL") {
     if (kind === "avg") return "均值";
     return kind === "high" ? "均值 +1.5σ" : "均值 -1.5σ";
   }
+  if (kind === "avg") return BAND_LABEL.avg;
   return BAND_LABEL[kind] + " P" + percentileLabel(meta, kind);
 }
 

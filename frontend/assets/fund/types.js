@@ -30,11 +30,11 @@
  */
 
 /**
- * 历史分位带（P80 / P50 / P20）。
+ * 历史位置带（P80 / 中位 / P20，中位取高低轨中点以保证三条线等距）。
  *
  * @typedef {object} FundBands
  * @property {string|null} high P80 偏高线
- * @property {string|null} avg P50 中位线
+ * @property {string|null} avg 中位线（高低轨中点）
  * @property {string|null} low P20 偏低线
  * @property {number} sampleSize 参与计算的样本数
  * @property {number} filteredOut 被剔除的样本数

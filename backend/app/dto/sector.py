@@ -70,7 +70,7 @@ class SectorBandValues(BaseModel):
     """单个指标的三条参考线。"""
 
     high: Optional[float] = Field(default=None, description="高估线（默认 P80）")
-    avg: Optional[float] = Field(default=None, description="均值线（默认 P50）")
+    avg: Optional[float] = Field(default=None, description="中位线（高低轨中点）")
     low: Optional[float] = Field(default=None, description="低估线（默认 P20）")
     sampleSize: int = Field(default=0, description="参与计算的有效样本数")
     filteredOut: int = Field(default=0, description="被剔除的样本数（非正/缺失）")

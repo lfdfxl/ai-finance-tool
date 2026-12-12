@@ -36,15 +36,19 @@ from sqlalchemy.orm import Session
 from app.domain.models import ValuationBandCache, utcnow
 from app.domain.valuation import BandTriple
 
-#: 口径指纹的分隔符。method 列存 ``quantile|k1.5|s5`` 这种形式。
+#: 口径指纹的分隔符。method 列存 ``quantile|v2|k1.5|s5`` 这种形式。
 POLICY_SEP = "|"
+
+#: 分位法口径版本。中位线由样本 P50 改为「高低轨中点」后必须进位：
+#: 旧缓存行里存的仍是不等距的 P50，不换键就会继续吐给前端。
+QUANTILE_VERSION = "v2"
 
 
 def policy_key(method: str, iqr_k: object = None, stride: int = 1) -> str:
     """把「算法 + 样本处理口径」编码成缓存键。
 
-    缓存表的 ``method`` 列本来就是键的一部分，把去极值倍数与抽样步长也编进去，
-    调整默认口径后旧行不会再被错误命中（否则只能靠再加一次清表迁移）。
+    缓存表的 ``method`` 列本来就是键的一部分，把去极值倍数、抽样步长与
+    算法版本也编进去，调整口径后旧行不会再被错误命中（否则只能靠再加一次清表迁移）。
 
     Args:
         method: ``QUANTILE`` / ``NORMAL``。
@@ -52,10 +56,12 @@ def policy_key(method: str, iqr_k: object = None, stride: int = 1) -> str:
         stride: 抽样步长，1 表示逐点。
 
     Returns:
-        形如 ``"quantile|k1.5|s5"`` 的键；口径为默认「不去极值 + 逐点」时
-        返回纯 ``"quantile"``，与历史缓存行保持兼容。
+        形如 ``"quantile|v2|k1.5|s5"`` 的键；默认口径下为 ``"quantile|v2"``，
+        NORMAL 口径仍为 ``"normal"``（其算法未变）。
     """
     base = str(method).lower()
+    if base == "quantile":
+        base = f"{base}{POLICY_SEP}{QUANTILE_VERSION}"
     iqr = "-" if iqr_k is None else format(float(iqr_k), "g")
     step = max(1, int(stride))
     if iqr == "-" and step == 1:

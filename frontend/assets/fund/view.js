@@ -562,7 +562,7 @@ function renderMeta(payload) {
     ["口径", m.navTypeLabel],
     ["区间", m.start + " ~ " + m.end],
     ["点位", String(s.pointCount)],
-    ["分位", "P" + Number(m.lowPercentile) * 100 + " / P50 / P" + Number(m.highPercentile) * 100],
+    ["分位", "P" + Number(m.lowPercentile) * 100 + " / 中位 / P" + Number(m.highPercentile) * 100],
     ["最新净值日", m.dataDate || "—"],
     ["取数", m.fromCache ? "本地缓存" : "上游回源"],
     ["来源", m.source]

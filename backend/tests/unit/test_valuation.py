@@ -114,7 +114,7 @@ class TestComputeBands:
     """``compute_bands`` 组合行为。"""
 
     def test_default_band_percentiles(self) -> None:
-        """默认低估=P20、平均=P50、高估=P80。"""
+        """默认低估=P20、高估=P80，中位线取两者中点。"""
         values = [Decimal(i) for i in range(1, 11)]
         bands = compute_bands(values)
         assert bands.low == Decimal("2.8000")
@@ -122,6 +122,15 @@ class TestComputeBands:
         assert bands.high == Decimal("8.2000")
         assert bands.sample_size == 10
         assert bands.filtered_out == 0
+
+    def test_three_bands_are_equally_spaced(self) -> None:
+        """偏斜分布下三条线仍严格等距：中位线必须在高低轨正中。"""
+        # 右偏序列: P50 会贴着下轨, 若用 P50 画中位线则三条线不等距
+        values = [Decimal(i) for i in range(1, 21)] + [Decimal(60), Decimal(80)]
+        bands = compute_bands(values, stride=1, iqr_k=None)
+        assert bands.high is not None and bands.low is not None
+        assert bands.avg == ((bands.high + bands.low) / 2).quantize(Decimal("0.0001"))
+        assert (bands.avg - bands.low) == (bands.high - bands.avg)
 
     def test_negative_pe_excluded_from_calculation(self) -> None:
         """亏损股负 PE 被剔除，但计入 filtered_out。"""
