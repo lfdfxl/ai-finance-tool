@@ -22,8 +22,17 @@ _ENV_LINE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")
 
 
 def quote_env(value: str) -> str:
-    """给值加双引号并转义反斜杠与双引号。"""
-    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    """给值加双引号并转义反斜杠与双引号。
+
+    Raises:
+        ValueError: 值里含换行或 NUL —— ``.env`` 是逐行格式，写进去会被解析成
+            跨行条目，把后面的键吃掉。数据库密码/地址里出现换行本身就是错误输入，
+            直接拒绝比「想办法转义」更不容易出错。
+    """
+    text = str(value)
+    if any(ch in text for ch in ("\n", "\r", "\0")):
+        raise ValueError("配置值不能包含换行或控制字符")
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 
@@ -45,6 +54,10 @@ def write_env(path: Path, updates: Dict[str, str], order: Iterable[str] = ()) ->
         order: 追加新键时的顺序；未列出的键按 ``updates`` 原顺序追加。
     """
     path = Path(path)
+    # 兜底：调用方可能直接传裸值，含换行就会写出跨行条目，把后续的键顶掉
+    for key, value in updates.items():
+        if any(ch in str(value) for ch in ("\n", "\r", "\0")):
+            raise ValueError(f"{key} 的值不能包含换行或控制字符")
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
 
     result = []

@@ -623,11 +623,6 @@ class SectorService:
             )
             return existing, False
 
-        covered = [
-            d
-            for d in existing
-            if eff_start.isoformat() <= d <= eff_end.isoformat()
-        ]
         missing: Optional[List[str]] = None
         if expected_dates:
             missing = [
@@ -638,6 +633,9 @@ class SectorService:
             if not missing:
                 return existing, False
         else:
+            covered = [
+                d for d in existing if eff_start.isoformat() <= d <= eff_end.isoformat()
+            ]
             need_days = _count_weekdays(eff_start, eff_end)
             if len(covered) >= need_days * 0.9:
                 return existing, False

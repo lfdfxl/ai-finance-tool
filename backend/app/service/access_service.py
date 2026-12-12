@@ -25,6 +25,8 @@ from app.util.security import (
     decode_token,
     hash_password,
     make_token,
+    password_fingerprint,
+    password_problem,
     verify_password,
 )
 
@@ -88,7 +90,11 @@ class AccessService:
         row = UserRepository(session).get_by_username(username)
         if row is None or not row.enabled or not verify_password(password, row.password_hash):
             raise UnauthorizedError("账号或密码错误")
-        claims = {"sub": row.username, "uid": row.id, "role": row.role}
+        claims = {
+            "sub": row.username, "uid": row.id, "role": row.role,
+            # 口令指纹进令牌：改密后旧令牌立即失效，不用等 8 小时自然过期
+            "pv": password_fingerprint(row.password_hash),
+        }
         token = make_token(claims, self.settings.auth_secret_key)
         return LoginResponse(
             token=token, expiresIn=TOKEN_TTL_SECONDS,
@@ -108,6 +114,9 @@ class AccessService:
             return None
         row = UserRepository(session).get(int(claims.get("uid", 0)))
         if row is None or not row.enabled or row.role != claims.get("role"):
+            return None
+        if claims.get("pv") != password_fingerprint(row.password_hash):
+            # 改过密码（或旧版本签发的无指纹令牌）→ 一律失效
             return None
         return row
 
@@ -142,6 +151,9 @@ class AccessService:
             raise InvalidParamError("该账号名已被 VIP 用户占用，请换一个")
         if role not in ("ADMIN", "USER"):
             raise InvalidParamError("角色只能是 ADMIN 或 USER")
+        problem = password_problem(password, username)
+        if problem:
+            raise InvalidParamError(problem)
         row = repo.add(UserRow(
             username=username, password_hash=hash_password(password),
             role=role, display_name=display_name, enabled=True,
@@ -174,6 +186,9 @@ class AccessService:
         if enabled is not None:
             row.enabled = enabled
         if password is not None:
+            problem = password_problem(password, row.username)
+            if problem:
+                raise InvalidParamError(problem)
             row.password_hash = hash_password(password)
         row.updated_at = _now()
         session.commit()

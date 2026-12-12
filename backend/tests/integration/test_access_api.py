@@ -42,6 +42,34 @@ class TestAccessApi:
         reader_token = _login(client, "reader", "Reader@123456")
         assert client.get("/api/v1/admin/users", headers=_auth(reader_token)).status_code == 403
 
+    def test_old_token_dies_after_password_change(self, client: TestClient) -> None:
+        """改密后旧令牌立即失效：令牌里带的是口令指纹，不是「签出去就一直有效」。"""
+        token = _login(client, *ADMIN)
+        created = client.post("/api/v1/admin/users", headers=_auth(token), json={
+            "username": "reader2", "password": "Reader@123456", "role": "USER",
+            "displayName": "只读用户2",
+        })
+        assert created.status_code == 200, created.text[:400]
+        user_id = created.json()["data"]["id"]
+        old = _login(client, "reader2", "Reader@123456")
+        assert client.get("/api/v1/auth/me", headers=_auth(old)).status_code == 200
+
+        r = client.patch(f"/api/v1/admin/users/{user_id}", headers=_auth(token),
+                         json={"password": "Another#2026"})
+        assert r.status_code == 200, r.text[:400]
+
+        assert client.get("/api/v1/auth/me", headers=_auth(old)).status_code == 401
+        assert _login(client, "reader2", "Another#2026")
+
+    def test_weak_password_rejected_on_create(self, client: TestClient) -> None:
+        token = _login(client, *ADMIN)
+        r = client.post("/api/v1/admin/users", headers=_auth(token), json={
+            "username": "weakuser", "password": "abcdefgh", "role": "USER",
+            "displayName": "弱口令",
+        })
+        assert r.status_code == 400
+        assert "至少两类" in r.text
+
     def test_module_permission_blocks_data_endpoint(self, client: TestClient) -> None:
         token = _login(client, *ADMIN)
         r = client.put("/api/v1/admin/module-permissions", headers=_auth(token), json={

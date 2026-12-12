@@ -146,7 +146,11 @@ def delete_search_history(
         DELETE /api/v1/search-history?clientId=3f0a...&market=A_SHARE&code=600000
     """
     deleted = container.history_service.remove(session, clientId, market, code)
-    logger.info("搜索历史删除 client=%s market=%s code=%s deleted=%s", clientId, market, code, deleted)
+    # 只记前 8 位：clientId 是匿名标识，完整写入会让人把日志里的搜索行为串成一个人的画像
+    logger.info(
+        "搜索历史删除 client=%s… market=%s code=%s deleted=%s",
+        clientId[:8], market, code, deleted,
+    )
     return _ok({"deleted": deleted}, request_id)
 
 

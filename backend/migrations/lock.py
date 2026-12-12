@@ -19,12 +19,15 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
+
+_logger = logging.getLogger("migrations.lock")
 
 try:  # POSIX
     import fcntl
@@ -91,7 +94,14 @@ def migration_lock(settings: Settings, timeout: float = 120.0) -> Iterator[None]
     acquired = False
     deadline = time.monotonic() + timeout
     try:
-        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+        except OSError as exc:
+            # 锁文件建不出来（目录 ACL、只读临时目录、Windows 并发创建）也不能
+            # 让服务起不来：迁移本身幂等，退化为无锁执行。
+            _logger.warning("迁移锁文件不可用（%s），退化为无锁迁移：%s", path, exc)
+            yield
+            return
         while True:
             try:
                 _try_lock(fd)

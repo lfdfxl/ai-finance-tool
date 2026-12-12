@@ -44,6 +44,11 @@ PACKAGE_FORMAT = "affin-backup"
 PACKAGE_VERSION = 1
 FILE_PREFIX = "affin-backup-"
 
+#: 恢复时的单条目解压上限。配置/清单很小；单表按 256MB 封顶
+#: （``dbScope=all`` 时最大的 price_daily 也就几十 MB）。
+_MAX_SMALL_ENTRY = 8 * 1024 ** 2
+_MAX_TABLE_ENTRY = 256 * 1024 ** 2
+
 #: "all" 模式下额外备份/恢复的业务表（可回源重建的缓存也在内，便于整体搬迁）
 BUSINESS_TABLES = (
     "stocks", "daily_metrics", "metrics_coverage", "search_histories",
@@ -66,21 +71,6 @@ CONFIG_TABLE_NAMES = (
     "users", "role_module_permissions", "feature_flags", "ai_providers",
     "vip_users", "vip_models", "vip_user_models",
 )
-
-
-def _json_safe(value: Any) -> Any:
-    """把数据库值转成可 JSON 序列化的形式（与快照导出保持同一规则）。"""
-    from decimal import Decimal
-
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, Decimal):
-        return str(value)
-    if isinstance(value, (bytes, bytearray)):
-        import base64
-
-        return {"__b64__": base64.b64encode(bytes(value)).decode("ascii")}
-    return value
 
 
 def _json_safe(value: Any) -> Any:
@@ -361,7 +351,9 @@ class BackupService:
         name = ""
         try:
             with tempfile.TemporaryDirectory(prefix="affin-backup-") as tmp:
-                package = self._build_package(Path(tmp))
+                # 远端目标（ftp/tftp/smb 有明文协议）不写密钥：包一旦落到别人机器上，
+                # API Key 与数据库密码就跟着走了。本地备份仍保留密钥，靠 0600 权限兜住。
+                package = self._build_package(Path(tmp), include_secrets=target.kind == "local")
                 name = package.name
                 size = package.stat().st_size
                 location = upload(target, package, name)
@@ -403,11 +395,16 @@ class BackupService:
         with self.database.transaction() as session:
             return BackupRepository(session).settings().retention
 
-    def _build_package(self, folder: Path) -> Path:
+    def _build_package(self, folder: Path, include_secrets: bool = True) -> Path:
         """组装备份 zip。
 
         逐表流式写入：一张表写完就释放，不把整库读进内存
         （``dbScope=all`` 时 ``price_daily`` / ``fund_nav`` 可能几十万行）。
+
+        Args:
+            folder: 临时目录。
+            include_secrets: 配置段是否包含 API Key / 数据库密码。
+                远端目标必须传 False —— 那些协议里有明文的。
         """
         now = datetime.now()
         # 文件名带毫秒 + 2 位随机：同一秒内连续点「立即备份」不会互相覆盖
@@ -426,7 +423,9 @@ class BackupService:
                 if include_config:
                     # 配置快照体积很小（账号/权限/厂商/模型），一次性序列化即可
                     zf.writestr("config.json", json.dumps(
-                        self.snapshot.export(session, include_secrets=True, passphrase=""),
+                        self.snapshot.export(
+                            session, include_secrets=include_secrets, passphrase=""
+                        ),
                         ensure_ascii=False, indent=2,
                     ))
                 if include_db:
@@ -445,9 +444,17 @@ class BackupService:
                     "includeDb": include_db,
                     "dbScope": scope,
                     "counts": counts,
-                    "note": "备份包含 API Key 与数据库密码，请按机密文件保管",
+                    "note": (
+                        "备份包含 API Key 与数据库密码，请按机密文件保管" if include_secrets
+                        else "配置段不含密钥（远端目标），恢复后需重新填写 API Key 与数据库密码"
+                    ),
                 }
                 zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        # 本地目标会用 copy2 保留权限：源文件收紧到 0600，落地那份也就是 0600
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
         return path
 
     def _write_table(self, session: Session, zf: zipfile.ZipFile, table_name: str) -> int:
@@ -503,15 +510,22 @@ class BackupService:
         }
 
     def download_path(self, record_id: int) -> Path:
-        """本地备份包的绝对路径（仅 local 目标可下载）。"""
+        """本地备份包的绝对路径（仅 local 目标可下载）。
+
+        Raises:
+            ValueError: 记录不存在、文件不存在、或路径不像是备份包。
+        """
         with self.database.transaction() as session:
             record = BackupRepository(session).get_record(record_id)
             if record is None or not record.location:
                 raise ValueError("备份记录不存在")
             path = Path(record.location)
-            if not path.is_file():
-                raise ValueError("备份文件已不存在（可能被清理或位于远端）")
-            return path
+        # 只允许下载备份包本身：location 来自数据库，一旦被写脏就变成任意文件读取器
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("备份文件已不存在（可能被清理或位于远端）")
+        if not path.name.startswith(FILE_PREFIX) or path.suffix.lower() != ".zip":
+            raise ValueError("该记录指向的不是备份包，已拒绝下载")
+        return path
 
     # ------------------------------------------------------------------ 恢复
 
@@ -539,10 +553,12 @@ class BackupService:
             names = set(zf.namelist())
             if "manifest.json" not in names:
                 raise ValueError("不是本应用的备份包（缺少 manifest.json）")
-            # 解压炸弹防护：条目声明大小之和限制在 2GB
-            if sum(item.file_size for item in zf.infolist()) > 2 * 1024 ** 3:
-                raise ValueError("备份包解压后超过 2GB，请直接在服务器上恢复")
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            # 条目数上限：正常的包是「一张表一个条目」，几百个已经离谱
+            if len(names) > 256:
+                raise ValueError("备份包条目过多，不是本应用生成的包")
+            manifest = json.loads(
+                self._read_entry(zf, "manifest.json", _MAX_SMALL_ENTRY).decode("utf-8")
+            )
             if manifest.get("format") != PACKAGE_FORMAT:
                 raise ValueError("备份包格式不匹配")
             if int(manifest.get("version") or 0) > PACKAGE_VERSION:
@@ -550,7 +566,9 @@ class BackupService:
             result: Dict[str, Any] = {"config": 0, "tables": {}, "warnings": []}
             config_included = "config.json" in names
             if config_included:
-                envelope = json.loads(zf.read("config.json").decode("utf-8"))
+                envelope = json.loads(
+                    self._read_entry(zf, "config.json", _MAX_SMALL_ENTRY).decode("utf-8")
+                )
                 with self.database.transaction() as session:
                     stats = self.snapshot.import_config(session, envelope, mode="replace")
                 result["config"] = stats.get("envKeys", 0)
@@ -568,10 +586,45 @@ class BackupService:
                     # 恢复的 API Key 换成源机密文，直接解不开。
                     if config_included and table_name in CONFIG_TABLE_NAMES:
                         continue
-                    rows = json.loads(zf.read(entry).decode("utf-8"))
+                    rows = json.loads(
+                        self._read_entry(zf, entry, _MAX_TABLE_ENTRY).decode("utf-8")
+                    )
                     result["tables"][table_name] = self._restore_table(table_name, rows)
         result["restartRequired"] = True
         return result
+
+    @staticmethod
+    def _read_entry(zf: zipfile.ZipFile, name: str, limit: int) -> bytes:
+        """按实际解压字节数读取条目，超过上限即中止。
+
+        zip 头里的 ``file_size`` 由压缩包自己声明，构造一个「声明 1KB、实际 1GB」
+        的包就能绕过按声明值做的检查。这里只认真正读出来的字节数。
+
+        Args:
+            zf: 已打开的压缩包。
+            name: 条目名。
+            limit: 解压后字节上限。
+
+        Returns:
+            条目内容。
+
+        Raises:
+            ValueError: 超过上限。
+        """
+        chunks: List[bytes] = []
+        total = 0
+        with zf.open(name) as fp:
+            while True:
+                chunk = fp.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    raise ValueError(
+                        f"{name} 解压后超过 {limit // (1024 ** 2)}MB，请直接在服务器上恢复"
+                    )
+                chunks.append(chunk)
+        return b"".join(chunks)
 
     def _restore_table(self, table_name: str, rows: List[Dict[str, Any]]) -> Dict[str, int]:
         """整表替换（先清空再插入），保留原 id 以维持关联。"""

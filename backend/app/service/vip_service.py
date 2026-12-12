@@ -43,7 +43,10 @@ from app.repository.vip_repo import (
     VipUserRepository,
 )
 from app.service.ai_gateway import AiGateway, AiUpstreamError
-from app.util.security import TOKEN_TTL_SECONDS, decode_token, hash_password, make_token, verify_password
+from app.util.security import (
+    TOKEN_TTL_SECONDS, decode_token, hash_password, make_token, password_fingerprint,
+    password_problem, verify_password,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +119,10 @@ class VipService:
         if row is None or not bool(row.enabled) or not verify_password(password, row.password_hash):
             raise UnauthorizedError("账号或密码错误，或该账号已被停用")
         token = make_token(
-            {"sub": row.username, "uid": row.id, "role": "VIP", "typ": VIP_TOKEN_TYPE},
+            {
+                "sub": row.username, "uid": row.id, "role": "VIP", "typ": VIP_TOKEN_TYPE,
+                "pv": password_fingerprint(row.password_hash),
+            },
             self.settings.auth_secret_key,
         )
         return VipLoginResponse(
@@ -136,6 +142,8 @@ class VipService:
             return None
         row = VipUserRepository(session).get(int(claims.get("uid", 0)))
         if row is None or not bool(row.enabled) or row.username != claims.get("sub"):
+            return None
+        if claims.get("pv") != password_fingerprint(row.password_hash):
             return None
         return row
 
@@ -182,6 +190,9 @@ class VipService:
         if UserRepository(session).get_by_username(username) is not None:
             raise InvalidParamError("该账号名已被管理员/普通用户占用，请换一个")
         keys = self._validate_models(session, models)
+        problem = password_problem(password, username)
+        if problem:
+            raise InvalidParamError(problem)
         row = VipUserRepository(session).add(VipUserRow(
             username=username,
             password_hash=hash_password(password),
@@ -217,6 +228,9 @@ class VipService:
         if display_name is not None:
             row.display_name = display_name
         if password is not None:
+            problem = password_problem(password, row.username)
+            if problem:
+                raise InvalidParamError(problem)
             row.password_hash = hash_password(password)
         if enabled is not None:
             row.enabled = enabled

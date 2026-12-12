@@ -91,11 +91,45 @@ def _apply(engine: Engine, path: Path) -> None:
     with engine.begin() as conn:
         for stmt in statements:
             conn.execute(text(stmt))
+        # 不能用 ``INSERT OR REPLACE``：那是 SQLite 方言，MySQL/PG 会直接语法错误。
+        # 先删后插在各后端都成立，且与「版本号唯一」的语义一致。
         conn.execute(
-            text("INSERT OR REPLACE INTO schema_migrations (version) VALUES (:v)"),
-            {"v": path.stem},
+            text("DELETE FROM schema_migrations WHERE version = :v"), {"v": path.stem}
+        )
+        conn.execute(
+            text("INSERT INTO schema_migrations (version) VALUES (:v)"), {"v": path.stem}
         )
     logger.info("已应用迁移 %s", path.name)
+
+
+#: 只有这些关键词说明脚本改的是**结构**（SQLite 方言，非 SQLite 后端由 ORM 建表覆盖）。
+_DDL_MARKERS = ("create table", "alter table", "create index", "rename to", "drop table")
+
+#: 这些脚本只对 SQLite 有意义：操作对象已在后续迁移里改名/删除（如 013 把
+#: ``data_sources`` 改名为 ``data_sources_disabled``），在 ORM 结构上无表可写。
+_SQLITE_ONLY_MIGRATIONS = frozenset({"003_tencent_kline_source"})
+
+
+def _is_ddl_migration(path: Path) -> bool:
+    """判断脚本是否为「非 SQLite 后端不能直接执行」的结构类迁移。
+
+    非 SQLite 后端用 ``create_all`` 建出当前最新结构，因此结构类脚本不需要也
+    不能执行（AUTOINCREMENT / RENAME 等是 SQLite 专属方言）。纯数据类脚本
+    （DELETE / INSERT / UPDATE）则必须真正执行，否则会静默丢失。
+
+    Args:
+        path: 迁移脚本路径。
+
+    Returns:
+        需要跳过执行、只登记版本号时返回 True。
+    """
+    if path.stem in _SQLITE_ONLY_MIGRATIONS:
+        return True
+    body = " ".join(
+        line for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.strip().startswith("--")
+    ).lower()
+    return any(marker in body for marker in _DDL_MARKERS)
 
 
 def _split_statements(sql: str) -> Iterable[str]:
@@ -144,17 +178,18 @@ DEFAULT_VIP_MODELS = [
 def _init_non_sqlite(engine: Engine) -> int:
     """在 MySQL / PostgreSQL 上初始化 schema。
 
-    现有 16 个 ``.sql`` 迁移是 SQLite 方言（AUTOINCREMENT / INSERT OR REPLACE /
-    ALTER 限制），无法直接复用。对远端库采用：
+    现有 ``.sql`` 迁移多为 SQLite 方言（AUTOINCREMENT / RENAME / INSERT OR REPLACE），
+    无法直接复用。对远端库采用：
     ① 以 ORM 模型为唯一权威，``Base.metadata.create_all`` 建出当前完整结构；
     ② 写入与 SQLite 迁移一致的种子数据（功能开关、默认模型）；
-    ③ 把既有版本号记入 ``schema_migrations``，便于切库时对照。
+    ③ 逐脚本分类处理：结构类只登记版本号（结构已由 ① 覆盖），数据类
+       （清缓存/改数据）真正执行，执行失败只告警、不登记，下次启动重试。
 
     Args:
         engine: 目标库引擎。
 
     Returns:
-        标称已应用的迁移文件数量（与 SQLite 路径的计数语义一致）。
+        本次实际执行成功的数据类迁移数量。
     """
     from sqlalchemy import select
     from sqlalchemy.orm import Session
@@ -180,18 +215,44 @@ def _init_non_sqlite(engine: Engine) -> int:
         session.commit()
 
     files = _iter_migration_files()
+    applied = 0
+    skipped: List[str] = []
+    failed: List[str] = []
     with engine.begin() as conn:
         conn.execute(text(_bootstrap_sql(engine)))
-        for path in files:
-            existing = conn.execute(
+    for path in files:
+        with engine.connect() as conn:
+            exists = conn.execute(
                 text("SELECT 1 FROM schema_migrations WHERE version = :v"), {"v": path.stem}
             ).first()
-            if existing is None:
+        if exists is not None:
+            continue
+        if _is_ddl_migration(path):
+            # 结构类：create_all 已经建出最新结构，这里只登记版本号。
+            # 不能执行 —— 脚本里是 AUTOINCREMENT / RENAME 等 SQLite 专属写法。
+            with engine.begin() as conn:
                 conn.execute(
                     text("INSERT INTO schema_migrations (version) VALUES (:v)"), {"v": path.stem}
                 )
-    logger.info("非 SQLite 后端初始化完成：%d 张表 + 默认种子", len(Base.metadata.tables))
-    return len(files)
+            skipped.append(path.name)
+            continue
+        # 数据类（清缓存、改数据）：必须真跑一遍，否则切库后这些修数逻辑永久丢失
+        try:
+            _apply(engine, path)
+            applied += 1
+        except Exception as exc:  # noqa: BLE001 - 单个脚本失败不该拦住启动
+            logger.warning("非 SQLite 后端执行数据迁移 %s 失败（已保留待应用状态）：%s",
+                           path.name, exc)
+            failed.append(path.name)
+    logger.info(
+        "非 SQLite 后端初始化完成：%d 张表 + 默认种子；结构类登记 %d 个，数据类执行 %d 个",
+        len(Base.metadata.tables), len(skipped), applied,
+    )
+    if skipped:
+        logger.debug("按 ORM 结构跳过：%s", ", ".join(skipped))
+    if failed:
+        logger.warning("以下数据迁移未成功执行，切库前请人工确认：%s", ", ".join(failed))
+    return applied
 
 
 def run_migrations(database_url: str | None = None, status_only: bool = False) -> int:

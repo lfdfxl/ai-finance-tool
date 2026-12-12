@@ -540,7 +540,7 @@ import { initAccessView } from "./access-view.js";
     // 第二层搜索层的「已选证券」指示器（与基金模块同款）
     var picked = el("stockSelected");
     picked.className = "stock-selected is-picked";
-    picked.innerHTML = name + '<span class="stock-code">' + code + " · "
+    picked.innerHTML = esc(name) + '<span class="stock-code">' + esc(code) + " · "
       + (market === "HK" ? "港股" : "A股") + "</span>";
     closeList();
 

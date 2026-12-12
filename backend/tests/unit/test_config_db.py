@@ -127,3 +127,40 @@ def test_auto_create_admin_with_custom_password_passes() -> None:
         auto_create_admin=True,
         admin_initial_password="Another#Passw0rd",
     ).check_auth_secret()
+
+
+def test_quote_env_rejects_newline() -> None:
+    """值里的换行会把 .env 写成跨行条目，必须直接拒绝。"""
+    from app.util.envfile import quote_env
+
+    with pytest.raises(ValueError):
+        quote_env("p@ss\nDB_NAME=evil")
+
+
+def test_write_env_rejects_newline_value(tmp_path: Path) -> None:
+    from app.util.envfile import write_env
+
+    with pytest.raises(ValueError):
+        write_env(tmp_path / ".env", {"DB_PASSWORD": "a\r\nb"})
+
+
+def test_quote_env_roundtrip(tmp_path: Path) -> None:
+    from app.util.envfile import quote_env, read_env, write_env
+
+    env = tmp_path / ".env"
+    raw = 'p#1 "x" \\y'
+    write_env(env, {"DB_PASSWORD": quote_env(raw)})
+    assert read_env(env)["DB_PASSWORD"] == raw
+
+
+def test_password_strength_rules() -> None:
+    from app.util.security import password_problem
+
+    assert password_problem("87654321") is not None      # 纯数字，且不在常见名单里
+    assert password_problem("12345678") is not None      # 常见弱口令
+    assert password_problem("abcdefgh") is not None      # 纯字母
+    assert password_problem("password") is not None      # 常见弱口令
+    assert password_problem("short1") is not None        # 太短
+    assert password_problem("SomePass12", "somepass12") is not None  # 与账号相同
+    assert password_problem("Admin@123456", "admin") is None
+    assert password_problem("Another#Passw0rd") is None

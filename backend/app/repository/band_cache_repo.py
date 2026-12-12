@@ -25,11 +25,42 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, Optional
 
+from typing import Any, Optional
+
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.domain.models import ValuationBandCache, utcnow
 from app.domain.valuation import BandTriple
+
+#: 口径指纹的分隔符。method 列存 ``quantile|k1.5|s5`` 这种形式。
+POLICY_SEP = "|"
+
+
+def policy_key(method: str, iqr_k: object = None, stride: int = 1) -> str:
+    """把「算法 + 样本处理口径」编码成缓存键。
+
+    缓存表的 ``method`` 列本来就是键的一部分，把去极值倍数与抽样步长也编进去，
+    调整默认口径后旧行不会再被错误命中（否则只能靠再加一次清表迁移）。
+
+    Args:
+        method: ``QUANTILE`` / ``NORMAL``。
+        iqr_k: 去极值倍数；None 表示不去极值。
+        stride: 抽样步长，1 表示逐点。
+
+    Returns:
+        形如 ``"quantile|k1.5|s5"`` 的键；口径为默认「不去极值 + 逐点」时
+        返回纯 ``"quantile"``，与历史缓存行保持兼容。
+    """
+    base = str(method).lower()
+    iqr = "-" if iqr_k is None else format(float(iqr_k), "g")
+    step = max(1, int(stride))
+    if iqr == "-" and step == 1:
+        return base
+    return f"{base}{POLICY_SEP}k{iqr}{POLICY_SEP}s{step}"
 
 
 def _pkey(value: object) -> str:
@@ -126,27 +157,93 @@ class BandCacheRepository:
             持久化后的缓存行。
         """
         hp, lp = _pkey(high_percentile), _pkey(low_percentile)
-        row = self.get(stock_id, metric, start, end, adjust, method, hp, lp)
-        if row is None:
-            row = ValuationBandCache(
-                stock_id=stock_id,
-                metric=metric,
-                start_date=start,
-                end_date=end,
-                adjust=adjust,
-                method=method,
-                high_percentile=hp,
-                low_percentile=lp,
+        key = {
+            "stock_id": stock_id,
+            "metric": metric,
+            "start_date": start,
+            "end_date": end,
+            "adjust": adjust,
+            "method": method,
+            "high_percentile": hp,
+            "low_percentile": lp,
+        }
+        values = {
+            "high_value": bands.high,
+            "avg_value": bands.avg,
+            "low_value": bands.low,
+            "sample_size": bands.sample_size,
+            "filtered_out": bands.filtered_out,
+            "computed_at": utcnow(),
+        }
+        # 并发下两个请求可能同时判定「未命中」并各自 INSERT，撞 uq_bands_cache_key。
+        # 用原生 upsert 把「插入或更新」压成一条语句，避免 IntegrityError 冒到接口层。
+        dialect = self.session.bind.dialect.name if self.session.bind is not None else ""
+        row: Optional[Any] = None
+        if dialect in ("sqlite", "postgresql"):
+            factory = sqlite_insert if dialect == "sqlite" else pg_insert
+            stmt = factory(ValuationBandCache).values(**key, **values)
+            # 用列清单而不是 constraint 名：SQLite 的 ON CONFLICT 只认索引列组合，
+            # 传 constraint= 会直接 TypeError。
+            stmt = stmt.on_conflict_do_update(
+                index_elements=list(key.keys()), set_=dict(values)
             )
-            self.session.add(row)
-        row.high_value = bands.high
-        row.avg_value = bands.avg
-        row.low_value = bands.low
-        row.sample_size = bands.sample_size
-        row.filtered_out = bands.filtered_out
-        row.computed_at = utcnow()
+            self.session.execute(stmt)
+        elif dialect == "mysql":
+            stmt = mysql_insert(ValuationBandCache).values(**key, **values)
+            self.session.execute(stmt.on_duplicate_key_update(**values))
+        else:
+            row = self.get(stock_id, metric, start, end, adjust, method, hp, lp)
+            if row is None:
+                row = ValuationBandCache(**key)
+                self.session.add(row)
+            for name, value in values.items():
+                setattr(row, name, value)
         self.session.flush()
+        if row is None:
+            row = self.get(stock_id, metric, start, end, adjust, method, hp, lp)
         return row
+
+    def get_band(
+        self,
+        stock_id: int,
+        metric: str,
+        start: datetime,
+        end: datetime,
+        adjust: str,
+        method: str,
+        high_percentile: object = "0.8",
+        low_percentile: object = "0.2",
+    ) -> Optional[BandTriple]:
+        """读取单个指标的缓存并直接转成 :class:`BandTriple`。
+
+        三个指标的样本处理口径不同（价格逐点、PE/PB 抽样去极值），因此缓存键
+        也不同，调用方按指标逐个查询而不是一次读三个。
+
+        Args:
+            stock_id: 股票主键。
+            metric: 指标。
+            start: 区间起。
+            end: 区间止。
+            adjust: 复权方式。
+            method: 含口径指纹的算法键，见 :func:`policy_key`。
+            high_percentile: 高分位点。
+            low_percentile: 低分位点。
+
+        Returns:
+            命中时返回三元组，未命中返回 None。
+        """
+        row = self.get(
+            stock_id, metric, start, end, adjust, method, high_percentile, low_percentile
+        )
+        if row is None:
+            return None
+        return BandTriple(
+            high=row.high_value,
+            avg=row.avg_value,
+            low=row.low_value,
+            sample_size=row.sample_size,
+            filtered_out=row.filtered_out,
+        )
 
     def load_all(
         self,

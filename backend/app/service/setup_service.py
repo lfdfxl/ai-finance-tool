@@ -23,12 +23,12 @@ from app.config import Settings
 from app.domain.models import UserRow, utcnow
 from app.dto.setup import SetupRequest
 from app.errors import ForbiddenError, InvalidParamError
-from app.util.security import TOKEN_TTL_SECONDS, hash_password, make_token
+from app.util.security import (
+    TOKEN_TTL_SECONDS, hash_password, make_token, password_fingerprint, password_problem,
+)
 
 #: 账号允许的字符：字母、数字、下划线、点、短横线（避免空格/中文导致输入法问题）
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
-#: 弱密码黑名单（与部署文档里的示例一致，避免直接沿用）
-_WEAK = {"admin123", "12345678", "password", "admin@123", "admin@123456"}
 
 
 class SetupService:
@@ -91,7 +91,10 @@ class SetupService:
         session.flush()
 
         token = make_token(
-            {"sub": row.username, "uid": row.id, "role": row.role},
+            {
+                "sub": row.username, "uid": row.id, "role": row.role,
+                "pv": password_fingerprint(row.password_hash),
+            },
             self.settings.auth_secret_key,
         )
         return {
@@ -109,21 +112,6 @@ class SetupService:
     @staticmethod
     def _check_password(username: str, password: str) -> None:
         """密码强度校验（服务端兜底，前端另有即时提示）。"""
-        if len(password) < 8:
-            raise InvalidParamError("密码至少 8 位")
-        if len(password) > 128:
-            raise InvalidParamError("密码最长 128 位")
-        if password.lower() == username.lower():
-            raise InvalidParamError("密码不能与账号相同")
-        if password.lower() in _WEAK:
-            raise InvalidParamError("该密码过于常见，请换一个")
-        classes = sum(
-            1 for ok in (
-                any(c.islower() for c in password),
-                any(c.isupper() for c in password),
-                any(c.isdigit() for c in password),
-                any(not c.isalnum() for c in password),
-            ) if ok
-        )
-        if classes < 2:
-            raise InvalidParamError("密码需包含大小写字母、数字、符号中的至少两类")
+        problem = password_problem(password, username)
+        if problem:
+            raise InvalidParamError(problem)

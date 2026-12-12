@@ -358,3 +358,70 @@ class TestMetricsCoverageRepository:
         assert record.start_date == datetime(2025, 1, 1)
         assert record.end_date == datetime(2025, 12, 31)
         assert repo.covers_start(stock.id, datetime(2024, 1, 1)) is False
+
+
+class TestBandCacheRepository:
+    """估值带缓存：口径进键 + 并发写入不撞唯一约束。"""
+
+    def _stock(self, session: Session) -> Stock:
+        stock = Stock(market="A_SHARE", code="600519", name="贵州茅台")
+        session.add(stock)
+        session.flush()
+        return stock
+
+    def test_policy_key_separates_calibers(self) -> None:
+        from app.repository.band_cache_repo import policy_key
+
+        assert policy_key("QUANTILE") == "quantile"          # 默认口径保持旧键
+        assert policy_key("QUANTILE", 1.5, 5) == "quantile|k1.5|s5"
+        assert policy_key("QUANTILE", None, 5) == "quantile|k-|s5"
+        assert policy_key("NORMAL", 1.5, 5) != policy_key("QUANTILE", 1.5, 5)
+
+    def test_put_is_idempotent_and_repeatable(self, session: Session) -> None:
+        """同一键重复写入只保留一行（并发时靠 upsert，不应抛 IntegrityError）。"""
+        from app.domain.valuation import BandTriple
+        from app.repository.band_cache_repo import BandCacheRepository
+
+        repo = BandCacheRepository(session)
+        stock = self._stock(session)
+        start, end = datetime(2024, 1, 1), datetime(2024, 12, 31)
+        for high in ("30", "31", "32"):
+            repo.put(
+                stock_id=stock.id, metric="PE", start=start, end=end,
+                adjust="qfq", method="quantile|k1.5|s5",
+                bands=BandTriple(high=Decimal(high), avg=Decimal("20"),
+                                 low=Decimal("10"), sample_size=50, filtered_out=2),
+            )
+        session.commit()
+
+        row = repo.get(
+            stock.id, "PE", start, end, "qfq", "quantile|k1.5|s5", "0.8", "0.2"
+        )
+        assert row is not None
+        assert row.high_value == Decimal("32")
+        assert row.sample_size == 50
+        assert session.execute(
+            select(func.count()).select_from(type(row))
+        ).scalar_one() == 1
+
+    def test_different_policy_does_not_share_row(self, session: Session) -> None:
+        """口径不同必须是两条缓存，不能互相命中。"""
+        from app.domain.valuation import BandTriple
+        from app.repository.band_cache_repo import BandCacheRepository
+
+        repo = BandCacheRepository(session)
+        stock = self._stock(session)
+        start, end = datetime(2024, 1, 1), datetime(2024, 12, 31)
+        for method, high in (("quantile|k1.5|s5", "30"), ("quantile", "40")):
+            repo.put(
+                stock_id=stock.id, metric="PE", start=start, end=end,
+                adjust="qfq", method=method,
+                bands=BandTriple(high=Decimal(high), avg=Decimal("20"),
+                                 low=Decimal("10"), sample_size=50, filtered_out=0),
+            )
+        session.commit()
+
+        a = repo.get_band(stock.id, "PE", start, end, "qfq", "quantile|k1.5|s5", "0.8", "0.2")
+        b = repo.get_band(stock.id, "PE", start, end, "qfq", "quantile", "0.8", "0.2")
+        assert a is not None and b is not None
+        assert a.high == Decimal("30") and b.high == Decimal("40")

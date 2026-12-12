@@ -94,7 +94,7 @@ from app.dto.chart import (
     ValuationChartQuery,
 )
 from app.errors import DataSourceUnavailableError, NoDataError, StockNotFoundError
-from app.repository.band_cache_repo import BandCacheRepository
+from app.repository.band_cache_repo import BandCacheRepository, policy_key
 from app.repository.coverage_repo import MetricsCoverageRepository
 from app.repository.metrics_repo import MetricsRepository
 from app.repository.stock_repo import StockRepository
@@ -570,16 +570,6 @@ class ChartService:
         """
         method = BandMethod(query.bandMethod).value
         adjust = Adjust(query.adjust)
-        # 分位点必须参与缓存键：否则同一区间用不同分位点查询会错误复用旧结果
-        cached = band_repo.load_all(
-            stock.id,
-            query.start_dt,
-            query.end_dt,
-            adjust.value,
-            method,
-            query.highPercentile,
-            query.lowPercentile,
-        )
 
         series: Dict[str, List[Optional[Decimal]]] = {
             "price": [self._price_of(r, adjust, hfq_series) for r in rows],
@@ -598,8 +588,20 @@ class ChartService:
                 "iqr_k": None if key == "price" else DEFAULT_IQR_K,
                 "stride": 1 if key == "price" else DEFAULT_STRIDE,
             }
+            # 样本处理口径进缓存键：改默认步长/去极值倍数后，旧行不会被错误命中
+            policy = policy_key(method, sample_kwargs["iqr_k"], sample_kwargs["stride"])
+            metric = Metric(key.upper()).value
 
-            hit = cached.get(key)
+            hit = band_repo.get_band(
+                stock.id,
+                metric,
+                query.start_dt,
+                query.end_dt,
+                adjust.value,
+                policy,
+                query.highPercentile,
+                query.lowPercentile,
+            )
             if hit is None:
                 if method == BandMethod.NORMAL.value:
                     bands = compute_bands_normal(values, **sample_kwargs)
@@ -612,11 +614,11 @@ class ChartService:
                     )
                 band_repo.put(
                     stock_id=stock.id,
-                    metric=Metric(key.upper()).value,
+                    metric=metric,
                     start=query.start_dt,
                     end=query.end_dt,
                     adjust=adjust.value,
-                    method=method,
+                    method=policy,
                     bands=bands,
                     high_percentile=query.highPercentile,
                     low_percentile=query.lowPercentile,

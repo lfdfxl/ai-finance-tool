@@ -337,10 +337,16 @@ function renderUsage() {
   const select = field("aiModel");
   if (select) {
     const prev = select.value;
-    select.innerHTML = models.map(function (m) {
+    // 用 DOM 节点拼选项：模型名/厂商名由管理员填写，直接拼 innerHTML
+    // 会被其中的尖括号或引号破坏结构（甚至注入脚本）。
+    select.textContent = "";
+    models.forEach(function (m) {
       const label = m.providerName ? m.name + "（" + m.providerName + "）" : m.name;
-      return '<option value="' + m.modelKey + '">' + label + "</option>";
-    }).join("");
+      const opt = document.createElement("option");
+      opt.value = String(m.modelKey == null ? "" : m.modelKey);
+      opt.textContent = String(label == null ? "" : label);
+      select.appendChild(opt);
+    });
     if (prev && models.some(function (m) { return m.modelKey === prev; })) select.value = prev;
   }
   const canAsk = state.configured && models.length > 0;

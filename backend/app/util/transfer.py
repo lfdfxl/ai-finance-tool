@@ -70,7 +70,14 @@ def _clean(exc: Exception, password: str) -> str:
 
 def _upload_local(target: TransferTarget, local_file: Path, name: str) -> str:
     folder = target.local_path()
-    folder.mkdir(parents=True, exist_ok=True)
+    created = not folder.exists()
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if created:
+        # 备份包含密钥，目录只给自己看；已存在的目录不动用户的权限设置
+        try:
+            folder.chmod(0o700)
+        except OSError:
+            pass
     dest = folder / name
     shutil.copy2(local_file, dest)
     return str(dest)

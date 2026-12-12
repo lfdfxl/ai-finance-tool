@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -40,11 +40,21 @@ def test_all_tables_compile_for_postgresql() -> None:
 def test_remote_schema_init_seeds_defaults(tmp_path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'remote.db'}")
     applied = _init_non_sqlite(engine)
-    assert applied == len(_iter_migration_files()) >= 16
+    files = _iter_migration_files()
+    # 返回值只计「真正执行的数据类脚本」；结构类由 ORM 建表覆盖，只登记版本号
+    assert applied >= 1
+    assert applied < len(files)  # 至少有一部分是结构类
 
     with Session(engine) as session:
         flags = [row[0] for row in session.execute(select(FeatureFlagRow.feature_key))]
         models = [row[0] for row in session.execute(select(VipModelRow.model_key))]
+        versions = {
+            row[0]
+            for row in session.execute(text("SELECT version FROM schema_migrations"))
+        }
+    # 无论执行还是跳过，每个脚本都要有版本记录，否则下次启动会重复处理
+    assert versions == {p.stem for p in files}
+    assert "021_band_cache_purge" in versions
     # 与 DEFAULT_FEATURE_FLAGS 对齐：新增模块补开关时不用再改这份断言
     assert set(flags) == {key for key, _name, _enabled in DEFAULT_FEATURE_FLAGS}
     assert set(models) == {"deepseek-chat", "qwen-plus", "glm-4-flash"}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -89,21 +90,43 @@ class TestPackage:
             svc._run_lock.release()
         db.dispose()
 
-    def test_second_run_is_rejected_while_busy(self, tmp_path) -> None:
-        settings, db, svc = _service(tmp_path)
-        svc.save(_local_request(tmp_path))
-        assert svc._run_lock.acquire(blocking=False)
-        try:
-            with pytest.raises(ValueError):
-                svc.run()
-        finally:
-            svc._run_lock.release()
-        db.dispose()
-
     def test_requires_at_least_one_content(self, tmp_path) -> None:
         settings, db, svc = _service(tmp_path)
         with pytest.raises(ValueError):
             svc.save(_local_request(tmp_path, includeConfig=False, includeDb=False))
+        db.dispose()
+
+    def test_remote_package_omits_secrets(self, tmp_path) -> None:
+        """远端目标（ftp/tftp 有明文协议）打出的包不能带密钥。"""
+        settings, db, svc = _service(tmp_path)
+        folder = tmp_path / "remote"
+        folder.mkdir()
+        package = svc._build_package(folder, include_secrets=False)
+        with zipfile.ZipFile(package) as zf:
+            manifest = json.loads(zf.read("manifest.json"))
+        assert "不含密钥" in manifest["note"]
+        if os.name == "posix":
+            # Windows 上 chmod 只影响只读位，权限断言只在 POSIX 有效
+            assert package.stat().st_mode & 0o777 == 0o600
+        db.dispose()
+
+    def test_download_path_rejects_arbitrary_file(self, tmp_path) -> None:
+        """location 被写脏时不能变成任意文件下载器。"""
+        from app.domain.models import BackupRecordRow
+
+        settings, db, svc = _service(tmp_path)
+        secret = tmp_path / "passwd"
+        secret.write_text("secret", encoding="utf-8")
+        with db.transaction() as session:
+            row = BackupRecordRow(
+                trigger_type="manual", status="ok", target_type="local",
+                location=str(secret), file_name="passwd", size_bytes=6, message="",
+            )
+            session.add(row)
+            session.flush()
+            record_id = row.id
+        with pytest.raises(ValueError):
+            svc.download_path(record_id)
         db.dispose()
 
 
@@ -242,6 +265,16 @@ class TestSchedule:
 
 
 class TestRestore:
+    def test_read_entry_limits_actual_bytes(self, tmp_path) -> None:
+        """限额按真正解压出的字节算，不信 zip 头声明的 file_size。"""
+        package = tmp_path / "bomb.zip"
+        with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("data/huge.json", "0" * (2 * 1024 * 1024))
+        with zipfile.ZipFile(package) as zf:
+            with pytest.raises(ValueError):
+                # 条目实际解压 2MB，超过 1MB 限额即中止（不看头部声明值）
+                BackupService._read_entry(zf, "data/huge.json", 1024 * 1024)
+
     def test_restore_replaces_flags_and_requires_confirm(self, tmp_path) -> None:
         settings, db, svc = _service(tmp_path)
         svc.save(_local_request(tmp_path))

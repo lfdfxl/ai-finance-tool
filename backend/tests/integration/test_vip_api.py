@@ -415,6 +415,35 @@ class TestVipAiCall:
         })
         assert r.status_code == 401
 
+    def test_old_token_dies_after_password_change(self, client: TestClient) -> None:
+        """改密后旧令牌立即失效，不用等 8 小时自然过期。"""
+        token = _admin_token(client)
+        vip = _create_vip(client, token, models=[])
+        old_token = _vip_login(client)
+        assert client.get("/api/v1/vip/auth/me", headers=_auth(old_token)).status_code == 200
+
+        r = client.patch(f"/api/v1/admin/vip-users/{vip['id']}", headers=_auth(token),
+                         json={"password": "NewVip@98765"})
+        assert r.status_code == 200, r.text[:400]
+
+        assert client.get("/api/v1/vip/auth/me", headers=_auth(old_token)).status_code == 401
+        # 新口令能登录
+        r = client.post("/api/v1/vip/auth/login", json={
+            "username": "vip01", "password": "NewVip@98765",
+        })
+        assert r.status_code == 200, r.text[:400]
+
+    def test_weak_password_rejected(self, client: TestClient) -> None:
+        """纯数字口令不允许 —— 公网可登录的账号不能靠 8 位数字顶着。"""
+        token = _admin_token(client)
+        body = {
+            "username": "vip02", "password": "87654321", "displayName": "弱口令",
+            "quotaTotal": 10, "quotaDaily": 5, "note": "", "models": [],
+        }
+        r = client.post("/api/v1/admin/vip-users", headers=_auth(token), json=body)
+        assert r.status_code == 400
+        assert "至少两类" in r.text
+
 
 class TestVipChatStream:
     """流式调用：能实时拿到思考与正文，且记账口径与非流式一致。"""

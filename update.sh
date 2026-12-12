@@ -267,7 +267,13 @@ ok "已切到 $(git -C "$APP" log --oneline -1)"
 REQ_AFTER=$(git -C "$APP" rev-parse "HEAD:backend/requirements.txt" 2>/dev/null || echo "-")
 if [ "$REQ_BEFORE" != "$REQ_AFTER" ]; then
     info "requirements.txt 有变化，重装依赖"
-    "$VENV/bin/pip" install -q -r "$BACKEND/requirements.txt" || die "依赖安装失败（可用备份目录里的 commit 号手动回滚）"
+    if ! "$VENV/bin/pip" install -q -r "$BACKEND/requirements.txt"; then
+        # 停在「新代码 + 旧依赖」是最危险的中间态：服务当前还是旧进程，
+        # 但下次重启会因缺依赖起不来。这里直接把代码退回旧 commit。
+        warn "依赖安装失败，回滚源码到 $(echo "$OLD_COMMIT" | cut -c1-8)"
+        git -C "$APP" reset --quiet --hard "$OLD_COMMIT" || die "依赖安装失败且回滚失败，需人工介入" 4
+        die "依赖安装失败（已回滚，服务未重启）" 4
+    fi
     ok "依赖已更新"
 else
     ok "依赖未变化，跳过 pip"
