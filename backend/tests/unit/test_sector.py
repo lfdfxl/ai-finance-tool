@@ -795,3 +795,47 @@ class TestMarketCodeWhitelist:
 
         src = inspect.getsource(controller.sector_detail)
         assert "MARKET_CODES" in src, "详情接口必须校验对照指数白名单"
+
+
+class TestBandSamplePolicy:
+    """板块估值带与个股同口径：周抽样 + IQR 去极值，价格线不动。"""
+
+    def test_pe_band_samples_are_thinned(self) -> None:
+        """5 年日频序列必须被抽稀到量级 250 点，否则分位等于在算价格分布。"""
+        from app.service.sector_service import _band_positive
+
+        values = [Decimal(str(v)) for v in range(1, 1261)]
+        band = _band_positive(values)
+        assert 200 <= band.sampleSize <= 400
+
+    def test_index_band_keeps_every_point(self) -> None:
+        """板块指数是趋势序列，抽样与去极值都会让分位失真，必须逐点。"""
+        from app.service.sector_service import _band
+
+        values = [Decimal(str(v)) for v in range(1, 1261)]
+        band = _band(values)
+        assert band.sampleSize == 1260
+
+    def test_short_range_not_collapsed(self) -> None:
+        """区间只有 60 天时不得被抽样压到十几个点。"""
+        from app.service.sector_service import _band_positive
+
+        values = [Decimal(str(v)) for v in range(1, 61)]
+        band = _band_positive(values)
+        assert band.sampleSize == 60
+
+
+class TestCyclicalHint:
+    """强周期行业必须给出「PE 分位容易反向」的提示。"""
+
+    @pytest.mark.parametrize("name", ["钢铁", "煤炭开采", "有色金属", "基础化工", "航运港口"])
+    def test_cyclical_names_hit(self, name: str) -> None:
+        from app.service.sector_service import _cyclical_hint
+
+        assert _cyclical_hint(name) is not None
+
+    @pytest.mark.parametrize("name", ["白酒", "半导体", "银行", "医疗服务"])
+    def test_non_cyclical_names_miss(self, name: str) -> None:
+        from app.service.sector_service import _cyclical_hint
+
+        assert _cyclical_hint(name) is None

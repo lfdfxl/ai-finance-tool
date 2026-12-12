@@ -15,7 +15,7 @@
         也都能看清走势。**只有激活指标那根轴可见**(唯一一套刻度); 激活折线用
         固定本色, 另外两条压成灰色低透明度参考线, 各自按自身区间缩放。
      8. 指标按钮: 切换"哪根轴可见 / 哪套刻度生效", 并只显示当前指标的三条
-        估值线(P75/P50/P25)
+        估值线(P80/P50/P20, 与板块、基金同口径)
      9. 悬停: 垂直虚线 + 日期 + 股价/PE/PB 三值(与激活指标无关, 空值显示「—」)
     10. 免责声明常驻
 
@@ -852,8 +852,8 @@ import { initAccessView } from "./access-view.js";
       adjust: state.adjust,
       activeMetric: state.activeMetric,
       bandMethod: "QUANTILE",
-      highPercentile: 0.75,
-      lowPercentile: 0.25,
+      highPercentile: 0.8,
+      lowPercentile: 0.2,
       tzOffsetMinutes: tzOffsetMinutes()
     })
       .then(function (data) {
@@ -916,8 +916,7 @@ import { initAccessView } from "./access-view.js";
       ["复权", meta.adjustLabel],
       ["PE口径", meta.peDefinition],
       ["PB口径", meta.pbDefinition],
-      ["估值线", "分位法 P" + percentileText(meta.highPercentile, 75) +
-                 "/P50/P" + percentileText(meta.lowPercentile, 25)],
+      ["估值线", bandMethodText(meta)],
       ["粒度", "PE " + granLabel(meta.peGranularity) + " · PB " + granLabel(meta.pbGranularity)],
       ["来源", sourceLabel(meta.source)],
       ["缓存", meta.fromCache ? "命中" : "回源"],
@@ -927,12 +926,30 @@ import { initAccessView } from "./access-view.js";
       return '<span class="kv"><span class="k">' + esc(kv[0]) + '</span><span class="v">' +
              esc(kv[1]) + "</span></span>";
     }).join("");
+    if (meta.bandNote) {
+      html += '<span class="kv"><span class="k">样本口径</span><span class="v">' +
+              esc(meta.bandNote) + "</span></span>";
+    }
     if (meta.isSample) {
       html += '<span class="badge badge--sample">示例数据（非真实行情）</span>';
     }
     var box = el("chartsMeta");
     box.innerHTML = html;
     box.hidden = false;
+  }
+
+  /**
+   * 估值线的算法文案。
+   *
+   * NORMAL 口径没有分位点，不能硬套 "P80/P20"，否则图例与后端口径对不上。
+   *
+   * @param {import("./chart/types.js").ChartMeta} meta 元信息
+   * @returns {string} 算法文案
+   */
+  function bandMethodText(meta) {
+    if (meta.bandMethod === "NORMAL") return "均值±1.5σ";
+    return "分位法 P" + percentileText(meta.highPercentile, 80) +
+           "/P50/P" + percentileText(meta.lowPercentile, 20);
   }
 
   /**
@@ -1049,6 +1066,17 @@ import { initAccessView } from "./access-view.js";
       hint.appendChild(warn);
     }
 
+    // 当前值 / 分位 / z 值 / 样本数：只画线不给数，用户无法判断位置有多极端。
+    // 后三项都必须带上样本数，否则「分位 92%」到底基于 200 个点还是 20 个点，
+    // 可信度完全不同。
+    var statText = bandStatText(chartState);
+    if (statText !== "") {
+      var stat = document.createElement("span");
+      stat.className = "metric-hint__note";
+      stat.textContent = statText;
+      hint.appendChild(stat);
+    }
+
     // 参考折线是按各自区间缩放画出来的, 与左侧刻度不同量纲。只要图上真有参考
     // 折线就必须说明这一点, 否则用户会把三条线的相对高度当成同一套刻度来读。
     if (chartState.referenceCount > 0) {
@@ -1074,6 +1102,30 @@ import { initAccessView } from "./access-view.js";
       noData: chartState.noData,
       noBand: chartState.noBand
     });
+  }
+
+  /**
+   * 拼装当前指标的位置统计文案。
+   *
+   * @param {import("./chart/option.js").ChartState} chartState 图表状态
+   * @returns {string} 形如 "当前 12.34 · 分位 63% · z +1.24 · 样本 236"；无可用数据时为空串
+   */
+  function bandStatText(chartState) {
+    var parts = [];
+    if (chartState.bandCurrent !== null && chartState.bandCurrent !== undefined) {
+      var current = Number(chartState.bandCurrent);
+      if (Number.isFinite(current)) parts.push("当前 " + current.toFixed(2));
+    }
+    if (chartState.bandPercentile !== null && chartState.bandPercentile !== undefined) {
+      var pct = Number(chartState.bandPercentile);
+      if (Number.isFinite(pct)) parts.push("分位 " + Math.round(pct * 100) + "%");
+    }
+    if (chartState.bandZScore !== null && chartState.bandZScore !== undefined) {
+      var z = Number(chartState.bandZScore);
+      if (Number.isFinite(z)) parts.push("z " + (z > 0 ? "+" : "") + z.toFixed(2));
+    }
+    if (chartState.bandSampleSize > 0) parts.push("样本 " + chartState.bandSampleSize);
+    return parts.join(" · ");
   }
 
   /* ---------------------------------------------------------- 占位交互 */

@@ -14,10 +14,14 @@ import pytest
 
 from app.domain.valuation import (
     BandTriple,
+    build_sample,
     compute_bands,
+    compute_bands_normal,
     filter_positive,
+    percentile_of,
     quantile,
     to_decimal,
+    zscore,
 )
 
 
@@ -167,3 +171,96 @@ class TestComputeBands:
         b = BandTriple(Decimal("1"), Decimal("2"), Decimal("3"), 1, 0)
         with pytest.raises(Exception):
             b.high = Decimal("9")  # type: ignore[misc]
+
+
+class TestOutlierAndSampling:
+    """去极值与抽样：口径变了，数值必须可解释。"""
+
+    def test_iqr_drops_extreme_value(self) -> None:
+        """一个远离主体的极高 PE 会被 IQR 剔除，分位不再被它拉飞。"""
+        values = [Decimal(str(v)) for v in range(10, 20)] * 8
+        values[40] = Decimal("500")
+        raw = compute_bands(values, iqr_k=None)
+        clean = compute_bands(values, iqr_k=Decimal("1.5"))
+        assert clean.sample_size == raw.sample_size - 1
+        assert clean.filtered_out == raw.filtered_out + 1
+        assert clean.high < raw.high
+
+    def test_iqr_skipped_when_sample_too_small(self) -> None:
+        """样本不足 5 个时不去极值，否则会把仅有的点剔光。"""
+        bands = compute_bands([Decimal("1"), Decimal("2"), Decimal("900")], iqr_k=Decimal("1.5"))
+        assert bands.sample_size == 3
+
+    def test_stride_collapses_on_short_range(self) -> None:
+        """区间只有 10 天时，5 日抽样会退化成逐点。"""
+        values = [Decimal(str(v)) for v in range(1, 11)]
+        assert compute_bands(values, stride=5).sample_size == 10
+
+    def test_stride_keeps_last_value(self) -> None:
+        """抽样必须保住最后一点，否则「当前值」会从样本里消失。"""
+        values = [Decimal(str(v)) for v in range(1, 1201)]
+        sample, _ = build_sample(values, drop_non_positive=True, iqr_k=None, stride=5)
+        assert sample and sample[-1] == Decimal("1200")
+        assert len(sample) == 240
+
+    def test_filtered_out_counts_only_dirty_samples(self) -> None:
+        """剔除数只含无效值与极端值；抽样丢掉的点不算脏数据。
+
+        抽样是口径选择，若也计入剔除，用户会看到「剔除 1200 个」而误以为数据有问题。
+        """
+        values = [None, Decimal("0")] + [Decimal(str(v)) for v in range(1, 301)]
+        bands = compute_bands(values, stride=5, iqr_k=Decimal("1.5"))
+        assert bands.filtered_out == 2
+        assert bands.sample_size + bands.filtered_out < len(values)
+
+
+class TestCurrentStats:
+    """当前分位与 z 值。"""
+
+    def test_percentile_extremes(self) -> None:
+        """最小值 0%、最大值 100%。"""
+        xs = [Decimal(str(v)) for v in range(1, 11)]
+        assert percentile_of(xs[0], xs) == Decimal("0.0000")
+        assert percentile_of(xs[-1], xs) == Decimal("1.0000")
+
+    def test_percentile_clamped_outside_sample(self) -> None:
+        """当前值落在样本之外时不得越界到 1 以上。"""
+        xs = [Decimal(str(v)) for v in range(1, 11)]
+        assert percentile_of(Decimal("99"), xs) == Decimal("1.0000")
+        assert percentile_of(Decimal("-99"), xs) == Decimal("0.0000")
+
+    def test_percentile_requires_two_samples(self) -> None:
+        """单样本没有分位可言。"""
+        assert percentile_of(Decimal("1"), [Decimal("1")]) is None
+
+    def test_zscore_matches_definition(self) -> None:
+        """z = (x - 均值) / 样本标准差。"""
+        xs = [Decimal(str(v)) for v in range(1, 11)]
+        # 均值 5.5，样本标准差 3.0277
+        assert zscore(Decimal("5.5"), xs) == Decimal("0.00")
+        assert zscore(Decimal("8.5277"), xs) == Decimal("1.00")
+
+    def test_zscore_none_when_flat(self) -> None:
+        """标准差为 0 时不给 z 值，避免除零后返回 -0 或 inf。"""
+        assert zscore(Decimal("5"), [Decimal("5"), Decimal("5")]) is None
+
+
+class TestNormalMethod:
+    """均值±kσ 对照口径。"""
+
+    def test_bands_are_symmetric_around_mean(self) -> None:
+        """上下轨相对均值对称，跨度等于 2kσ。"""
+        values = [Decimal(str(v)) for v in range(1, 101)]
+        bands = compute_bands_normal(values, sigma_k=Decimal("1.5"), iqr_k=None)
+        assert bands.avg == Decimal("50.5000")
+        assert (bands.high - bands.avg) == (bands.avg - bands.low)
+
+    def test_invalid_sigma_rejected(self) -> None:
+        """倍数必须为正。"""
+        with pytest.raises(ValueError):
+            compute_bands_normal([Decimal("1")], sigma_k=Decimal("0"))
+
+    def test_empty_returns_none(self) -> None:
+        """空样本返回空带，不抛异常。"""
+        bands = compute_bands_normal([])
+        assert bands.high is None and bands.sample_size == 0

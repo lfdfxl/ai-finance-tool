@@ -75,7 +75,15 @@ from app.domain.enums import (
     Metric,
 )
 from app.domain.models import DailyMetric, Stock, utcnow
-from app.domain.valuation import compute_bands
+from app.domain.valuation import (
+    DEFAULT_IQR_K,
+    DEFAULT_STRIDE,
+    build_sample,
+    compute_bands,
+    compute_bands_normal,
+    percentile_of,
+    zscore,
+)
 from app.dto.chart import (
     BandSet,
     BandValues,
@@ -582,15 +590,26 @@ class ChartService:
         out: Dict[str, BandValues] = {}
         all_hit = True
         for key, values in series.items():
+            # 价格是趋势型序列：既不去极值也不抽样。IQR 会把牛市早期的低位当成
+            # 极端值剔掉，分位会被系统性推高；PE/PB 才需要去极值与降自相关。
+            drop_non_positive = key != "price"
+            sample_kwargs = {
+                "drop_non_positive": drop_non_positive,
+                "iqr_k": None if key == "price" else DEFAULT_IQR_K,
+                "stride": 1 if key == "price" else DEFAULT_STRIDE,
+            }
+
             hit = cached.get(key)
             if hit is None:
-                # 价格序列恒为正，无需剔除；PE/PB 需剔除亏损与非正净资产
-                bands = compute_bands(
-                    values,
-                    high_percentile=query.highPercentile,
-                    low_percentile=query.lowPercentile,
-                    drop_non_positive=(key != "price"),
-                )
+                if method == BandMethod.NORMAL.value:
+                    bands = compute_bands_normal(values, **sample_kwargs)
+                else:
+                    bands = compute_bands(
+                        values,
+                        high_percentile=query.highPercentile,
+                        low_percentile=query.lowPercentile,
+                        **sample_kwargs,
+                    )
                 band_repo.put(
                     stock_id=stock.id,
                     metric=Metric(key.upper()).value,
@@ -605,12 +624,27 @@ class ChartService:
                 all_hit = False
             else:
                 bands = hit
+
+            # 当前分位与 z 值不进缓存表：它们只依赖「区间内最后一个有效值」，
+            # 每次请求扫一遍样本即可，不值得为它们加两列并做迁移。
+            sample, _ = build_sample(values, **sample_kwargs)
+            current = next((v for v in reversed(values) if v is not None), None)
+            if current is not None and drop_non_positive and current <= 0:
+                # 亏损股的负 PE 没有分位含义，给 0% 会误导成「历史最低估」
+                current, pct, z = None, None, None
+            else:
+                pct = percentile_of(current, sample)
+                z = zscore(current, sample)
+
             out[key] = BandValues(
                 high=_s(bands.high),
                 avg=_s(bands.avg),
                 low=_s(bands.low),
                 sampleSize=bands.sample_size,
                 filteredOut=bands.filtered_out,
+                current=_s(current),
+                currentPercentile=_s(pct),
+                zScore=_s(z),
             )
 
         return BandSet(price=out["price"], pe=out["pe"], pb=out["pb"]), all_hit
@@ -645,10 +679,25 @@ class ChartService:
             fromCache=False,
             tzOffsetMinutes=query.tzOffsetMinutes,
             dataDate=max((r.trade_date for r in rows)).strftime("%Y-%m-%d") if rows else None,
+            bandNote=_band_note(BandMethod(query.bandMethod), len(rows)),
         )
 
 
 # ---------------------------------------------------------------------- 工具
+
+
+def _band_note(method: BandMethod, days: int) -> str:
+    """估值线口径说明。
+
+    必须讲清两件事，否则用户会把分位线当成「全历史分位」：
+        1. 参考区间就是图上所选区间，换区间参考线会变；
+        2. 价格线与 PE/PB 线的样本处理不同，不能混着解读。
+    """
+    algorithm = "均值±1.5σ" if method is BandMethod.NORMAL else "分位数 P80/P50/P20"
+    return (
+        f"参考区间即所选区间（{days} 个交易日）；PE/PB 用{algorithm}，"
+        "每 5 个交易日取点、1.5 倍 IQR 去极值；股价线逐日全样本"
+    )
 
 
 def _s(value: Optional[Decimal]) -> Optional[str]:

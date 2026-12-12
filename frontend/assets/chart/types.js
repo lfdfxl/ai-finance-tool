@@ -56,7 +56,10 @@ export {};
  * @property {string|null} avg 平均线(P50)
  * @property {string|null} low 低估线(P20)
  * @property {number} sampleSize 参与计算的有效样本数
- * @property {number} filteredOut 被剔除的样本数(非正/缺失)
+ * @property {number} filteredOut 被剔除的样本数(非正/缺失/抽样/极端值)
+ * @property {string|null} current 区间内最后一个有效值
+ * @property {string|null} currentPercentile 当前值在样本中的分位(0~1)
+ * @property {string|null} zScore 当前值相对样本均值的标准差倍数
  */
 
 /**
@@ -76,6 +79,8 @@ export {};
  * @property {string} pbDefinition PB 口径, 默认 MRQ
  * @property {string|null} [highPercentile] 高分位, 如 "0.8"
  * @property {string|null} [lowPercentile] 低分位, 如 "0.2"
+ * @property {string} [bandMethod] QUANTILE / NORMAL
+ * @property {string|null} [bandNote] 样本口径说明, 原样展示
  * @property {boolean} [isSample] 是否示例数据
  * @property {string} [peGranularity] DAILY / REPORT_PERIOD / UNAVAILABLE
  * @property {string} [pbGranularity] DAILY / REPORT_PERIOD / UNAVAILABLE

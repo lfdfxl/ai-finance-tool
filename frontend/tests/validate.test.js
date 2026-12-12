@@ -89,3 +89,29 @@ test("错误信息里带字段路径, 便于定位", () => {
     assert.ok(String(err.message).includes("points[2].pb"), "实际信息: " + err.message);
   }
 });
+
+test("估值带的统计字段被保留, 缺失时归一化为 null", () => {
+  const raw = copy(A_SHARE);
+  raw.bands.pe.current = "22.07";
+  raw.bands.pe.currentPercentile = "0.63";
+  raw.bands.pe.zScore = "-0.42";
+  const payload = validateChartPayload(raw);
+  assert.equal(payload.bands.pe.current, "22.07");
+  assert.equal(payload.bands.pe.currentPercentile, "0.63");
+  assert.equal(payload.bands.pe.zScore, "-0.42");
+  assert.equal(payload.bands.pb.current, null);
+  assert.equal(payload.bands.pb.currentPercentile, null);
+});
+
+test("meta 透传算法与口径说明, 缺失时回落到分位数法", () => {
+  const raw = copy(A_SHARE);
+  raw.meta.bandMethod = "NORMAL";
+  raw.meta.bandNote = "参考区间即所选区间（250 个交易日）";
+  const payload = validateChartPayload(raw);
+  assert.equal(payload.meta.bandMethod, "NORMAL");
+  assert.equal(payload.meta.bandNote, "参考区间即所选区间（250 个交易日）");
+
+  const plain = validateChartPayload(copy(A_SHARE));
+  assert.equal(plain.meta.bandMethod, "QUANTILE");
+  assert.equal(plain.meta.bandNote, null);
+});

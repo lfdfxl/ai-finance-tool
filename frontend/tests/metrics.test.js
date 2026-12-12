@@ -14,6 +14,7 @@ import "./helpers/load-decimal.js";
 import { TEXT } from "../assets/chart/constants.js";
 import {
   bandLegendName,
+  bandStat,
   displayValue,
   formatMetricValue,
   metricAxisName,
@@ -111,10 +112,29 @@ test("估值线图例名用 meta 里的分位数值", () => {
   assert.equal(bandLegendName("low", meta), "低估线 P20");
 });
 
-test("分位数值用 Decimal 计算, 缺省时回退到 75/50/25", () => {
+test("分位数值用 Decimal 计算, 缺省时回退到 80/50/20", () => {
   assert.equal(percentileLabel({ highPercentile: "0.9", lowPercentile: "0.1" }, "high"), "90");
   assert.equal(percentileLabel({ highPercentile: "0.9", lowPercentile: "0.1" }, "low"), "10");
-  assert.equal(percentileLabel({}, "high"), "75");
-  assert.equal(percentileLabel({}, "low"), "25");
+  assert.equal(percentileLabel({}, "high"), "80");
+  assert.equal(percentileLabel({}, "low"), "20");
   assert.equal(percentileLabel({}, "avg"), "50");
+});
+
+test("NORMAL 口径不报分位点, 图例改报均值与 σ 倍数", () => {
+  const meta = { bandMethod: "NORMAL", highPercentile: "0.8", lowPercentile: "0.2" };
+  assert.equal(bandLegendName("high", meta), "均值 +1.5σ");
+  assert.equal(bandLegendName("avg", meta), "均值");
+  assert.equal(bandLegendName("low", meta), "均值 -1.5σ");
+});
+
+test("bandStat 只接受字符串, 缺失或空串一律返回 null", () => {
+  const bands = {
+    pe: { current: "12.34", currentPercentile: "0.63", zScore: "-0.42" },
+    pb: { current: null, currentPercentile: "", zScore: undefined }
+  };
+  assert.equal(bandStat(bands, "PE", "current"), "12.34");
+  assert.equal(bandStat(bands, "PE", "currentPercentile"), "0.63");
+  assert.equal(bandStat(bands, "PB", "current"), null);
+  assert.equal(bandStat(bands, "PB", "currentPercentile"), null);
+  assert.equal(bandStat(bands, "PB", "zScore"), null);
 });

@@ -39,7 +39,7 @@ from app.datasource.sector import SectorDataSource, SectorDataSourceError
 from app.datasource.turnover import TurnoverDataProvider, TurnoverDataSourceError
 from app.domain.enums import BandMethod
 from app.domain.sector_boards import resolve_boards
-from app.domain.valuation import compute_bands
+from app.domain.valuation import DEFAULT_IQR_K, DEFAULT_STRIDE, compute_bands
 from app.dto.sector import (
     OverlayPoint,
     OverlaySeries,
@@ -84,6 +84,32 @@ _BACKFILL_LOCK_HOURS = 1.0
 #: 估值带分位（与股价/PE/PB 页面保持同一标准）
 _HIGH_PERCENTILE = Decimal("0.8")
 _LOW_PERCENTILE = Decimal("0.2")
+
+#: 强周期行业的名称关键词。这类板块景气顶部盈利暴涨、PE 被动压到极低，
+#: 分位反而报「低估」；景气底部盈利崩塌、PE 虚高报「高估」，方向是反的。
+_CYCLICAL_KEYWORDS = (
+    "钢铁",
+    "煤炭",
+    "有色",
+    "石油",
+    "化工",
+    "化学",
+    "化纤",
+    "水泥",
+    "建材",
+    "玻璃",
+    "造纸",
+    "航运",
+    "港口",
+    "养殖",
+    "种植",
+    "渔业",
+)
+
+_CYCLICAL_HINT = (
+    "该板块属于强周期行业：景气顶部盈利抬高、PE 被动走低，分位可能反报低估；"
+    "判断位置时优先参考 PB 分位，并结合行业景气阶段"
+)
 
 #: 请求路径里最多同步补算的交易日数。超过就交给后台回填：
 #: 用户点「5 年」时若底座刚补完历史、聚合还没跟上，缺的是八百多天，
@@ -148,14 +174,27 @@ def _calendar_span(days: int) -> int:
     return int(days * 1.55) + 15
 
 
+def _cyclical_hint(name: str) -> Optional[str]:
+    """强周期行业给出「PE 分位容易反向」的提示，非周期返回 None。"""
+    if any(key in name for key in _CYCLICAL_KEYWORDS):
+        return _CYCLICAL_HINT
+    return None
+
+
 def _band(values: Sequence[Optional[Decimal]]) -> SectorBandValues:
-    """按分位数法算三条参考线。"""
+    """按分位数法算三条参考线（板块指数点位）。
+
+    指数点位是趋势型序列：既不去极值也不抽样。5 年翻倍的指数里，早期低位
+    会被 IQR 当成极端值剔掉，分位就被系统性推高，反而失真。
+    """
     result = compute_bands(
         values,
         high_percentile=_HIGH_PERCENTILE,
         low_percentile=_LOW_PERCENTILE,
         # 指数点位恒为正，不做剔除；PE/PB 由调用方决定是否剔除
         drop_non_positive=False,
+        iqr_k=None,
+        stride=1,
     )
     return SectorBandValues(
         high=_f(result.high, 4),
@@ -167,12 +206,18 @@ def _band(values: Sequence[Optional[Decimal]]) -> SectorBandValues:
 
 
 def _band_positive(values: Sequence[Optional[Decimal]]) -> SectorBandValues:
-    """PE/PB 用：剔除非正样本后再算分位。"""
+    """PE/PB 用：剔除非正样本、去极值、按周抽样后再算分位。
+
+    板块估值序列与个股同源：同一财报季内成分股 EPS 不变，逐日变动主要是价格，
+    日频样本高度自相关，因此与个股图保持同一口径（1.5 倍 IQR + 每 5 日取点）。
+    """
     result = compute_bands(
         values,
         high_percentile=_HIGH_PERCENTILE,
         low_percentile=_LOW_PERCENTILE,
         drop_non_positive=True,
+        iqr_k=DEFAULT_IQR_K,
+        stride=DEFAULT_STRIDE,
     )
     return SectorBandValues(
         high=_f(result.high, 4),
@@ -363,6 +408,10 @@ class SectorService:
             weightedPe=_band_positive(w_pe_vals),
             weightedPb=_band_positive(w_pb_vals),
         )
+
+        hint = _cyclical_hint(row.name)
+        if hint is not None:
+            warnings.append(hint)
 
         # 叠加序列的区间必须与板块图对齐：用日线首日而不是日历起点，
         # 否则大盘/个股会多出前面那段板块没有数据的时间，横轴被白白拉长

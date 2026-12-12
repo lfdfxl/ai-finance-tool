@@ -118,7 +118,10 @@ function validateBandValues(raw, path) {
     avg: asDecimalStringOrNull(pick(raw, "avg"), path + ".avg"),
     low: asDecimalStringOrNull(pick(raw, "low"), path + ".low"),
     sampleSize: asFiniteNumber(pick(raw, "sampleSize"), 0, path + ".sampleSize"),
-    filteredOut: asFiniteNumber(pick(raw, "filteredOut"), 0, path + ".filteredOut")
+    filteredOut: asFiniteNumber(pick(raw, "filteredOut"), 0, path + ".filteredOut"),
+    current: asDecimalStringOrNull(pick(raw, "current"), path + ".current"),
+    currentPercentile: asDecimalStringOrNull(pick(raw, "currentPercentile"), path + ".currentPercentile"),
+    zScore: asDecimalStringOrNull(pick(raw, "zScore"), path + ".zScore")
   });
 }
 
@@ -227,6 +230,8 @@ export function validateChartPayload(input) {
     pbDefinition: typeof pbDefinition === "string" && pbDefinition !== "" ? pbDefinition : DEFAULT_PB_DEFINITION,
     highPercentile: asDecimalStringOrNull(pick(rawMeta, "highPercentile"), "meta.highPercentile"),
     lowPercentile: asDecimalStringOrNull(pick(rawMeta, "lowPercentile"), "meta.lowPercentile"),
+    bandMethod: typeof pick(rawMeta, "bandMethod") === "string" ? String(pick(rawMeta, "bandMethod")) : "QUANTILE",
+    bandNote: typeof pick(rawMeta, "bandNote") === "string" ? String(pick(rawMeta, "bandNote")) : null,
     isSample: pick(rawMeta, "isSample") === true,
     peGranularity: typeof pick(rawMeta, "peGranularity") === "string" ? String(pick(rawMeta, "peGranularity")) : undefined,
     pbGranularity: typeof pick(rawMeta, "pbGranularity") === "string" ? String(pick(rawMeta, "pbGranularity")) : undefined,

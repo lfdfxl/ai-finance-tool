@@ -46,9 +46,15 @@ class Metric(StrEnum):
 
 
 class BandMethod(StrEnum):
-    """估值带算法。"""
+    """估值带算法。
+
+    Attributes:
+        QUANTILE: 分位数法（默认）。对右偏厚尾的 PE 分布稳健，是本项目的主口径。
+        NORMAL: 均值±kσ。只作对照：σ 会被极端 PE 放大，上轨容易落到没有样本的区域。
+    """
 
     QUANTILE = "QUANTILE"
+    NORMAL = "NORMAL"
 
 
 #: 复权方式 -> 东方财富 kline 的 fqt 参数

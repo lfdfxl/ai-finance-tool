@@ -19,7 +19,7 @@
    =========================================================================== */
 
 import { BAND_KINDS, METRIC_AXIS_INDEX, METRIC_ORDER, UI_COLOR } from "./constants.js";
-import { bandSampleSize, bandValue, displayValuesOf, metricHintText } from "./metrics.js";
+import { bandSampleSize, bandStat, bandValue, displayValuesOf, metricHintText } from "./metrics.js";
 import { computeAxisRange, buildYAxis, buildReferenceYAxis } from "./axis.js";
 import {
   buildBandSeries,
@@ -47,6 +47,9 @@ import { buildTooltipHtml } from "./tooltip.js";
  * @property {number} pointCount 数据点总数
  * @property {number} visiblePointCount 当前激活指标可展示的点数
  * @property {number} bandSampleSize 当前激活指标估值线的有效样本数
+ * @property {string|null} bandCurrent 当前激活指标的最后一个有效值
+ * @property {string|null} bandPercentile 该值在样本中的分位(0~1)
+ * @property {string|null} bandZScore 该值相对样本均值的标准差倍数
  */
 
 /**
@@ -173,7 +176,10 @@ export function describeChartState(payload, activeMetric) {
     }).length,
     pointCount: payload.points.length,
     visiblePointCount: values.length,
-    bandSampleSize: bandSampleSize(payload.bands, activeMetric)
+    bandSampleSize: bandSampleSize(payload.bands, activeMetric),
+    bandCurrent: bandStat(payload.bands, activeMetric, "current"),
+    bandPercentile: bandStat(payload.bands, activeMetric, "currentPercentile"),
+    bandZScore: bandStat(payload.bands, activeMetric, "zScore")
   };
 }
 

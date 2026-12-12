@@ -174,7 +174,10 @@ def get_meta(request_id: str = Depends(get_request_id)) -> Dict[str, Any]:
                 {"value": Metric.PE.value, "label": "PE"},
                 {"value": Metric.PB.value, "label": "PB"},
             ],
-            "bandMethods": [{"value": BandMethod.QUANTILE.value, "label": "分位数法"}],
+            "bandMethods": [
+                {"value": BandMethod.QUANTILE.value, "label": "分位数法"},
+                {"value": BandMethod.NORMAL.value, "label": "均值±1.5σ（对照）"},
+            ],
             "quickRanges": [1, 2, 3, 4, 5, 7, 10],
             "defaults": {
                 "adjust": Adjust.QFQ.value,

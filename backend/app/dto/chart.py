@@ -118,10 +118,19 @@ class BandValues(BaseModel):
     """单个指标的三条估值线。"""
 
     high: Optional[str] = Field(default=None, description="高估线（默认 P80）")
-    avg: Optional[str] = Field(default=None, description="平均线（默认 P50）")
+    avg: Optional[str] = Field(default=None, description="平均线（默认 P50 / 均值）")
     low: Optional[str] = Field(default=None, description="低估线（默认 P20）")
     sampleSize: int = Field(default=0, description="参与计算的有效样本数")
-    filteredOut: int = Field(default=0, description="被剔除的样本数（非正/缺失）")
+    filteredOut: int = Field(
+        default=0, description="被剔除的样本数（非正、缺失、抽样与极端值）"
+    )
+    current: Optional[str] = Field(default=None, description="区间内最后一个有效值")
+    currentPercentile: Optional[str] = Field(
+        default=None, description="当前值在样本中的分位，0~1；样本不足或口径不适用时为空"
+    )
+    zScore: Optional[str] = Field(
+        default=None, description="当前值相对样本均值的标准差倍数"
+    )
 
 
 class BandSet(BaseModel):
@@ -157,6 +166,10 @@ class ChartMeta(BaseModel):
     fromCache: bool = Field(default=False, description="是否命中本地缓存")
     tzOffsetMinutes: int = Field(default=480, description="客户端时区偏移（分钟）")
     dataDate: Optional[str] = Field(default=None, description="数据最新交易日")
+    bandNote: Optional[str] = Field(
+        default=None,
+        description="估值线的样本口径说明（抽样步长、去极值规则），前端原样展示",
+    )
 
 
 class ValuationChartData(BaseModel):

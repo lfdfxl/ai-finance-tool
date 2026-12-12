@@ -290,7 +290,7 @@ export function bandSampleSize(bands, metric) {
 export function percentileLabel(meta, kind) {
   if (kind === "avg") return "50";
   const raw = kind === "high" ? meta.highPercentile : meta.lowPercentile;
-  const fallback = kind === "high" ? "0.75" : "0.25";
+  const fallback = kind === "high" ? "0.8" : "0.2";
   const value = toDecimalOrNull(raw === undefined || raw === null ? fallback : raw);
   if (value === null) return kind === "high" ? "80" : "20";
   return formatFixed(value.times(100), 0);
@@ -304,5 +304,26 @@ export function percentileLabel(meta, kind) {
  * @returns {string} 例如 "高估线 P80" / "平均线 P50" / "低估线 P20"
  */
 export function bandLegendName(kind, meta) {
+  if (meta.bandMethod === "NORMAL") {
+    if (kind === "avg") return "均值";
+    return kind === "high" ? "均值 +1.5σ" : "均值 -1.5σ";
+  }
   return BAND_LABEL[kind] + " P" + percentileLabel(meta, kind);
+}
+
+/**
+ * 取某个指标估值带的附加统计量(当前值 / 当前分位 / z 值)。
+ *
+ * 三个字段都是可选字符串: 后端算不出时下发 null, 这里统一转成 null,
+ * 调用方据此决定是否展示, 不要用 "—" 之类的占位混进格式化逻辑。
+ *
+ * @param {BandSet} bands 估值带集合
+ * @param {MetricId} metric 指标
+ * @param {"current"|"currentPercentile"|"zScore"} field 字段名
+ * @returns {string|null} 原始字符串, 缺失或非法时为 null
+ */
+export function bandStat(bands, metric, field) {
+  const set = bands[metricField(metric)];
+  const value = set[field];
+  return typeof value === "string" && value !== "" ? value : null;
 }
