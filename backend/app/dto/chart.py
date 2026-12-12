@@ -141,32 +141,6 @@ class BandSet(BaseModel):
     pb: BandValues = Field(default_factory=BandValues)
 
 
-class BandCurve(BaseModel):
-    """价格空间的三条估值带曲线（与 ``points`` 等长）。
-
-    与 ``BandSet`` 的区别: ``BandSet`` 是三条**常数**（区间分位），
-    这里是与 ``points`` 逐点对应的**曲线**。
-
-    曲线的构成: 取区间 PE 的 P80/P50/P20 作为固定倍数，乘以各时点的
-    每股收益 ``EPS = 价格 / PE``。因此曲线在财报披露日呈台阶移动，
-    台阶之间与价格完全同步 —— 这正是「当时按这个 PE 倍数该值多少钱」的定义。
-
-    Attributes:
-        high: 高估倍数（默认 PE 的 P80）对应的价格序列。
-        avg: 中位倍数（默认 PE 的 P50）对应的价格序列。
-        low: 低估倍数（默认 PE 的 P20）对应的价格序列。
-        peMultiples: 三条曲线各自使用的 PE 倍数，前端用于图例与说明。
-    """
-
-    high: List[Optional[str]] = Field(default_factory=list)
-    avg: List[Optional[str]] = Field(default_factory=list)
-    low: List[Optional[str]] = Field(default_factory=list)
-    peMultiples: Dict[str, Optional[str]] = Field(
-        default_factory=dict, description="三条曲线使用的 PE 倍数（high/avg/low）"
-    )
-
-
-
 class ChartMeta(BaseModel):
     """图表元信息（口径透传，前端用于渲染角标与说明）。"""
 
@@ -216,9 +190,5 @@ class ValuationChartData(BaseModel):
     activeMetric: Metric
     points: List[ChartPoint] = Field(default_factory=list)
     bands: BandSet = Field(default_factory=BandSet)
-    priceBands: Optional[BandCurve] = Field(
-        default=None,
-        description="股价空间的 PE Band 曲线（EPS×分位PE）；PE 数据不可用时为 None",
-    )
     meta: ChartMeta
     disclaimer: str = Field(default=DISCLAIMER)

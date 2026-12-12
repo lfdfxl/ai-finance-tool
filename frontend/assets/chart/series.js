@@ -28,7 +28,6 @@ import {
   bandLegendName,
   bandValue,
   buildSeriesData,
-  curveHasValues,
   metricColor,
   metricLabel
 } from "./metrics.js";
@@ -114,14 +113,6 @@ export function buildLineSeries(points, activeMetric) {
  * 视觉上不画线, 且不会出现在图例里(图例项由实际有值的种类决定),
  * 由角标的「该指标无有效估值线」提示接管。
  *
- * 两种形态:
- *   - **股价**: 有 PE Band 曲线时用曲线(逐点不同)。曲线 = 各时点每股收益 ×
- *     区间 PE 的 P80/P50/P20, 在财报披露日台阶移动。水平分位线在趋势股上
- *     没有判别力(整段永远「低估」或整段永远「高估」), 曲线才回答得了
- *     「现在这个倍数该值多少钱」。
- *   - **PE / PB**: 仍是水平分位线。这两个指标本身有均值回归含义,
- *     水平线的「高于即偏贵」成立。
- *
  * 之所以保留空占位而不是直接少返回几条: ECharts 用 id 匹配系列做合并更新,
  * 系列数量变化会让它重放一次入场动画, 切换指标时就会闪一下。
  *
@@ -129,20 +120,17 @@ export function buildLineSeries(points, activeMetric) {
  * @param {BandSet} bands 估值带集合
  * @param {MetricId} activeMetric 当前激活指标
  * @param {ChartMeta} meta 元信息(提供分位数值用于图例名)
- * @param {import("./types.js").BandCurve|null} [priceBands] 股价空间的 PE Band 曲线
  * @returns {Array<Record<string, unknown>>} 长度恒为 3, 仅含当前激活指标的估值线
  */
-export function buildBandSeries(dates, bands, activeMetric, meta, priceBands) {
+export function buildBandSeries(dates, bands, activeMetric, meta) {
   /** @type {Array<Record<string, unknown>>} */
   const out = [];
-  const curve = activeMetric === "PRICE" ? priceBands || null : null;
   for (const kind of BAND_KINDS) {
     const value = bandValue(bands, activeMetric, kind);
     const flatValue = value === null ? null : Number(value.toString());
-    const isCurve = curveHasValues(curve, kind);
     out.push({
       id: "band-" + kind,
-      name: bandLegendName(kind, meta, isCurve),
+      name: bandLegendName(kind, meta),
       type: "line",
       // 估值线是激活指标的分位数, 必须与激活折线同轴 —— 挂错轴等于把 P80 画到
       // 别人的量纲上, 位置就全错了。
@@ -151,20 +139,14 @@ export function buildBandSeries(dates, bands, activeMetric, meta, priceBands) {
       // silent: 估值线不参与悬停高亮, 避免挡住折线的 emphasis
       silent: true,
       animation: false,
-      // 曲线在亏损年份会整段为空(PE<=0 时 EPS 无意义), 必须断开而不是
-      // 把缺口两端连成一条直线 —— 那条直线会横穿整个绘图区, 严重误导读数。
-      connectNulls: !isCurve,
+      connectNulls: true,
       clip: true,
       z: Z_BAND,
       lineStyle: { width: BAND_WIDTH, type: "dashed", color: BAND_COLOR[kind] },
       itemStyle: { color: BAND_COLOR[kind] },
-      data: isCurve
-        ? curve[kind].map(function (raw) {
-            return raw === null ? null : Number(raw);
-          })
-        : dates.map(function () {
-            return flatValue;
-          })
+      data: dates.map(function () {
+        return flatValue;
+      })
     });
   }
   return out;
@@ -176,17 +158,15 @@ export function buildBandSeries(dates, bands, activeMetric, meta, priceBands) {
  * @param {MetricId} activeMetric 当前激活指标
  * @param {ChartMeta} meta 元信息
  * @param {ReadonlyArray<BandKind>} availableBandKinds 实际生成的估值线种类
- * @param {import("./types.js").BandCurve|null} [priceBands] 股价空间的 PE Band 曲线
  * @returns {string[]} 图例项名称(折线 3 项 + 实际存在的估值线)
  */
-export function buildLegendData(activeMetric, meta, availableBandKinds, priceBands) {
+export function buildLegendData(activeMetric, meta, availableBandKinds) {
   /** @type {string[]} */
   const names = METRIC_ORDER.map(function (metric) {
     return metricLabel(metric);
   });
-  const curve = activeMetric === "PRICE" ? priceBands || null : null;
   for (const kind of availableBandKinds) {
-    names.push(bandLegendName(kind, meta, curveHasValues(curve, kind)));
+    names.push(bandLegendName(kind, meta));
   }
   return names;
 }

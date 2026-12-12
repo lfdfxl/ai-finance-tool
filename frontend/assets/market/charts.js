@@ -499,7 +499,7 @@ export const SECTOR_COLOR = Object.freeze({
 });
 
 /**
- * 单指标折线图（带高估/中位/低估三条参考线）。
+ * 单指标折线图（带高估/均值/低估三条参考线）。
  *
  * @param {Array<Record<string, any>>} points 板块数据点
  * @param {string} key 取值字段：close / avgPe / avgPb / weightedPe / weightedPb

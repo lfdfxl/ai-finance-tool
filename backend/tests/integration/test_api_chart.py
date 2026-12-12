@@ -186,44 +186,11 @@ class TestBands:
             hits=[HIT],
         )
         with client_factory([prov]) as c:
-            data = unwrap(_chart(c))
-            bands = data["bands"]["pe"]
+            bands = unwrap(_chart(c))["bands"]["pe"]
             assert bands["high"] is None
             assert bands["avg"] is None
             assert bands["low"] is None
             assert bands["sampleSize"] == 0
-            # 没有有效 PE 就没有 PE Band 曲线，前端降级回水平分位线
-            assert data["priceBands"] is None
-
-    def test_price_bands_curve_matches_points(self, client_factory) -> None:
-        """股价 tab 的 PE Band 曲线必须与 points 等长，且等于 EPS×倍数。"""
-        with client_factory([_provider()]) as c:
-            data = unwrap(_chart(c))
-            curve = data["priceBands"]
-            assert curve is not None
-            n = len(data["points"])
-            assert len(curve["high"]) == len(curve["avg"]) == len(curve["low"]) == n
-            assert curve["peMultiples"]["high"] == data["bands"]["pe"]["high"]
-
-            # 逐点核对：价格 × 倍数 / PE。抽稀后仍应逐点成立（同一批 PE 分位）
-            for point, high in zip(data["points"][:20], curve["high"][:20]):
-                if point["pe"] is None or point["price"] is None:
-                    assert high is None
-                    continue
-                expect = (
-                    Decimal(point["price"])
-                    * Decimal(data["bands"]["pe"]["high"])
-                    / Decimal(point["pe"])
-                )
-                assert abs(Decimal(high) - expect) < Decimal("0.001")
-
-    def test_price_bands_note_mentions_curve(self, client_factory) -> None:
-        """口径说明要讲清股价是曲线、PE/PB 是水平线，并提示事后回看。"""
-        with client_factory([_provider()]) as c:
-            note = unwrap(_chart(c))["meta"]["bandNote"]
-            assert "PE Band 曲线" in note
-            assert "水平线" in note
-            assert "事后回看" in note
 
 
 class TestAdjustHandling:

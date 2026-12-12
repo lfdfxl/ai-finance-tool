@@ -14,7 +14,6 @@ import "./helpers/load-decimal.js";
 import { TEXT } from "../assets/chart/constants.js";
 import {
   bandLegendName,
-  curveHasValues,
   bandStat,
   displayValue,
   formatMetricValue,
@@ -111,27 +110,6 @@ test("估值线图例名用 meta 里的分位数值", () => {
   assert.equal(bandLegendName("high", meta), "高估线 P80");
   assert.equal(bandLegendName("avg", meta), "中位线 P50");
   assert.equal(bandLegendName("low", meta), "低估线 P20");
-});
-
-test("股价 tab 画 PE Band 曲线时用轨道命名, 不叫分位线", () => {
-  const meta = { highPercentile: "0.8", lowPercentile: "0.2" };
-  assert.equal(bandLegendName("high", meta, true), "PE Band 上轨 P80");
-  assert.equal(bandLegendName("avg", meta, true), "PE Band 中轨 P50");
-  assert.equal(bandLegendName("low", meta, true), "PE Band 下轨 P20");
-  // 没有曲线时必须退回水平分位线命名, 不能名不副实
-  assert.equal(bandLegendName("high", meta, false), "高估线 P80");
-});
-
-test("曲线有效性: 全为 null 的轨道不算有数据", () => {
-  const curve = {
-    high: [null, "10.00", null],
-    avg: [null, null, null],
-    low: ["8.00", null, null]
-  };
-  assert.equal(curveHasValues(curve, "high"), true);
-  assert.equal(curveHasValues(curve, "avg"), false);
-  assert.equal(curveHasValues(curve, "low"), true);
-  assert.equal(curveHasValues(null, "high"), false);
 });
 
 test("分位数值用 Decimal 计算, 缺省时回退到 80/50/20", () => {
