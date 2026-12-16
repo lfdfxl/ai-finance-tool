@@ -17,13 +17,16 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import Session
 
+from app.domain.fund_event import FundEvent
 from app.domain.models import (
     Fund,
+    FundEventRow,
     FundNav,
     FundNavCoverage,
     FundProfileRow,
@@ -363,3 +366,48 @@ class FundSearchHistoryRepository:
                 .limit(limit)
             ).scalars()
         )
+
+
+class FundEventRepository:
+    """``fund_events`` 基金分红 / 份额折算事件表。"""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def fetch_all(self, code: str) -> List[FundEvent]:
+        """取某只基金的全部事件（按日期升序）。"""
+        rows = (
+            self.session.execute(
+                select(FundEventRow)
+                .where(FundEventRow.fund_code == code)
+                .order_by(FundEventRow.event_date.asc(), FundEventRow.event_type.asc())
+            ).scalars().all()
+        )
+        return [
+            FundEvent(day=r.event_date.date(), kind=r.event_type, value=Decimal(r.value))
+            for r in rows
+        ]
+
+    def replace_all(self, code: str, events: Sequence[FundEvent]) -> int:
+        """整段替换某只基金的事件（F10 页返回全历史，重拉后以最新为准）。
+
+        Args:
+            code: 基金代码。
+            events: 事件序列。
+
+        Returns:
+            写入条数。
+        """
+        self.session.execute(delete(FundEventRow).where(FundEventRow.fund_code == code))
+        latest = {(e.day, e.kind): e for e in events}
+        for e in latest.values():
+            self.session.add(
+                FundEventRow(
+                    fund_code=code,
+                    event_date=datetime.combine(e.day, datetime.min.time()),
+                    event_type=e.kind,
+                    value=e.value,
+                )
+            )
+        self.session.flush()
+        return len(latest)

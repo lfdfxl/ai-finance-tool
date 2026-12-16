@@ -12,10 +12,12 @@ from app.datasource.fund import (
     FundDataSourceError,
     FundDataProvider,
     _nav_date,
+    _parse_fhsp_html,
     fuzzy_match_score,
     parse_js_var,
     tokenize,
 )
+from app.domain.fund_event import EVENT_DIVIDEND, EVENT_SPLIT
 
 
 def _client(handler) -> httpx.Client:
@@ -255,3 +257,78 @@ class TestFuzzySearch:
             assert len(items) == 2 and total == 3
         finally:
             p.close()
+
+_DIV_HTML = """
+<table>
+<tr><th>年份</th><th>权益登记日</th><th>除息日</th><th>每10份分红</th><th>分红发放日</th></tr>
+<tr><td>2007年</td><td>2007-01-11</td><td>2007-01-12</td><td>每10份派现金8.3100元</td><td>2007-01-17</td></tr>
+<tr><td>2025年</td><td>2025-09-22</td><td>2025-09-22</td><td>每10份派现金0.1000元</td><td>2025-09-23</td></tr>
+</table>
+<table>
+<tr><th>年份</th><th>拆分折算日</th><th>拆分类型</th><th>拆分折算比例</th></tr>
+<tr><td>2021年</td><td>2021-10-22</td><td>份额分拆</td><td>1:2.0000</td></tr>
+</table>
+"""
+
+_EMPTY_HTML = """
+<table>
+<tr><th>年份</th><th>权益登记日</th><th>除息日</th><th>每10份分红</th><th>分红发放日</th></tr>
+<tr><td colspan="5">暂无分红信息!</td></tr>
+</table>
+<table>
+<tr><th>年份</th><th>拆分折算日</th><th>拆分类型</th><th>拆分折算比例</th></tr>
+<tr><td colspan="4">暂无拆分信息!</td></tr>
+</table>
+"""
+
+
+class TestFundEvents:
+    """F10 分红送配页解析：分红取除息日并按每10份折每份，拆分取折算比例。"""
+
+    def test_parse_dividend_and_split(self) -> None:
+        out = _parse_fhsp_html(_DIV_HTML)
+        assert out.warnings == []
+        divs = [e for e in out.events if e.kind == EVENT_DIVIDEND]
+        splits = [e for e in out.events if e.kind == EVENT_SPLIT]
+        # 取除息日（2007-01-12），不是权益登记日；8.31 元/10 份 -> 0.831/份
+        assert [(d.day.isoformat(), d.value) for d in divs] == [
+            ("2007-01-12", Decimal("0.831")),
+            ("2025-09-22", Decimal("0.01")),
+        ]
+        assert [(s.day.isoformat(), s.value) for s in splits] == [
+            ("2021-10-22", Decimal("2.0000")),
+        ]
+
+    def test_empty_tables_are_not_warnings(self) -> None:
+        out = _parse_fhsp_html(_EMPTY_HTML)
+        assert out.events == []
+        assert out.warnings == []
+
+    def test_unknown_layout_warns(self) -> None:
+        out = _parse_fhsp_html("<html><body>nothing</body></html>")
+        assert out.events == []
+        assert out.warnings and "未找到" in out.warnings[0]
+
+    def test_fetch_events_uses_fhsp_url(self) -> None:
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["url"] = str(request.url)
+            return httpx.Response(200, text=_DIV_HTML)
+
+        p = FundDataProvider(client=_client(handler))
+        try:
+            out = p.fetch_events("000001")
+            assert len(out.events) == 3
+            assert "fhsp_000001.html" in seen["url"]
+        finally:
+            p.close()
+
+    def test_fetch_events_rejects_bad_code(self) -> None:
+        p = FundDataProvider(client=_client(lambda r: httpx.Response(200, text="")))
+        try:
+            with pytest.raises(FundDataSourceError):
+                p.fetch_events("ABC")
+        finally:
+            p.close()
+

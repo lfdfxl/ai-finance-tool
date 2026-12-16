@@ -132,13 +132,15 @@ class NavPoint:
         day: 净值日。
         value: 复权净值（红利再投资口径的计价序列）。
         unit: 单位净值（现金分红口径按它买入）。
-        dividend: 当日每份现金分红，由「累计净值 − 单位净值」的跳增推断。
+        dividend: 当日每份现金分红（元），来自 F10 分红送配事件。
+        split_ratio: 当日份额折算/分拆比例（1 份折算为多少份），非事件日为 1。
     """
 
     day: date
     value: Decimal
     unit: Optional[Decimal] = None
     dividend: Optional[Decimal] = None
+    split_ratio: Decimal = Decimal("1")
 
 
 @dataclass(frozen=True)
@@ -523,6 +525,9 @@ def run_plan(
     nav_values = [p.value for p in nav]
     unit_values = [p.unit if p.unit and p.unit > 0 else p.value for p in nav]
     dividends = [p.dividend if p.dividend and p.dividend > Decimal("0.0001") else Decimal("0") for p in nav]
+    split_ratios = [
+        p.split_ratio if p.split_ratio and p.split_ratio > 0 else Decimal("1") for p in nav
+    ]
     index_days = [_as_day(p.day) for p in index]
     index_values = [p.close for p in index]
     window = plan.ma_window if plan.ma_window in MA_WINDOWS else 250
@@ -536,7 +541,15 @@ def run_plan(
     if use_index and not index_values:
         result.warnings.append("指数数据不可用，智能策略退化为定额")
     if plan.dividend_mode == DIV_CASH and not cash_mode:
-        result.warnings.append("未识别到分红记录，现金分红口径与红利再投资等价")
+        result.warnings.append("所选区间内无现金分红记录，现金分红口径与红利再投资等价")
+    split_days = [
+        day for pos, day in enumerate(trade_days)
+        if start <= day <= end and split_ratios[pos] != Decimal("1")
+    ]
+    if cash_mode and split_days:
+        result.warnings.append(
+            f"区间内有 {len(split_days)} 次份额折算/分拆，现金分红口径已按比例调整持仓份额"
+        )
 
     # 历史高点前缀最大值，供回撤加仓策略用（含预热段，趋势资产才有意义）
     prefix_peak: List[Decimal] = []
@@ -588,7 +601,11 @@ def run_plan(
     for pos, day in enumerate(trade_days):
         if day < start or day > end:
             continue
-        # 先按「扣款前份额」结算当日分红（分红登记日口径）
+        # 份额折算/分拆日：先按比例放大/缩小既有持仓份额，当日买入按折算后
+        # 的单位净值成交，因此先调份额再走分红与扣款。
+        if cash_mode and split_ratios[pos] != Decimal("1"):
+            shares *= split_ratios[pos]
+        # 先按「扣款前份额」结算当日分红（除息日口径）
         if cash_mode and dividends[pos] > 0:
             cash += shares * dividends[pos]
         if day in schedule_amounts:

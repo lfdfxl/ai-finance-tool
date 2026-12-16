@@ -324,6 +324,32 @@ class FundNavCoverage(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class FundEventRow(Base):
+    """基金分红 / 份额折算事件（F10 分红送配页，详见 ``022_fund_events.sql``）。
+
+    为什么单独建表而不从净值差值反推:
+      「累计净值 − 单位净值」只有在从未拆分/折算过的基金上才等于历史累计分红；
+      份额分拆后累计净值是复权连续序列，与单位净值之差随净值每天波动，按差值
+      增量推断会把每个上涨日都当成派现。事件必须来自数据源的明示记录。
+
+    Attributes:
+        fund_code: 基金代码，联合主键之一。
+        event_date: 事件日（除息日或拆分折算日）。
+        event_type: ``DIVIDEND`` 现金分红 / ``SPLIT`` 份额折算或分拆。
+        value: 分红为每份现金（元）；拆分为 1 份折算后的份额数（1:2 记 2）。
+    """
+
+    __tablename__ = "fund_events"
+    __table_args__ = (Index("ix_fund_events_code_date", "fund_code", "event_date"),)
+
+    fund_code: Mapped[str] = mapped_column(
+        String(16), ForeignKey("funds.code", ondelete="CASCADE"), primary_key=True
+    )
+    event_date: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    value: Mapped[Decimal] = mapped_column(DecimalText(6), nullable=False)
+
+
 class FundProfileRow(Base):
     """基金档案卡缓存。
 
@@ -867,6 +893,7 @@ ALL_TABLES = (
     Fund,
     FundNav,
     FundNavCoverage,
+    FundEventRow,
     FundProfileRow,
     FundSearchHistory,
     FinanceIndicatorCache,
@@ -900,6 +927,7 @@ __all__ = [
     "Fund",
     "FundNav",
     "FundNavCoverage",
+    "FundEventRow",
     "FundProfileRow",
     "FundSearchHistory",
     "FinanceIndicatorCache",

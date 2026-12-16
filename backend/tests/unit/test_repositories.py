@@ -16,8 +16,10 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.datasource.base import MetricRow
+from app.domain.fund_event import EVENT_DIVIDEND, EVENT_SPLIT, FundEvent
 from app.domain.models import Base, DailyMetric, SearchHistory, Stock
 from app.repository.coverage_repo import MetricsCoverageRepository
+from app.repository.fund_repo import FundEventRepository, FundRepository
 from app.repository.history_repo import SearchHistoryRepository
 from app.repository.metrics_repo import MetricsRepository
 from app.repository.stock_repo import StockRepository
@@ -425,3 +427,26 @@ class TestBandCacheRepository:
         b = repo.get_band(stock.id, "PE", start, end, "qfq", "quantile", "0.8", "0.2")
         assert a is not None and b is not None
         assert a.high == Decimal("30") and b.high == Decimal("40")
+
+
+class TestFundEventRepository:
+    """fund_events：整段替换、按日期升序读回。"""
+
+    def test_replace_all_and_fetch_all(self, session: Session) -> None:
+        FundRepository(session).upsert("000001", "华夏成长混合", "", "", "混合型")
+        repo = FundEventRepository(session)
+        events = [
+            FundEvent(day=date(2007, 1, 12), kind=EVENT_DIVIDEND, value=Decimal("0.831")),
+            FundEvent(day=date(2021, 10, 22), kind=EVENT_SPLIT, value=Decimal("2")),
+        ]
+        assert repo.replace_all("000001", events) == 2
+        loaded = repo.fetch_all("000001")
+        assert [(e.day, e.kind, e.value) for e in loaded] == [
+            (date(2007, 1, 12), EVENT_DIVIDEND, Decimal("0.831")),
+            (date(2021, 10, 22), EVENT_SPLIT, Decimal("2")),
+        ]
+        # 再次整段替换：旧记录不残留（事件表是全历史快照，不是增量）
+        assert repo.replace_all("000001", events[1:]) == 1
+        assert [(e.day, e.kind) for e in repo.fetch_all("000001")] == [
+            (date(2021, 10, 22), EVENT_SPLIT),
+        ]

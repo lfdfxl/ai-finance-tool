@@ -33,9 +33,14 @@ from app.dto.dca import (
     DcaPlanResult,
     DcaRobustResult,
 )
+from app.domain.fund_event import EVENT_DIVIDEND, EVENT_SPLIT
 from app.dto.fund import FundNavChartQuery
 from app.errors import NoDataError
-from app.repository.fund_repo import FundNavRepository, FundRepository
+from app.repository.fund_repo import (
+    FundEventRepository,
+    FundNavRepository,
+    FundRepository,
+)
 from app.repository.index_repo import IndexDailyRepository
 from app.service.fund_service import FundService
 
@@ -85,10 +90,15 @@ class DcaService:
         self.index_provider = index_provider
 
     def _load_nav(self, session: Session, code: str, query: DcaBacktestQuery) -> Tuple[List[NavPoint], List[str]]:
-        """确保净值已回源，返回全历史计价序列。
+        """确保净值与分红送配事件已回源，返回全历史计价序列。
 
         计价口径用 **adjusted_nav**（复权净值，含红利再投资）；缺失时依次
         退到累计净值、单位净值，并在 warnings 中如实标注。
+
+        现金分红口径的每份派现与份额折算比例**只取 F10 分红送配事件**，
+        不再从「累计净值 − 单位净值」的差值反推：该差值只在从未拆分/折算
+        的基金上等于累计分红，拆分后随单位净值每天波动，会把上涨日误判为
+        派现（现金分红收益虚高数倍）。
         """
         warnings: List[str] = []
         # 复用 FundService 的缓存/回源链路（会写入全历史）。
@@ -101,9 +111,17 @@ class DcaService:
         if not rows:
             raise NoDataError("该基金暂无净值数据，无法回测", detail=f"fund={code}")
 
+        warnings.extend(self.fund_service.ensure_events(session, code))
+        dividends: Dict[date, Decimal] = {}
+        splits: Dict[date, Decimal] = {}
+        for event in FundEventRepository(session).fetch_all(code):
+            if event.kind == EVENT_DIVIDEND:
+                dividends[event.day] = dividends.get(event.day, Decimal("0")) + event.value
+            elif event.kind == EVENT_SPLIT:
+                splits[event.day] = event.value
+
         used_field: Dict[str, int] = {}
         points: List[NavPoint] = []
-        prev_gap: Optional[Decimal] = None
         for row in rows:
             value = row.adjusted_nav
             field = "adjusted_nav"
@@ -115,22 +133,15 @@ class DcaService:
                 continue
             used_field[field] = used_field.get(field, 0) + 1
 
-            # 累计净值 = 单位净值 + 历史每份累计分红。两者之差在分红日跳增，
-            # 平时保持恒定，因此「差值的增量」就是当日每份现金分红。
-            # 上游净值只有 4 位小数，需加阈值滤掉舍入噪声。
-            unit = row.unit_nav
-            gap = (
-                row.cumulative_nav - unit
-                if row.cumulative_nav is not None and unit is not None
-                else None
-            )
-            dividend = Decimal("0")
-            if gap is not None and prev_gap is not None and gap > prev_gap + Decimal("0.0001"):
-                dividend = (gap - prev_gap).quantize(Decimal("0.0001"))
-            if gap is not None:
-                prev_gap = gap
+            day = row.trade_date.date()
             points.append(
-                NavPoint(day=row.trade_date.date(), value=value, unit=unit, dividend=dividend)
+                NavPoint(
+                    day=day,
+                    value=value,
+                    unit=row.unit_nav,
+                    dividend=dividends.get(day, Decimal("0")),
+                    split_ratio=splits.get(day, Decimal("1")),
+                )
             )
         if len(used_field) > 1 or "adjusted_nav" not in used_field:
             warnings.append(
@@ -338,6 +349,7 @@ class DcaService:
         segments.append("以上均为历史回测，换区间结论常反转，不构成投资建议")
         note = "。".join(segments) + "。"
 
+        warnings = list(dict.fromkeys(warnings))
         meta = DcaMeta(
             start=query.start.isoformat(),
             end=query.end.isoformat(),

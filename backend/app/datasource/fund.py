@@ -35,6 +35,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import threading
@@ -46,12 +47,15 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import httpx
 
+from app.domain.fund_event import EVENT_DIVIDEND, EVENT_SPLIT, FundEvent
+
 #: 基金代码（6 位数字）
 FUND_CODE_RE = re.compile(r"^\d{6}$")
 
 _CATALOG_URL = "https://fund.eastmoney.com/js/fundcode_search.js"
 _PINGZHONG_URL = "https://fund.eastmoney.com/pingzhongdata/{code}.js"
 _LSJZ_URL = "https://api.fund.eastmoney.com/f10/lsjz"
+_FHSP_URL = "https://fundf10.eastmoney.com/fhsp_{code}.html"
 
 #: 净值日期的时间戳 -> 北京日期所需的偏移
 _BEIJING_OFFSET = timedelta(hours=8)
@@ -128,6 +132,103 @@ class FundNavHistory:
     name: str
     rows: List[Tuple[datetime, Optional[Decimal], Optional[Decimal], Optional[Decimal], Optional[Decimal]]]
     warnings: List[str]
+
+
+@dataclass(frozen=True)
+class FundEventsHistory:
+    """一只基金的分红送配事件（F10 分红送配页解析结果）。
+
+    Attributes:
+        events: 分红 / 份额折算事件，按日期升序；无事件返回空列表。
+        warnings: 页面缺失表格等提示。
+    """
+
+    events: List[FundEvent]
+    warnings: List[str]
+
+
+def _cell_texts(row_html: str) -> List[str]:
+    """把一行 ``<tr>`` 的单元格文本剥标签、还原实体后返回。"""
+    cells = re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", row_html, re.S | re.I)
+    out: List[str] = []
+    for cell in cells:
+        text = re.sub(r"<[^>]+>", "", cell)
+        text = html.unescape(text).replace("\xa0", " ").strip()
+        out.append(text)
+    return out
+
+
+def _parse_fhsp_html(text: str) -> FundEventsHistory:
+    """解析 F10 分红送配页的两张表（现金分红 + 拆分折算）。
+
+    表头区分：含「每10份分红 / 权益登记日」的是分红表，含「拆分折算日 /
+    拆分类型」的是拆分折算表；「暂无...信息」的空表正常跳过。
+
+    Args:
+        text: 页面 HTML。
+
+    Returns:
+        ``FundEventsHistory``。识别不到任何事件表时带 warning（页面改版）。
+    """
+    found: Dict[Tuple[date, str], FundEvent] = {}
+    recognized = 0
+    for table in re.findall(r"<table\b.*?</table>", text, re.S | re.I):
+        rows = [_cell_texts(r) for r in re.findall(r"<tr\b.*?</tr>", table, re.S | re.I)]
+        rows = [r for r in rows if any(r)]
+        if not rows:
+            continue
+        head = "".join(rows[0])
+        if "每10份" in head or "权益登记日" in head:
+            recognized += 1
+            for cells in rows[1:]:
+                joined = " ".join(cells)
+                if "暂无" in joined:
+                    continue
+                dates = [c for c in cells if re.fullmatch(r"\d{4}-\d{2}-\d{2}", c)]
+                # 列顺序: 年份 / 权益登记日 / 除息日 / 每10份分红 / 分红发放日。
+                # 净值在除息日跳水，必须取除息日而不是权益登记日。
+                if not dates:
+                    continue
+                day_text = dates[1] if len(dates) >= 2 else dates[0]
+                amount_match = re.search(r"派现金\s*([0-9]+(?:\.[0-9]+)?)\s*元", joined)
+                if amount_match is None:
+                    continue
+                amount = Decimal(amount_match.group(1))
+                per_share = amount / Decimal("10") if ("每10份" in joined or "每10份" in head) else amount
+                try:
+                    day = date.fromisoformat(day_text)
+                except ValueError:
+                    continue
+                found[(day, EVENT_DIVIDEND)] = FundEvent(
+                    day=day, kind=EVENT_DIVIDEND, value=per_share
+                )
+        elif "拆分折算日" in head or "拆分类型" in head:
+            recognized += 1
+            for cells in rows[1:]:
+                joined = " ".join(cells)
+                if "暂无" in joined:
+                    continue
+                dates = [c for c in cells if re.fullmatch(r"\d{4}-\d{2}-\d{2}", c)]
+                if not dates:
+                    continue
+                ratio_match = re.search(r"1\s*[:：]\s*([0-9]+(?:\.[0-9]+)?)", joined)
+                if ratio_match is None:
+                    continue
+                factor = Decimal(ratio_match.group(1))
+                if factor <= 0:
+                    continue
+                try:
+                    day = date.fromisoformat(dates[0])
+                except ValueError:
+                    continue
+                found[(day, EVENT_SPLIT)] = FundEvent(
+                    day=day, kind=EVENT_SPLIT, value=factor
+                )
+    warnings: List[str] = []
+    if recognized == 0:
+        warnings.append("分红送配页未找到分红/拆分表格（页面结构可能已变化）")
+    events = sorted(found.values(), key=lambda e: (e.day, e.kind))
+    return FundEventsHistory(events=events, warnings=warnings)
 
 
 def parse_js_var(text: str, name: str) -> Any:
@@ -535,6 +636,28 @@ class FundDataProvider:
             top_holdings=top_holdings,
             warnings=warnings,
         )
+
+    def fetch_events(self, code: str) -> FundEventsHistory:
+        """取某只基金的分红与份额折算/拆分事件（F10 分红送配页）。
+
+        该页由服务端渲染两张表：现金分红（权益登记日/除息日/每10份分红）与
+        拆分折算（拆分折算日/拆分类型/拆分折算比例）。相比从净值序列反推，
+        这里能区分「大额分红」与「份额折算」，也不会把拆分后的单位净值波动
+        误判为分红。
+
+        Args:
+            code: 6 位基金代码。
+
+        Returns:
+            ``FundEventsHistory``；无分红/拆分记录返回空 events。
+
+        Raises:
+            FundDataSourceError: 代码非法、上游不可达。
+        """
+        if not FUND_CODE_RE.match(code):
+            raise FundDataSourceError(f"基金代码不合法：{code!r}")
+        text = self._get(_FHSP_URL.format(code=code), referer="https://fundf10.eastmoney.com/")
+        return _parse_fhsp_html(text)
 
     def fetch_nav_history(self, code: str) -> FundNavHistory:
         """取某只基金的**全历史**净值（一次 HTTP，无需翻页）。

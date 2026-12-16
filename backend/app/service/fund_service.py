@@ -59,12 +59,14 @@ from app.dto.fund import (
 )
 from app.errors import DataSourceUnavailableError, NoDataError
 from app.repository.fund_repo import (
+    FundEventRepository,
     FundNavCoverageRepository,
     FundNavRepository,
     FundProfileRepository,
     FundRepository,
     FundSearchHistoryRepository,
 )
+from app.repository.market_cache_repo import MarketCacheRepository
 
 #: 净值口径中文名
 NAV_TYPE_LABEL = {
@@ -79,6 +81,10 @@ MA_WINDOWS = (120, 250)
 NAV_PUBLISH_LAG_DAYS = 4
 #: 基金档案卡缓存时长（小时）：规模、经理、费率按报告期/季度更新，无需每次回源
 PROFILE_TTL_HOURS = 24
+#: 基金分红送配事件缓存时长（小时）：慢变历史事实，30 天内不重复回源
+EVENT_TTL_HOURS = 24 * 30
+#: 事件回源失败后的重试冷却（小时），避免上游故障时每次请求都卡在重试上
+EVENT_FAIL_TTL_HOURS = 2
 #: 基金搜索历史保留条数
 FUND_HISTORY_LIMIT = 10
 SOURCE_NAME = "tiantianfund:pingzhongdata"
@@ -334,6 +340,52 @@ class FundService:
         # fromCache 是请求级状态，绝不能写进缓存（否则第二次永远返回 True）。
         repo.save(code, json.dumps(profile.model_dump(exclude={"fromCache"}), ensure_ascii=False))
         return profile
+
+    # ------------------------------------------------------------ 分红送配事件
+
+    def ensure_events(self, session: Session, code: str) -> List[str]:
+        """确保基金分红/份额折算事件已缓存（F10 分红送配页，TTL 回源）。
+
+        事件长期存 ``fund_events``，``market_cache`` 只作新鲜度标记。
+        回源失败时：本地已有事件则沿用并告警；本地也没有则告警，由调用方
+        退化为「无分红事件」，不能靠净值差值重新猜。
+
+        Args:
+            session: ORM 会话。
+            code: 6 位基金代码。
+
+        Returns:
+            告警列表（空表示新鲜或刷新成功）。
+        """
+        cache = MarketCacheRepository(session)
+        key = f"fund_events:{code}"
+        if cache.get(key, EVENT_TTL_HOURS) is not None:
+            return []
+        fail_key = f"fund_events_fail:{code}"
+        backoff = cache.get(fail_key, EVENT_FAIL_TTL_HOURS)
+        if isinstance(backoff, dict) and backoff.get("warning"):
+            return [str(backoff["warning"])]
+        try:
+            result = self.provider.fetch_events(code)
+        except FundDataSourceError as exc:
+            has_cached = bool(FundEventRepository(session).fetch_all(code))
+            if has_cached:
+                warning = f"基金分红送配数据刷新失败，沿用本地缓存：{exc}"
+            else:
+                warning = (
+                    "基金分红送配数据暂不可用，现金分红方案暂按红利再投资口径计算："
+                    + str(exc)
+                )
+            cache.put(fail_key, {"warning": warning})
+            return [warning]
+        if result.warnings:
+            # 页面改版/解析失败时保留旧事件，不覆盖成空，也不打新鲜标记
+            cache.put(fail_key, {"warning": "；".join(result.warnings)})
+            return list(result.warnings)
+        FundEventRepository(session).replace_all(code, result.events)
+        cache.put(key, {"count": len(result.events)})
+        cache.delete(fail_key)
+        return []
 
     # ------------------------------------------------------------ 净值走势
 

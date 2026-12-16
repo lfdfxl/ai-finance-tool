@@ -53,7 +53,7 @@ _MAX_TABLE_ENTRY = 256 * 1024 ** 2
 BUSINESS_TABLES = (
     "stocks", "daily_metrics", "metrics_coverage", "search_histories",
     "valuation_bands_cache", "funds", "fund_nav", "fund_nav_coverage",
-    "fund_profiles", "fund_search_histories", "finance_indicator_cache",
+    "fund_events", "fund_profiles", "fund_search_histories", "finance_indicator_cache",
     "market_cache", "dividend_events", "price_daily", "index_daily",
     "daily_ohlcv", "sector_catalog", "sector_valuation_daily",
     "vip_ai_calls",

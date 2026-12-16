@@ -8,7 +8,7 @@ from typing import List, Optional, Tuple
 
 from fastapi.testclient import TestClient
 
-from app.datasource.fund import FundCatalogEntry, FundNavHistory, FundProfileRaw
+from app.datasource.fund import FundCatalogEntry, FundEventsHistory, FundNavHistory, FundProfileRaw
 from app.datasource.index import IndexNavRow
 from app.service.dca_service import DcaService
 from app.service.fund_service import FundService
@@ -51,6 +51,9 @@ class FakeFundProvider:
             v = (Decimal("1.0000") + Decimal("0.0003") * i).quantize(Decimal("0.0001"))
             rows.append((day, v, v, v, Decimal("0.0300")))
         return FundNavHistory(name="测试基金", rows=rows, warnings=[])
+
+    def fetch_events(self, code) -> FundEventsHistory:
+        return FundEventsHistory(events=[], warnings=[])
 
     def fetch_profile(self, code) -> FundProfileRaw:
         raise NotImplementedError

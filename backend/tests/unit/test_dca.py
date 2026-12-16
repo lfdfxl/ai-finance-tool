@@ -275,3 +275,58 @@ class TestNewComparisonDimensions:
         assert cash.dividend_cash > 0, "现金分红应单独结算"
         assert cash.final_value != reinvest.final_value, "两种分红口径结果应不同"
         assert reinvest.contributions == cash.contributions == 5
+
+class TestSplitAndEventDividend:
+    """份额折算/分拆与事件分红的现金分红口径。"""
+
+    def _plan(self, **kw) -> DcaPlan:
+        base = dict(
+            id="p", label="每日定额", frequency="DAILY", strategy="FIXED",
+            base_amount=Decimal("1000"),
+        )
+        base.update(kw)
+        return DcaPlan(**base)
+
+    def test_cash_dividend_applies_split_ratio(self) -> None:
+        """折算日持仓份额按比例放大，当期买入按折算后净值成交。"""
+        days = _weekdays(date(2024, 1, 1), 5)
+        nav = [
+            # 起始日的 0.01 分红只用于开启现金口径（当日份额为 0）
+            NavPoint(day=days[0], value=Decimal("1.0"), unit=Decimal("1.0"),
+                     dividend=Decimal("0.01")),
+            NavPoint(day=days[1], value=Decimal("1.0"), unit=Decimal("1.0")),
+            NavPoint(day=days[2], value=Decimal("1.0"), unit=Decimal("0.5"),
+                     split_ratio=Decimal("2")),
+            NavPoint(day=days[3], value=Decimal("1.0"), unit=Decimal("0.5")),
+            NavPoint(day=days[4], value=Decimal("1.0"), unit=Decimal("0.5")),
+        ]
+        cash = run_plan(
+            self._plan(dividend_mode="CASH"), nav, [], days[0], days[-1]
+        )
+        assert cash.invested == Decimal("4000.00")
+        # d1 买 1000 份；d2 折算后 2000 份 + 当日买入 2000 份；d3/d4 各 +2000
+        # 合计 8000 份 × 0.5 = 4000；不调份额会算成 3500
+        assert cash.final_value == Decimal("4000.00")
+        assert cash.dividend_cash == Decimal("0.00")
+        assert any("份额折算" in w for w in cash.warnings)
+
+    def test_reinvest_unaffected_by_split_ratio(self) -> None:
+        """复权口径已含折算，split_ratio 不应被重复应用。"""
+        days = _weekdays(date(2024, 1, 1), 5)
+        nav = [
+            NavPoint(day=days[0], value=Decimal("1.0"), unit=Decimal("1.0")),
+            NavPoint(day=days[1], value=Decimal("1.0"), unit=Decimal("1.0")),
+            NavPoint(day=days[2], value=Decimal("1.0"), unit=Decimal("0.5"),
+                     split_ratio=Decimal("2")),
+            NavPoint(day=days[3], value=Decimal("1.0"), unit=Decimal("0.5")),
+            NavPoint(day=days[4], value=Decimal("1.0"), unit=Decimal("0.5")),
+        ]
+        r = run_plan(self._plan(), nav, [], days[0], days[-1])
+        assert r.final_value == Decimal("4000.00")
+
+    def test_cash_without_dividend_says_no_record_in_range(self) -> None:
+        days = _weekdays(date(2024, 1, 1), 5)
+        nav = [NavPoint(day=d, value=Decimal("1.0"), unit=Decimal("1.0")) for d in days]
+        r = run_plan(self._plan(dividend_mode="CASH"), nav, [], days[0], days[-1])
+        assert any("无现金分红记录" in w for w in r.warnings)
+
