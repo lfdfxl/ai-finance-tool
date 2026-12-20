@@ -39,6 +39,10 @@ import { initDividendView, showDividendView } from "./dividend.js";
 import { initMarketView, showMarketView } from "./market/view.js";
 import { log, logError } from "./logger.js";
 import { initAccessView } from "./access-view.js";
+import {
+  readTheme, writeTheme, applyThemeToDocument,
+  themeButtonLabel, nextTheme
+} from "./theme.js";
 
 (function () {
   "use strict";
@@ -825,8 +829,16 @@ import { initAccessView } from "./access-view.js";
    */
   function initChart() {
     state.chart = echarts.init(el("chart"), null, { renderer: "canvas" });
+    /* 拖动窗口时 resize 会高频触发；120ms 尾部节流避免低配设备连续重排。
+       图表实例可能尚未就绪，回调里再判一次空。 */
+    var resizeTimer = null;
     window.addEventListener("resize", function () {
-      if (state.chart) state.chart.resize();
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        resizeTimer = null;
+        if (state.chart) state.chart.resize();
+        renderRailGauge();
+      }, 120);
     });
   }
 
@@ -1043,6 +1055,133 @@ import { initAccessView } from "./access-view.js";
     var option = buildChartOption(payload, state.activeMetric);
     state.chart.setOption(option, { notMerge: !smooth });
     renderChartOverlay(chartState);
+    renderSymbolOverview(payload);
+    renderRailGauge();
+  }
+
+  /* -------------------------------------------------------- 主题 / 概览 */
+
+  /** 当前主题（默认浅色，由 init 时从 localStorage 恢复）。 @type {import("./theme.js").Theme} */
+  var currentTheme = "light";
+
+  /**
+   * 应用主题并同步按钮文案；canvas 图表需要重绘，由调用方决定是否重绘。
+   * @param {import("./theme.js").Theme} theme
+   * @returns {void}
+   */
+  function setTheme(theme) {
+    currentTheme = theme;
+    applyThemeToDocument(document, theme);
+    writeTheme(window.localStorage, theme);
+    var btn = el("themeToggle");
+    if (btn) btn.textContent = themeButtonLabel(theme);
+  }
+
+  /**
+   * 绑定主题按钮。样式由 CSS 变量负责，图表用 notMerge 重建以刷新 canvas 配色。
+   * @returns {void}
+   */
+  function bindTheme() {
+    setTheme(readTheme(window.localStorage));
+    var btn = el("themeToggle");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      setTheme(nextTheme(currentTheme));
+      if (state.payload) renderChart(state.payload, false);
+      log("info", "theme.changed", { theme: currentTheme });
+    });
+  }
+
+  /** 安全取数：空值一律显示占位符，不显示 0。 */
+  function textOrDash(value) {
+    return value === null || value === undefined || value === "" ? "—" : String(value);
+  }
+
+  /**
+   * 标的头 + KPI：从已有 payload 取数，不新增接口请求。
+   * @param {import("./chart/types.js").ChartPayload} payload
+   * @returns {void}
+   */
+  function renderSymbolOverview(payload) {
+    var meta = payload.meta || /** @type {any} */ ({});
+    var stock = payload.stock || /** @type {any} */ ({});
+    var points = payload.points || [];
+    var last = points.length ? points[points.length - 1] : null;
+    var bands = payload.bands || /** @type {any} */ ({});
+    var pe = bands.pe || {};
+    var pb = bands.pb || {};
+    var price = bands.price || {};
+
+    function set(id, value) {
+      var node = el(id);
+      if (node) node.textContent = value;
+    }
+    set("symName", textOrDash(stock.name));
+    set("symCode", (textOrDash(stock.market) + " / " + textOrDash(stock.code)).replace(/^— \/ —$/, "未选择标的"));
+    set("symPrice", last ? textOrDash(last.price) : "—");
+    set("symAdjust", textOrDash(meta.adjustLabel));
+    set("symSource", String(meta.isSample ? "示例数据" : textOrDash(meta.source)));
+    set("symRange", points.length ? (points[0].date + " ~ " + last.date) : "—");
+    set("kpiPrice", last ? textOrDash(last.price) : "—");
+    set("kpiPriceSub", textOrDash(meta.adjustLabel));
+    set("kpiPE", last ? textOrDash(last.pe) : "—");
+    set("kpiPESub", "分位区间 " + textOrDash(pe.low) + " ~ " + textOrDash(pe.high));
+    set("kpiPB", last ? textOrDash(last.pb) : "—");
+    set("kpiPBSub", "分位区间 " + textOrDash(pb.low) + " ~ " + textOrDash(pb.high));
+    set("kpiZone", textOrDash(price.high) + " / " + textOrDash(price.avg) + " / " + textOrDash(price.low));
+    set("railAdjust", textOrDash(meta.adjustLabel));
+  }
+
+  /**
+   * 右侧估值标尺：用当前激活指标的三线画位置条，纯 SVG，无动画。
+   * @returns {void}
+   */
+  function renderRailGauge() {
+    var svg = document.getElementById("railGauge");
+    if (!svg || !state.payload) return;
+    var band = (state.payload.bands || {})[state.activeMetric.toLowerCase()];
+    var points = state.payload.points || [];
+    if (!band || !band.high || !band.avg || !band.low || !points.length) {
+      svg.innerHTML = "";
+      return;
+    }
+    var last = points[points.length - 1];
+    var raw = last ? last[state.activeMetric.toLowerCase()] : null;
+    if (raw === null || raw === undefined || raw === "") {
+      svg.innerHTML = "";
+      return;
+    }
+    var style = getComputedStyle(document.documentElement);
+    function color(name) { return style.getPropertyValue(name).trim(); }
+    var high = Number(band.high), mid = Number(band.avg), low = Number(band.low), cur = Number(raw);
+    if (![high, mid, low, cur].every(function (n) { return isFinite(n); })) return;
+    var ratio = high === low ? 0.5 : Math.max(0, Math.min(1, (cur - low) / (high - low)));
+    var x0 = 24, x1 = 250, yTop = 20, yBot = 146;
+    function y(r) { return yBot - (yBot - yTop) * r; }
+    var NS = "http://www.w3.org/2000/svg";
+    function mk(tag, attrs, text) {
+      var n = document.createElementNS(NS, tag);
+      for (var k in attrs) n.setAttribute(k, attrs[k]);
+      if (text !== undefined) n.textContent = text;
+      return n;
+    }
+    svg.innerHTML = "";
+    svg.appendChild(mk("line", { x1: x0, x2: x0, y1: yTop, y2: yBot, stroke: color("--border") }));
+    [[0.9, "--c-high", "高估 " + band.high], [0.55, "--c-avg", "中位 " + band.avg],
+     [0.18, "--c-low", "低估 " + band.low]].forEach(function (b) {
+      var yy = y(b[0]);
+      svg.appendChild(mk("line", { x1: x0, x2: x1, y1: yy, y2: yy, stroke: color(b[1]), "stroke-dasharray": "4 4" }));
+      svg.appendChild(mk("text", { x: x1 + 4, y: yy + 3, fill: color("--text-2"), "font-size": 9 }, b[2]));
+    });
+    svg.appendChild(mk("rect", { x: x0, y: yTop, width: 8, height: yBot - yTop, fill: color("--border"), rx: 1 }));
+    var ry = y(ratio), accent = color("--primary");
+    svg.appendChild(mk("rect", { x: x0, y: ry, width: 8, height: yBot - ry, fill: accent, rx: 1 }));
+    svg.appendChild(mk("polygon", {
+      points: (x0 + 12) + "," + ry + " " + (x0 + 22) + "," + (ry - 5) + " " + (x0 + 22) + "," + (ry + 5),
+      fill: accent
+    }));
+    svg.appendChild(mk("text", { x: x0 + 27, y: ry + 4, fill: color("--text"), "font-size": 10.5 },
+      "当前 " + raw));
   }
 
   /**
@@ -1286,6 +1425,7 @@ import { initAccessView } from "./access-view.js";
     });
 
     initChart();
+    bindTheme();
     bindSearch();
     bindTimeControls();
     bindMetricButtons();

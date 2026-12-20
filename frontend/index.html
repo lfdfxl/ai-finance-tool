@@ -23,7 +23,7 @@
       root.setAttribute("data-device", mobile ? "mobile" : "desktop");
     })();
   </script>
-  <link rel="stylesheet" href="/assets/app.css?v=20261128b" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261220a" />
 </head>
 <body>
   <!-- ===================================================================
@@ -54,6 +54,7 @@
       <!-- AI 助手：仅 VIP 账号可用。未登录点击即出现 VIP 登录框；
            配额与模型范围由服务端判定，前端只负责展示与发起请求。 -->
       <div class="topbar-actions">
+        <button class="theme-toggle" id="themeToggle" type="button" aria-label="切换浅色/深色主题" title="切换浅色 / 深色">◐ 切换深色</button>
         <button class="chip ai-entry" id="aiAssistantBtn" type="button" title="AI 应用仅对 VIP 开放">
           AI 助手 <span class="ai-entry-tag">VIP</span>
         </button>
@@ -230,6 +231,23 @@
 
         <!-- 提示条 -->
         <div id="alertBar" class="alert" hidden></div>
+
+        <!-- 标的头 + KPI：由 app.js 在 renderChart 时填充，未选股票时展示占位 -->
+        <section class="symbol-head" id="symbolHead" aria-label="标的概览">
+          <div><span class="sym-name" id="symName">—</span><span class="sym-code" id="symCode">未选择标的</span></div>
+          <div><span class="sym-price num" id="symPrice">—</span><span class="sym-chg" id="symChg"></span></div>
+          <div class="head-meta">
+            <span>数据源<b id="symSource">—</b></span>
+            <span>口径<b id="symAdjust">前复权</b></span>
+            <span>区间<b id="symRange">—</b></span>
+          </div>
+        </section>
+        <section class="kpi-row" id="kpiRow" aria-label="关键指标">
+          <div class="kpi"><div class="k">最新价</div><div class="v" id="kpiPrice">—</div><div class="s" id="kpiPriceSub">前复权</div></div>
+          <div class="kpi"><div class="k">PE · TTM</div><div class="v" id="kpiPE">—</div><div class="s" id="kpiPESub">—</div></div>
+          <div class="kpi"><div class="k">PB · MRQ</div><div class="v" id="kpiPB">—</div><div class="s" id="kpiPBSub">—</div></div>
+          <div class="kpi"><div class="k">估值区间</div><div class="v" id="kpiZone">—</div><div class="s" id="kpiZoneSub">P80 / 中位 / P20</div></div>
+        </section>
 
         <!-- 图表区 -->
         <section class="chart-panel card">
@@ -894,6 +912,24 @@
           </section>
         </section>
       </main>
+
+      <!-- 右侧详情轨：估值标尺 / 口径 / 数据来源；与方案二草图一致 -->
+      <aside class="rail" id="detailRail" aria-label="详情面板">
+        <h3>估值位置</h3>
+        <div class="rail-card">
+          <svg class="rail-gauge" id="railGauge" viewBox="0 0 270 180" role="img" aria-label="估值位置标尺"></svg>
+          <p class="rail-note">位置由当前值与 P20 / 中位 / P80 计算，不按图上比例目测。</p>
+        </div>
+        <h3>口径</h3>
+        <div class="rail-card">
+          <div class="kv"><span>股价</span><b id="railAdjust">前复权</b></div>
+          <div class="kv"><span>PE</span><b>TTM</b></div>
+          <div class="kv"><span>PB</span><b>MRQ</b></div>
+          <div class="kv"><span>三线</span><b>P80 / 中位 / P20</b></div>
+        </div>
+        <h3>数据来源</h3>
+        <p class="rail-note">东方财富 / 天天基金，日频更新。演示与实盘均按服务端口径计算，前端不自行拟合。</p>
+      </aside>
     </div>
   </div>
 

@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方案一 · 白底指令台 Terminal Deck（纯白浅色 / 深灰主题）</title>
+<style>
+:root{
+  --bg:#FFFFFF; --surface:#FFFFFF; --surface-2:#F7F7F7; --line:#E6E6E6; --line-2:#EFEFEF;
+  --txt:#111111; --txt-2:#5C5C5C; --dim:#8C8C8C;
+  --amber:#8A5A00; --active:#F2F2F2;
+  --price:#1D4ED8; --pe:#B45309; --pb:#7C3AED;
+  --up:#C02626; --down:#0F7A3D;
+  --mono:"Cascadia Mono","JetBrains Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+html[data-theme="dark"]{
+  --bg:#0F1115; --surface:#16191F; --surface-2:#12151A; --line:#262B33; --line-2:#1D2229;
+  --txt:#F2F2F2; --txt-2:#A6A6A6; --dim:#737373;
+  --amber:#F5B731; --active:#20252D;
+  --price:#5B9BFF; --pe:#F0A94A; --pb:#B18CFF;
+  --up:#F0565B; --down:#2ECC71;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:var(--sans);font-size:13.5px;line-height:1.5;overflow-x:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input{font:inherit;color:inherit}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.up{color:var(--up)} .down{color:var(--down)}
+
+.term{display:flex;flex-direction:column;height:100vh;min-height:660px;overflow:hidden}
+
+/* 顶栏 34px */
+.topbar{height:34px;flex:none;display:flex;align-items:center;gap:18px;padding:0 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:11.5px;letter-spacing:.08em}
+.brand{color:var(--amber);font-weight:600}
+.topnav{display:flex;gap:2px;height:100%;align-items:stretch}
+.topnav button{padding:0 14px;color:var(--txt-2)}
+.topnav button:hover{color:var(--txt)}
+.topnav button.on{color:var(--txt);box-shadow:inset 0 -2px 0 var(--amber);background:var(--surface-2)}
+.topstat{margin-left:auto;display:flex;gap:16px;color:var(--dim)}
+.topstat b{color:var(--txt-2);font-weight:500}
+
+/* 功能键条 */
+.fkeys{flex:none;display:flex;align-items:stretch;border-bottom:1px solid var(--line);background:var(--surface-2);overflow-x:auto}
+.fkeys::-webkit-scrollbar{display:none}
+.fkey{flex:none;display:flex;align-items:center;gap:7px;padding:8px 15px;border-right:1px solid var(--line-2);color:var(--txt-2);font-size:12.5px;white-space:nowrap}
+.fkey:hover{color:var(--txt);background:var(--active)}
+.fkey.on{color:var(--txt);background:var(--active);box-shadow:inset 0 -2px 0 var(--amber)}
+.fkey kbd{font-family:var(--mono);font-size:10px;color:var(--amber);border:1px solid var(--line);border-radius:2px;padding:0 4px;background:var(--bg)}
+
+/* 报价头 */
+.quote{flex:none;display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line)}
+.q-id{display:flex;align-items:baseline;gap:10px}
+.q-id b{font-size:17px;font-weight:600}
+.q-id span{font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+.q-id i{font-style:normal;font-size:11px;color:var(--amber);border:1px solid #3D2F12;background:#1D1608;padding:0 6px;border-radius:2px}
+.q-px{display:flex;align-items:baseline;gap:10px}
+.q-px b{font-family:var(--mono);font-size:27px;font-weight:600;line-height:1;letter-spacing:-.01em}
+.q-px span{font-family:var(--mono);font-size:12.5px}
+.q-chips{display:flex;gap:0;margin-left:auto;flex-wrap:wrap}
+.q-chip{padding:0 14px;border-left:1px solid var(--line-2);line-height:1.25}
+.q-chip small{display:block;font-size:10.5px;color:var(--dim);letter-spacing:.04em}
+.q-chip b{font-family:var(--mono);font-size:14px;font-weight:600}
+.q-chip em{font-style:normal;font-family:var(--mono);font-size:11px;color:var(--txt-2);margin-left:4px}
+
+/* 主区：图 + 右侧标尺 */
+.deck{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 268px}
+.pane{min-width:0;min-height:0;display:flex;flex-direction:column;padding:10px 12px 8px 16px}
+.pane-bar{flex:none;display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px}
+.seg{display:flex;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.seg button{padding:4px 13px;font-size:12.5px;color:var(--txt-2);border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button:hover{color:var(--txt);background:var(--active)}
+.seg button.on{color:#0B0F16;background:var(--mc);font-weight:600}
+.pane-bar .lbl{font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.1em}
+.pane-bar .sp{flex:1}
+.pane-bar .ref{font-family:var(--mono);font-size:11px;color:var(--dim)}
+.plot{flex:1;min-height:220px;position:relative;border:1px solid var(--line-2);border-radius:3px;background:var(--surface-2)}
+.plot svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.plot text{font-family:var(--mono);font-size:10.5px;fill:var(--dim)}
+.plot .gl{stroke:#16212E;stroke-width:1}
+.plot .ax{stroke:var(--line);stroke-width:1}
+.plot .ln{fill:none;stroke:var(--mc);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.plot .ar{fill:var(--mc);opacity:.08;stroke:none}
+.plot .vl{fill:none;stroke-width:1;stroke-dasharray:4 5}
+.plot .tag{font-family:var(--mono);font-size:11.5px;font-weight:600;fill:var(--bg)}
+.plot .cur{font-family:var(--mono);font-size:11.5px;font-weight:600;fill:var(--txt)}
+
+/* 右侧 */
+.rail{border-left:1px solid var(--line);background:var(--surface-2);display:flex;flex-direction:column;min-height:0;overflow-y:auto}
+.rail-h{flex:none;padding:9px 14px 7px;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--dim);border-bottom:1px solid var(--line-2)}
+.gauge{padding:14px 16px 10px}
+.gauge-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
+.gauge-head b{font-family:var(--mono);font-size:12px;letter-spacing:.05em;color:var(--txt-2)}
+.gauge-head span{font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.gauge-body{position:relative;height:172px}
+.gauge-body svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.gauge-body text{font-family:var(--mono);font-size:10px;fill:var(--dim)}
+.g-num{position:absolute;right:0;top:0;text-align:right}
+.g-num b{display:block;font-family:var(--mono);font-size:24px;line-height:1.1}
+.g-num span{font-family:var(--mono);font-size:11px;color:var(--txt-2)}
+.pairs{border-top:1px solid var(--line-2)}
+.pair{display:flex;align-items:baseline;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line-2)}
+.pair .k{color:var(--txt-2);font-size:12px;flex:none;width:92px}
+.pair .v{font-family:var(--mono);font-size:12.5px;margin-left:auto}
+.pair .v.dim2{color:var(--dim)}
+.note{padding:10px 14px 14px;font-size:11.5px;color:var(--dim);line-height:1.7}
+
+/* 底部命令坞 */
+.dock{flex:none;border-top:1px solid var(--line);background:var(--surface);padding:8px 16px}
+.dock-in{display:flex;align-items:center;gap:10px;max-width:980px;margin:0 auto}
+.dock-in .prompt{color:var(--amber);font-family:var(--mono);font-weight:700}
+.dock-in input{flex:1;border:0;outline:0;background:transparent;font-family:var(--mono);font-size:13.5px;color:var(--txt)}
+.dock-in input::placeholder{color:var(--dim)}
+.dock-in .hint{flex:none;font-family:var(--mono);font-size:11px;color:var(--dim)}
+.dock-in .hint kbd{font-family:var(--mono);border:1px solid var(--line);border-radius:2px;padding:0 4px;color:var(--txt-2);margin:0 2px}
+.suggest{max-width:980px;margin:6px auto 0;display:flex;gap:6px;flex-wrap:wrap}
+.sg{font-family:var(--mono);font-size:11px;color:var(--txt-2);border:1px solid var(--line);border-radius:2px;padding:2px 8px;background:var(--surface-2);cursor:pointer}
+.sg:hover{color:var(--txt);border-color:var(--line)}
+.sg b{color:var(--amber);font-weight:500}
+
+/* 状态栏 */
+.status{flex:none;height:26px;display:flex;align-items:center;gap:18px;padding:0 14px;border-top:1px solid var(--line);font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.03em;white-space:nowrap;overflow-x:auto}
+.status b{color:var(--txt-2);font-weight:500}
+.status .st-amber{color:var(--amber)}
+.status .end{margin-left:auto}
+
+/* 命令面板 */
+.backdrop{position:fixed;inset:0;background:rgba(5,8,12,.62);display:none;z-index:20}
+.backdrop.open{display:block}
+.palette{position:fixed;left:50%;top:15vh;transform:translateX(-50%);width:min(640px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 24px 64px rgba(0,0,0,.55);z-index:21;overflow:hidden;display:none}
+.palette.open{display:block}
+.pal-input{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line)}
+.pal-input .prompt{color:var(--amber);font-family:var(--mono);font-size:15px;font-weight:700}
+.pal-input input{flex:1;background:transparent;border:0;outline:0;font-family:var(--mono);font-size:14.5px;color:var(--txt)}
+.pal-input input::placeholder{color:var(--dim)}
+.pal-input .esc{font-family:var(--mono);font-size:10.5px;color:var(--dim);border:1px solid var(--line);border-radius:2px;padding:1px 6px}
+.pal-list{padding:6px;max-height:56vh;overflow-y:auto}
+.pal-sec{padding:8px 10px 4px;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--dim)}
+.pal-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:3px;cursor:pointer}
+.pal-row:hover,.pal-row.sel{background:var(--active)}
+.pal-row .k{font-family:var(--mono);font-size:11px;color:var(--amber);min-width:24px}
+.pal-row .nm{font-size:13.5px}
+.pal-row .cd{font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+.pal-row .ft{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--dim)}
+.pal-foot{display:flex;gap:16px;padding:8px 16px;border-top:1px solid var(--line);font-family:var(--mono);font-size:10.5px;color:var(--dim);flex-wrap:wrap}
+.pal-foot kbd{font-family:var(--mono);border:1px solid var(--line);border-radius:2px;padding:0 4px;color:var(--txt-2)}
+
+/* 说明 & 移动示意 */
+.below{max-width:1200px;margin:0 auto;padding:40px 20px 64px;border-top:1px solid var(--line)}
+.below-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:24px}
+.below-head h2{font-size:19px;margin:0;font-weight:600}
+.below-head span{font-family:var(--mono);font-size:11px;color:var(--dim);letter-spacing:.08em}
+.below-grid{display:flex;gap:52px;flex-wrap:wrap;align-items:flex-start}
+.m-phone{width:288px;flex:none;background:#1A1A1A;border-radius:34px;padding:9px;box-shadow:0 18px 40px rgba(0,0,0,.4)}
+.m-screen{height:588px;background:var(--bg);border-radius:26px;overflow:hidden;display:flex;flex-direction:column}
+.m-sbar{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9.5px;color:var(--txt-2);padding:9px 16px 2px}
+.m-top{display:flex;justify-content:space-between;align-items:center;padding:2px 14px 8px;border-bottom:1px solid var(--line)}
+.m-top b{font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:.08em}
+.m-top span{font-family:var(--mono);font-size:10px;color:var(--dim)}
+.m-keys{display:flex;gap:0;overflow-x:auto;border-bottom:1px solid var(--line);background:var(--surface-2)}
+.m-keys::-webkit-scrollbar{display:none}
+.m-keys span{flex:none;padding:7px 11px;font-size:11.5px;color:var(--txt-2);border-right:1px solid var(--line-2)}
+.m-keys span.on{color:var(--txt);box-shadow:inset 0 -2px 0 var(--amber)}
+.m-quote{padding:10px 14px 8px;border-bottom:1px solid var(--line)}
+.m-quote .id{font-size:14.5px;font-weight:600}
+.m-quote .id i{font-style:normal;font-family:var(--mono);font-size:10px;color:var(--dim);font-weight:400;margin-left:6px}
+.m-quote .px{display:flex;align-items:baseline;gap:8px;margin-top:2px}
+.m-quote .px b{font-family:var(--mono);font-size:24px;font-weight:600}
+.m-quote .px span{font-family:var(--mono);font-size:11px}
+.m-quote .sub{display:flex;gap:12px;margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--txt-2);flex-wrap:wrap}
+.m-quote .sub em{font-style:normal;color:var(--dim)}
+.m-plot{height:150px;padding:8px 10px 0;border-bottom:1px solid var(--line);background:var(--surface-2)}
+.m-plot svg{width:100%;height:100%;display:block}
+.m-kv{display:grid;grid-template-columns:1fr 1fr;margin:0 14px;border-bottom:1px solid var(--line)}
+.m-kv div{padding:8px 0;border-bottom:1px solid var(--line-2)}
+.m-kv div:nth-child(odd){padding-right:10px}
+.m-kv small{display:block;font-size:10px;color:var(--dim)}
+.m-kv b{font-family:var(--mono);font-size:13px;font-weight:600}
+.m-kv em{font-style:normal;font-family:var(--mono);font-size:10px;color:var(--txt-2);margin-left:4px}
+.m-dock{margin:auto 12px 12px;border:1px solid var(--line);border-radius:4px;background:var(--surface);padding:9px 11px;display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;color:var(--dim)}
+.m-dock b{color:var(--amber)}
+.below-notes{max-width:560px;color:var(--txt-2);font-size:13.5px;line-height:1.85}
+.below-notes h3{font-size:16.5px;color:var(--txt);margin:0 0 10px}
+.below-notes ul{margin:0 0 18px;padding-left:18px}
+.below-notes li{margin-bottom:6px}
+.below-notes li b{color:var(--txt)}
+.demo-tip{max-width:1200px;margin:0 auto;font-family:var(--mono);font-size:11px;color:var(--dim);padding:8px 20px 0}
+
+@media (max-width:900px){
+  .term{height:auto;min-height:0;overflow:visible}
+  .deck{grid-template-columns:1fr}
+  .rail{border-left:0;border-top:1px solid var(--line)}
+  .plot{height:280px}
+  .q-chips{margin-left:0;width:100%;border-top:1px solid var(--line-2);padding-top:8px}
+  .topstat{display:none}
+  .status .end{display:none}
+}
+</style>
+</head>
+<body>
+
+<div class="term">
+  <header class="topbar">
+    <span class="brand">AFFIN://TERM</span>
+    <nav class="topnav" aria-label="模块">
+      <button class="on">股票</button>
+      <button>基金</button>
+      <button>大盘</button>
+    </nav>
+    <div class="topstat"><span>行情 <b>日频</b></span><span>口径 <b>Decimal</b></span><span>演示数据 <b>非真实行情</b></span><button id="themeBtn" type="button" aria-label="切换主题" style="border:1px solid var(--amber);border-radius:2px;padding:3px 12px;color:var(--amber);background:var(--surface);cursor:pointer;font-size:11.5px;font-weight:600;letter-spacing:.02em">◐ 切换深色</button></div>
+  </header>
+
+  <nav class="fkeys" id="fkeys" aria-label="功能键">
+    <button class="fkey" data-v="仪表盘"><kbd>F1</kbd>仪表盘</button>
+    <button class="fkey on" data-v="估值分析"><kbd>F2</kbd>估值分析</button>
+    <button class="fkey" data-v="财务速览"><kbd>F3</kbd>财务速览</button>
+    <button class="fkey" data-v="分红记录"><kbd>F4</kbd>分红记录</button>
+    <button class="fkey" data-v="同业对照"><kbd>F5</kbd>同业对照</button>
+    <button class="fkey" data-v="基金视图"><kbd>F6</kbd>基金</button>
+    <button class="fkey" data-v="大盘板块"><kbd>F7</kbd>大盘</button>
+    <button class="fkey" data-v="自选"><kbd>F8</kbd>自选</button>
+  </nav>
+
+  <section class="quote">
+    <div class="q-id">
+      <b>贵州茅台</b>
+      <span>600519.SH</span>
+      <i>白酒</i>
+    </div>
+    <div class="q-px">
+      <b class="up">1,482.60</b>
+      <span class="up">▲ +18.20　+1.24%</span>
+    </div>
+    <div class="q-chips">
+      <div class="q-chip"><small>PE(TTM)</small><b>21.4×</b><em>分位78%</em></div>
+      <div class="q-chip"><small>PB(MRQ)</small><b>7.82×</b><em>分位64%</em></div>
+      <div class="q-chip"><small>最大回撤</small><b class="down">−27.3%</b><em>2024-09</em></div>
+      <div class="q-chip"><small>振幅</small><b>3.1%</b><em>当日</em></div>
+      <div class="q-chip"><small>总市值</small><b>1.86万亿</b></div>
+    </div>
+  </section>
+
+  <main class="deck">
+    <div class="pane">
+      <div class="pane-bar">
+        <span class="lbl">视图 F2 · 估值分析</span>
+        <div class="seg" id="metrics">
+          <button data-metric="PRICE" style="--mc:var(--price)">股价</button>
+          <button data-metric="PE" class="on" style="--mc:var(--pe)">市盈率</button>
+          <button data-metric="PB" style="--mc:var(--pb)">市净率</button>
+        </div>
+        <span class="sp"></span>
+        <div class="seg" id="ranges">
+          <button data-r="1" style="--mc:var(--amber)">1年</button>
+          <button data-r="3" class="on" style="--mc:var(--amber)">3年</button>
+          <button data-r="5" style="--mc:var(--amber)">5年</button>
+        </div>
+        <span class="ref">前复权 · 日频</span>
+      </div>
+      <div class="plot">
+        <svg id="plot" preserveAspectRatio="xMidYMid meet" role="img" aria-label="走势示意图"></svg>
+      </div>
+    </div>
+
+    <aside class="rail">
+      <div class="rail-h">估值标尺 · <span id="gaugeName">PE(TTM)</span></div>
+      <div class="gauge">
+        <div class="gauge-head">
+          <b>高估 ←  位置  → 低估</b>
+          <span>近三年</span>
+        </div>
+        <div class="gauge-body">
+          <div class="g-num"><b id="gNum">21.4×</b><span id="gPct">分位 78%</span></div>
+          <svg id="gauge" viewBox="0 0 220 172" role="img" aria-label="估值分位标尺"></svg>
+        </div>
+      </div>
+      <div class="pairs">
+        <div class="pair"><span class="k">高估线 P80</span><span class="v up" id="pHigh">23.8×</span></div>
+        <div class="pair"><span class="k">中位线 P50</span><span class="v dim2" id="pMid">19.2×</span></div>
+        <div class="pair"><span class="k">低估线 P20</span><span class="v down" id="pLow">15.1×</span></div>
+        <div class="pair"><span class="k">区间最大回撤</span><span class="v down">−27.3%</span></div>
+        <div class="pair"><span class="k">距高估线</span><span class="v" id="pGap">−10.1%</span></div>
+      </div>
+      <p class="note">估值带按 P20 / P50 / P80 分位计算，做去极值（IQR）处理；非正 PE 视为缺失。数据为演示。</p>
+    </aside>
+  </main>
+
+  <footer class="dock">
+    <div class="dock-in">
+      <span class="prompt">❯</span>
+      <input id="dockInput" placeholder="输入代码、名称或功能，如 600519 / 财报 / 自选…" aria-label="命令输入">
+      <span class="hint"><kbd>/</kbd>命令 <kbd>Esc</kbd>关闭</span>
+    </div>
+    <div class="suggest" id="suggest">
+      <span class="sg"><b>↹</b> 最近 贵州茅台</span>
+      <span class="sg"><b>↹</b> 最近 宁德时代</span>
+      <span class="sg"><b>⌘</b> 切换指标 PE → PB</span>
+      <span class="sg"><b>⌘</b> 财务速览</span>
+      <span class="sg"><b>⌘</b> 重新取数</span>
+      <span class="sg"><b>⌘</b> 打开 AI 助手</span>
+    </div>
+  </footer>
+
+  <div class="status">
+    <span><b>F1–F8</b> 功能键切视图</span>
+    <span><b>1 / 3 / 5</b> 区间</span>
+    <span><b>P / E / B</b> 指标</span>
+    <span><b>/</b> 命令面板</span>
+    <span class="end"><span class="st-amber">●</span> 口径：前复权 ｜ 缓存命中 ｜ 演示数据</span>
+  </div>
+</div>
+
+<div class="demo-tip">⇢ 点击底部命令坞或按 / 可打开命令面板；点击功能键 / 指标 / 区间均可切换示意状态。</div>
+
+<!-- 命令面板 -->
+<div class="backdrop" id="backdrop"></div>
+<div class="palette" id="palette" role="dialog" aria-label="命令面板">
+  <div class="pal-input">
+    <span class="prompt">❯</span>
+    <input id="palInput" placeholder="输入代码、名称或功能…">
+    <span class="esc">ESC</span>
+  </div>
+  <div class="pal-list" id="palList"></div>
+  <div class="pal-foot">
+    <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+    <span><kbd>Enter</kbd> 确认</span>
+    <span><kbd>ESC</kbd> 关闭</span>
+    <span>支持代码 / 拼音 / 功能名</span>
+  </div>
+</div>
+
+<!-- 移动示意 + 说明 -->
+<section class="below">
+  <div class="below-head">
+    <h2>移动端示意 · 单手命令坞</h2>
+    <span>390 × 844 ｜ 功能键横向滑动 ｜ 信息按"报价 → 图 → 数字"降序</span>
+  </div>
+  <div class="below-grid">
+    <div class="m-phone">
+      <div class="m-screen">
+        <div class="m-sbar"><span>9:41</span><span>▮▮▮</span></div>
+        <div class="m-top"><b>AFFIN://TERM</b><span>股票 ▾</span></div>
+        <div class="m-keys">
+          <span>F1</span><span class="on">F2 估值</span><span>F3 财报</span><span>F4 分红</span><span>F5 同业</span>
+        </div>
+        <div class="m-quote">
+          <div class="id">贵州茅台<i>600519.SH</i></div>
+          <div class="px"><b class="up">1,482.60</b><span class="up">▲ +1.24%</span></div>
+          <div class="sub"><span>PE <b>21.4×</b></span><span>PB <b>7.82×</b></span><span>回撤 <b class="down">−27.3%</b></span></div>
+        </div>
+        <div class="m-plot">
+          <svg viewBox="0 0 280 134" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+            <line x1="6" y1="22" x2="274" y2="22" stroke="var(--up)" stroke-width="1" stroke-dasharray="4 4" opacity=".8"/>
+            <line x1="6" y1="52" x2="274" y2="52" stroke="var(--dim)" stroke-width="1" stroke-dasharray="4 4"/>
+            <line x1="6" y1="84" x2="274" y2="84" stroke="var(--down)" stroke-width="1" stroke-dasharray="4 4" opacity=".8"/>
+            <line x1="6" y1="122" x2="274" y2="122" stroke="var(--line)" stroke-width="1"/>
+            <path d="M6 96 L26 88 L46 102 L66 82 L86 88 L106 70 L126 80 L146 62 L166 68 L186 50 L206 58 L226 40 L246 46 L266 34" fill="none" stroke="var(--pe)" stroke-width="2" stroke-linejoin="round"/>
+            <circle cx="266" cy="34" r="3.2" fill="var(--pe)"/>
+            <text x="6" y="132" font-family="Consolas,monospace" font-size="8.5" fill="var(--dim)">2024-01</text>
+            <text x="274" y="132" text-anchor="end" font-family="Consolas,monospace" font-size="8.5" fill="var(--dim)">2026-12</text>
+          </svg>
+        </div>
+        <div class="m-kv">
+          <div><small>PE 分位</small><b>78%</b><em>三年</em></div>
+          <div><small>PB 分位</small><b>64%</b><em>三年</em></div>
+        </div>
+        <div class="m-dock"><b>❯</b> 输入代码 / 功能…</div>
+      </div>
+    </div>
+    <div class="below-notes">
+      <h3>这套方案想打破什么</h3>
+      <ul>
+        <li><b>不用滚动页面：</b>桌面端锁定一屏，行情头、图表、标尺、命令坞各占其位，切换视图不换页不重排。</li>
+        <li><b>不用侧栏菜单：</b>八个功能变成 F1–F8 功能键横条，键位与鼠标等价，熟练后可不碰鼠标。</li>
+        <li><b>不用点进搜索框：</b>命令坞常驻底部，`/` 秒开命令面板，选标的与切视图共用同一入口（Raycast / Linear 式）。</li>
+        <li><b>不用一堆统计卡：</b>估值改为右侧"标尺"一眼看清现价在三年区间中的位置，其余数字压成单行芯片。</li>
+        <li><b>零特效：</b>无阴影叠加、无模糊、无循环动画，唯一过渡是 120ms 的面板显隐；折线约 140 个点，切换即时重绘。</li>
+      </ul>
+      <p style="margin:0;font-size:12px;color:var(--dim)">参考：Bloomberg 终端功能键与命令码、TradingView 快捷键、Raycast / Linear 命令面板、Robinhood Legend 的单屏布局。</p>
+    </div>
+  </div>
+</section>
+
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function lcg(seed){var s=seed>>>0;return function(){s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+  function walk(seed,n,start,vol,drift){
+    var r=lcg(seed),a=[],v=start;
+    for(var i=0;i<n;i++){v=v*(1+(r()-0.5)*vol)+drift*(0.6+r()*0.8);a.push(v);}
+    return a;
+  }
+  function fmt(v,d){return d===0?Math.round(v).toLocaleString('en-US'):v.toFixed(d);}
+  function el(tag,attrs,txt){var n=document.createElementNS(NS,tag);for(var k in attrs){n.setAttribute(k,attrs[k]);}if(txt!=null)n.textContent=txt;return n;}
+
+  var CFG={
+    PRICE:{mc:'var(--price)',name:'股价（前复权）',seed:13,start:1260,vol:0.055,drift:2.6,end:1482.6,dec:0,unit:'元',
+      bands:null,gauge:{num:'1,482.60',pct:'区间位置 62%',ratio:0.62,high:'1,630',mid:'1,395',low:'1,170',gap:'−9.0%'}},
+    PE:{mc:'var(--pe)',name:'PE(TTM)',seed:29,start:18.2,vol:0.10,drift:0.045,end:21.4,dec:1,unit:'×',
+      bands:{high:23.8,mid:19.2,low:15.1},gauge:{num:'21.4×',pct:'分位 78%',ratio:0.78,high:'23.8×',mid:'19.2×',low:'15.1×',gap:'−10.1%'}},
+    PB:{mc:'var(--pb)',name:'PB(MRQ)',seed:47,start:8.4,vol:0.085,drift:-0.012,end:7.82,dec:2,unit:'×',
+      bands:{high:9.7,mid:8.1,low:6.6},gauge:{num:'7.82×',pct:'分位 64%',ratio:0.64,high:'9.7×',mid:'8.1×',low:'6.6×',gap:'−19.4%'}}
+  };
+  var state={metric:'PE',range:'3'};
+
+  function drawPlot(){
+    var cfg=CFG[state.metric],svg=document.getElementById('plot');
+    var n=state.range==='1'?60:state.range==='3'?140:200;
+    svg.innerHTML='';
+    svg.style.setProperty('--mc',cfg.mc);
+    var W=1000,H=460,L=58,R=72,T=18,B=34;
+    svg.setAttribute('viewBox','0 0 '+W+' '+H);
+
+    var vals=walk(cfg.seed,n,cfg.start,cfg.vol,cfg.drift*(state.range==='1'?0.6:state.range==='3'?1:0.35));
+    var f=cfg.end/vals[vals.length-1];
+    vals=vals.map(function(v){return v*f;});
+    var min=Math.min.apply(null,vals),max=Math.max.apply(null,vals);
+    if(cfg.bands){min=Math.min(min,cfg.bands.low);max=Math.max(max,cfg.bands.high);}
+    var sp=(max-min)||1;min-=sp*.1;max+=sp*.1;
+    function X(i){return L+i*(W-L-R)/(n-1);}
+    function Y(v){return T+(max-v)/(max-min)*(H-T-B);}
+
+    var i,v,y;
+    for(i=0;i<=4;i++){
+      v=min+(max-min)*i/4;y=Y(v);
+      svg.appendChild(el('line',{x1:L,x2:W-R,y1:y,y2:y,'class':'gl'}));
+      svg.appendChild(el('text',{x:L-8,y:y+3.5,'text-anchor':'end'},fmt(v,cfg.dec)));
+    }
+    var xl=state.range==='1'?['2026-01','2026-04','2026-07','2026-10','2026-12']
+          :state.range==='3'?['2024-01','2024-09','2025-05','2026-01','2026-09','2026-12']
+          :['2022-01','2023-01','2024-01','2025-01','2026-01','2026-12'];
+    xl.forEach(function(s,k){
+      var idx=Math.round(k*(n-1)/(xl.length-1));
+      svg.appendChild(el('text',{x:X(idx),y:H-10,'text-anchor':k===0?'start':(k===xl.length-1?'end':'middle')},s));
+    });
+    svg.appendChild(el('line',{x1:L,x2:W-R,y1:H-B,y2:H-B,'class':'ax'}));
+
+    if(cfg.bands){
+      [['high','var(--up)','高估 '+fmt(cfg.bands.high,cfg.dec)+cfg.unit],
+       ['mid','var(--dim)','中位 '+fmt(cfg.bands.mid,cfg.dec)+cfg.unit],
+       ['low','var(--down)','低估 '+fmt(cfg.bands.low,cfg.dec)+cfg.unit]].forEach(function(b){
+        var by=Y(cfg.bands[b[0]]);
+        var ln=el('line',{x1:L,x2:W-R,y1:by,y2:by,'class':'vl'});ln.style.stroke=b[1];
+        svg.appendChild(ln);
+        svg.appendChild(el('text',{x:W-R+8,y:by+3.5},b[2]));
+      });
+    }
+
+    var d='M'+X(0).toFixed(1)+' '+Y(vals[0]).toFixed(1);
+    for(i=1;i<n;i++){d+=' L'+X(i).toFixed(1)+' '+Y(vals[i]).toFixed(1);}
+    svg.appendChild(el('path',{d:d+' L'+X(n-1).toFixed(1)+' '+(H-B)+' L'+X(0).toFixed(1)+' '+(H-B)+' Z','class':'ar'}));
+    svg.appendChild(el('path',{d:d,'class':'ln'}));
+
+    var lx=X(n-1),ly=Y(vals[n-1]);
+    var tagW=74,tagH=18,tx=W-R+4,ty=Math.max(T,Math.min(H-B-tagH,ly-tagH/2));
+    svg.appendChild(el('rect',{x:tx,y:ty,width:tagW,height:tagH,rx:2,fill:cfg.mc}));
+    svg.appendChild(el('text',{x:tx+tagW/2,y:ty+12.5,'text-anchor':'middle','class':'tag'},fmt(vals[n-1],cfg.dec)+cfg.unit));
+  }
+
+  function drawGauge(){
+    var cur=state.metric==='PRICE'?'股价':state.metric;
+    var g=CFG[state.metric].gauge;
+    var k='gauge'; 
+    if(!window.__gauge){window.__gauge={};}
+    if(!window.__gauge[state.metric]){window.__gauge[state.metric]=g;}
+    g=window.__gauge[state.metric];
+    var svg=document.getElementById('gauge');
+    svg.innerHTML='';
+    var x0=20,x1=196,yTop=22,yBot=150;
+    svg.appendChild(el('line',{x1:x0,x2:x0,y1:yTop,y2:yBot,stroke:'var(--line)','stroke-width':1}));
+    function seg(yA,yB,color,dash,label){
+      var ln=el('line',{x1:x0,x2:x1,y1:yA,y2:yA,stroke:color,'stroke-width':1,'stroke-dasharray':dash});
+      svg.appendChild(ln);
+      svg.appendChild(el('text',{x:x0+4,y:yA-4},label));
+      void yB;
+    }
+    function yOf(r){return yBot-(yBot-yTop)*r;}
+    var rHigh=0.90,rMid=0.55,rLow=0.18;
+    seg(yOf(rHigh),0,'var(--up)','4 4','高估线 '+g.high);
+    seg(yOf(rMid),0,'var(--dim)','4 4','中位 '+g.mid);
+    seg(yOf(rLow),0,'var(--down)','4 4','低估线 '+g.low);
+    // 分位刻度柱
+    svg.appendChild(el('rect',{x:x0,y:yTop,width:8,height:yBot-yTop,fill:'var(--surface-2)',rx:1}));
+    var ry=yOf(g.ratio);
+    svg.appendChild(el('rect',{x:x0,y:ry,width:8,height:yBot-ry,fill:cfg.mc,rx:1}));
+    svg.appendChild(el('polygon',{points:(x0+12)+','+ry+' '+(x0+24)+','+(ry-6)+' '+(x0+24)+','+(ry+6),fill:cfg.mc}));
+    svg.appendChild(el('text',{x:x0+28,y:ry+4},'当前位置'));
+    svg.appendChild(el('text',{x:x1,y:yTop-8,'text-anchor':'end'},'高'));
+    svg.appendChild(el('text',{x:x1,y:yBot+12,'text-anchor':'end'},'低'));
+
+    document.getElementById('gaugeName').textContent=CFG[state.metric].name.replace('（前复权）','');
+    document.getElementById('gNum').textContent=g.num;
+    document.getElementById('gPct').textContent=g.pct;
+    document.getElementById('pHigh').textContent=g.high;
+    document.getElementById('pMid').textContent=g.mid;
+    document.getElementById('pLow').textContent=g.low;
+    document.getElementById('pGap').textContent=g.gap;
+    void cur;
+  }
+
+  function sync(){
+    Array.prototype.forEach.call(document.querySelectorAll('#metrics button'),function(b){
+      b.classList.toggle('on',b.dataset.metric===state.metric);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#ranges button'),function(b){
+      b.classList.toggle('on',b.dataset.r===state.range);
+    });
+    drawPlot();drawGauge();
+  }
+
+  document.querySelectorAll('#metrics button').forEach(function(b){
+    b.addEventListener('click',function(){state.metric=b.dataset.metric;sync();});
+  });
+  document.querySelectorAll('#ranges button').forEach(function(b){
+    b.addEventListener('click',function(){state.range=b.dataset.r;sync();});
+  });
+
+  // 功能键
+  var fkeys=document.querySelectorAll('#fkeys .fkey');
+  fkeys.forEach(function(b){
+    b.addEventListener('click',function(){
+      fkeys.forEach(function(x){x.classList.remove('on');});
+      b.classList.add('on');
+      document.querySelector('.pane-bar .lbl').textContent='视图 · '+b.dataset.v;
+    });
+  });
+
+  // 命令面板
+  var ITEMS=[
+    {sec:'标的'},
+    {k:'600519',nm:'贵州茅台',cd:'600519.SH · 白酒',ft:'股票'},
+    {k:'300750',nm:'宁德时代',cd:'300750.SZ · 电池',ft:'股票'},
+    {k:'000858',nm:'五粮液',cd:'000858.SZ · 白酒',ft:'股票'},
+    {k:'510300',nm:'沪深300ETF',cd:'510300.SH · 指数基金',ft:'基金'},
+    {sec:'功能'},
+    {k:'F2',nm:'估值分析',cd:'PE / PB 与估值带',ft:'视图'},
+    {k:'F3',nm:'财务速览',cd:'四组财报图表',ft:'视图'},
+    {k:'F4',nm:'分红记录',cd:'方案、除权与股息率',ft:'视图'},
+    {k:'F5',nm:'同业对照',cd:'板块内估值对比',ft:'视图'},
+    {k:'F7',nm:'大盘板块',cd:'指数快照与板块资金',ft:'视图'},
+    {k:'⌘R',nm:'重新取数',cd:'忽略缓存刷新当前标的',ft:'操作'}
+  ];
+  var pal=document.getElementById('palette'),bd=document.getElementById('backdrop'),
+      palInput=document.getElementById('palInput'),palList=document.getElementById('palList');
+
+  function renderPal(q){
+    palList.innerHTML='';
+    var ql=(q||'').trim().toLowerCase();
+    var shown=0;
+    ITEMS.forEach(function(it){
+      if(it.sec){ if(!ql){ var s=document.createElement('div'); s.className='pal-sec'; s.textContent=it.sec; palList.appendChild(s);} return; }
+      var hay=(it.k+' '+it.nm+' '+it.cd).toLowerCase();
+      if(ql && hay.indexOf(ql)===-1) return;
+      var row=document.createElement('div'); row.className='pal-row'+(shown===0?' sel':'');
+      row.innerHTML='<span class="k">'+it.k+'</span><span class="nm">'+it.nm+'</span><span class="cd">'+it.cd+'</span><span class="ft">'+it.ft+'</span>';
+      row.addEventListener('click',closePal);
+      palList.appendChild(row); shown++;
+    });
+    if(!shown){var e=document.createElement('div');e.className='pal-sec';e.textContent='无匹配项，试试输入代码或功能名';palList.appendChild(e);}
+  }
+  function openPal(){pal.classList.add('open');bd.classList.add('open');palInput.value='';renderPal('');palInput.focus();}
+  function closePal(){pal.classList.remove('open');bd.classList.remove('open');}
+  document.getElementById('dockInput').addEventListener('focus',openPal);
+  document.getElementById('dockInput').addEventListener('click',openPal);
+  bd.addEventListener('click',closePal);
+  palInput.addEventListener('input',function(){renderPal(palInput.value);});
+  palInput.addEventListener('keydown',function(e){
+    if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();closePal();}
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.sg'),function(s){
+    s.addEventListener('click',openPal);
+  });
+  document.addEventListener('keydown',function(e){
+    var tag=(e.target.tagName||'').toLowerCase();
+    if(tag==='input') return;
+    if(e.key==='/'){e.preventDefault();openPal();}
+    else if(e.key==='Escape'){closePal();}
+    else if(e.key==='1'||e.key==='3'||e.key==='5'){state.range=e.key;sync();}
+    else if(e.key==='p'||e.key==='P'){state.metric='PRICE';sync();}
+    else if(e.key==='e'||e.key==='E'){state.metric='PE';sync();}
+    else if(e.key==='b'||e.key==='B'){state.metric='PB';sync();}
+  });
+
+  sync();
+  var tb=document.getElementById('themeBtn');
+  function applyTheme(t){
+    if(t==='dark'){document.documentElement.setAttribute('data-theme','dark');tb.textContent='◐ 切换浅色';}
+    else{document.documentElement.removeAttribute('data-theme');tb.textContent='◐ 切换深色';}
+    sync();
+  }
+  var saved=null;
+  try{saved=localStorage.getItem('deck-theme');}catch(e){}
+  applyTheme(saved==='dark'?'dark':'light');
+  tb.addEventListener('click',function(){
+    var next=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
+    applyTheme(next);
+    try{localStorage.setItem('deck-theme',next);}catch(e){}
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方案二 · 白底三栏工作台 Workbench（浅/深主题）</title>
+<style>
+:root{
+  --bg:#FFFFFF; --panel:#FFFFFF; --sub:#F7F7F7; --sub2:#FBFBFB;
+  --line:#E6E6E6; --line2:#EFEFEF; --line-strong:#D0D0D0;
+  --ink:#111111; --ink2:#5C5C5C; --muted:#8C8C8C;
+  --accent:#B45309; --accent-bg:#FBF3E8;
+  --price:#1D4ED8; --pe:#B45309; --pb:#7C3AED;
+  --up:#C02626; --down:#0F7A3D;
+  --sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"Cascadia Mono","JetBrains Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+}
+html[data-theme="dark"]{
+  --bg:#0F1115; --panel:#16191F; --sub:#12151A; --sub2:#1A1E25;
+  --line:#262B33; --line2:#1D2229; --line-strong:#333A45;
+  --ink:#F2F2F2; --ink2:#A6A6A6; --muted:#737373;
+  --accent:#F0A94A; --accent-bg:#2A2113;
+  --price:#5B9BFF; --pe:#F0A94A; --pb:#B18CFF;
+  --up:#F0565B; --down:#2ECC71;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input{font:inherit;color:inherit}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.up{color:var(--up)} .down{color:var(--down)}
+button:focus-visible,input:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+
+/* 三栏骨架 */
+.app{display:grid;grid-template-columns:204px minmax(0,1fr) 300px;grid-template-rows:52px minmax(0,1fr);height:100vh;min-height:620px}
+.topbar{grid-column:1/-1;display:flex;align-items:center;gap:20px;padding:0 22px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px;white-space:nowrap}
+.brand i{width:18px;height:18px;border:1.5px solid var(--ink);border-radius:3px;display:grid;place-items:center;font-family:var(--mono);font-size:10px;font-style:normal;font-weight:700}
+.topsearch{display:flex;align-items:center;gap:8px;width:min(360px,30vw);height:30px;border:1px solid var(--line);border-radius:3px;padding:0 10px;background:var(--sub)}
+.topsearch input{flex:1;border:0;outline:0;background:transparent;font-size:13px;min-width:0}
+.topsearch kbd{font-family:var(--mono);font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:2px;padding:0 4px}
+.topright{margin-left:auto;display:flex;align-items:center;gap:14px}
+.theme-btn{border:1px solid var(--accent);border-radius:3px;padding:4px 11px;color:var(--accent);background:var(--panel);font-size:12px;font-weight:600}
+.avatar{width:26px;height:26px;border-radius:50%;background:var(--sub);border:1px solid var(--line);display:grid;place-items:center;font-size:11px;color:var(--ink2)}
+
+/* 左导航 */
+.side{grid-row:2;border-right:1px solid var(--line);background:var(--panel);padding:14px 0;overflow-y:auto}
+.side h4{margin:0 16px 8px;font-size:10px;letter-spacing:.14em;color:var(--muted);font-weight:500}
+.side button{display:flex;align-items:center;gap:9px;width:100%;padding:8px 16px;color:var(--ink2);font-size:13px;text-align:left}
+.side button:hover{background:var(--sub);color:var(--ink)}
+.side button.on{background:var(--accent-bg);color:var(--accent);font-weight:600;box-shadow:inset 2px 0 0 var(--accent)}
+.side button svg{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6}
+.side .sep{height:1px;background:var(--line2);margin:12px 16px}
+.recent{padding:0 16px;font-size:11.5px;color:var(--muted);line-height:1.9}
+.recent b{color:var(--ink2);font-weight:500}
+
+/* 中主区 */
+.main{grid-row:2;overflow-y:auto;padding:18px 22px 40px}
+.crumb{font-size:11.5px;color:var(--muted);margin-bottom:12px}
+.crumb b{color:var(--ink2);font-weight:500}
+.headline{display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap;margin-bottom:16px}
+.name{font-size:22px;font-weight:650;letter-spacing:-.02em}
+.code{font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-left:8px}
+.px{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1}
+.chg{font-size:13px;font-weight:600;margin-left:8px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:3px;background:var(--panel);margin-bottom:16px}
+.kpi{padding:11px 14px;border-right:1px solid var(--line2)}
+.kpi:last-child{border-right:0}
+.kpi .k{font-size:10.5px;color:var(--muted);letter-spacing:.04em}
+.kpi .v{font-size:17px;font-weight:600;margin-top:2px}
+.kpi .s{font-size:10.5px;color:var(--ink2);margin-top:2px}
+.panel{border:1px solid var(--line);border-radius:3px;background:var(--panel)}
+.panel-head{display:flex;align-items:center;gap:10px;padding:9px 13px;border-bottom:1px solid var(--line2)}
+.panel-head h2{margin:0;font-size:13px;font-weight:600}
+.panel-head .hint{font-size:10.5px;color:var(--muted)}
+.seg{display:flex;margin-left:auto;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.seg button{padding:4px 11px;font-size:11.5px;color:var(--ink2);border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--ink);color:var(--bg);font-weight:600}
+#chart{width:100%;height:270px;display:block;padding:8px 10px 2px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;padding:6px 13px 11px;font-size:11px;color:var(--ink2);border-top:1px solid var(--line2)}
+.legend i{display:inline-block;width:13px;border-top:2px solid;margin-right:5px;vertical-align:3px}
+.table-wrap{margin-top:16px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+thead th{text-align:right;font-weight:500;font-size:10.5px;color:var(--muted);padding:8px 12px;border-bottom:1px solid var(--line);background:var(--sub2);white-space:nowrap}
+thead th:first-child,tbody td:first-child{text-align:left}
+tbody td{text-align:right;padding:8px 12px;border-bottom:1px solid var(--line2);white-space:nowrap}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--sub)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:2px;padding:0 6px;font-size:10.5px;color:var(--ink2)}
+
+/* 右详情轨 */
+.rail{grid-row:2;border-left:1px solid var(--line);background:var(--panel);padding:16px 15px;overflow-y:auto}
+.rail h3{margin:0 0 10px;font-size:11.5px;color:var(--ink2);font-weight:600;letter-spacing:.02em}
+.rail .card{border:1px solid var(--line);border-radius:3px;padding:12px;margin-bottom:14px}
+#gauge{width:100%;height:180px;display:block}
+.rail p{font-size:11px;color:var(--muted);line-height:1.8;margin:8px 0 0}
+.rail .kv{display:flex;justify-content:space-between;font-size:11.5px;padding:5px 0;border-bottom:1px solid var(--line2)}
+.rail .kv:last-child{border-bottom:0}
+.rail .kv b{font-weight:500}
+.note{font-size:10.5px;color:var(--muted);line-height:1.75}
+
+@media (max-width:1100px){
+  .app{grid-template-columns:180px minmax(0,1fr)}
+  .rail{display:none}
+}
+@media (max-width:760px){
+  .app{grid-template-columns:1fr;grid-template-rows:52px auto}
+  .side{grid-row:2;display:flex;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}
+  .side h4,.side .sep,.side .recent{display:none}
+  .side button{width:auto;white-space:nowrap;padding:6px 10px}
+  .main{grid-row:3}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .kpi:nth-child(2){border-right:0}
+  .kpi:nth-child(-n+2){border-bottom:1px solid var(--line2)}
+  .topsearch{display:none}
+  .table-wrap{overflow-x:auto}
+  table{min-width:600px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><i>F</i>金融数据台</div>
+    <div class="topsearch"><span style="color:var(--muted)">⌕</span><input placeholder="搜索代码 / 名称"><kbd>/</kbd></div>
+    <div class="topright"><button class="theme-btn" id="themeBtn" type="button">◐ 切换深色</button><div class="avatar">我</div></div>
+  </header>
+
+  <nav class="side" aria-label="模块导航">
+    <h4>分析</h4>
+    <button class="on"><svg viewBox="0 0 16 16"><path d="M2 12l4-5 3 3 5-6"/></svg>估值分析</button>
+    <button><svg viewBox="0 0 16 16"><path d="M3 13V6m4 7V3m4 10V8m2 5H2"/></svg>财务数据</button>
+    <button><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 2"/></svg>分红股息</button>
+    <button><svg viewBox="0 0 16 16"><path d="M2 8h12M8 2v12"/></svg>同业对比</button>
+    <div class="sep"></div>
+    <h4>资产</h4>
+    <button><svg viewBox="0 0 16 16"><path d="M2 11l4-4 3 2 5-5"/></svg>基金净值</button>
+    <button><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/></svg>模拟定投</button>
+    <button><svg viewBox="0 0 16 16"><path d="M3 10h10M5 6h6"/></svg>板块行情</button>
+    <div class="sep"></div>
+    <div class="recent">最近查看<br><b>600519</b> 贵州茅台<br><b>512890</b> 红利低波ETF</div>
+  </nav>
+
+  <main class="main">
+    <div class="crumb">股票 / A股 / <b>估值分析</b></div>
+    <div class="headline">
+      <div><span class="name">贵州茅台</span><span class="code">600519 · A_SHARE</span></div>
+      <div><span class="px num">1,482.60</span><span class="chg up">+1.24%</span></div>
+    </div>
+    <section class="kpis">
+      <div class="kpi"><div class="k">最新价</div><div class="v num">1,482.60</div><div class="s">区间 2024-01 ~ 2026-12</div></div>
+      <div class="kpi"><div class="k">PE · TTM</div><div class="v num" style="color:var(--pe)">21.4</div><div class="s">三年分位 <b>78%</b></div></div>
+      <div class="kpi"><div class="k">PB · MRQ</div><div class="v num" style="color:var(--pb)">7.82</div><div class="s">三年分位 <b>64%</b></div></div>
+      <div class="kpi"><div class="k">股息率</div><div class="v num">2.16%</div><div class="s">近 12 月分红 4 次</div></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>估值走势</h2><span class="hint">日频 · 三条参考线</span>
+        <div class="seg" id="seg"><button data-metric="PRICE">股价</button><button data-metric="PE" class="on">PE</button><button data-metric="PB">PB</button></div>
+      </div>
+      <svg id="chart" viewBox="0 0 820 270" preserveAspectRatio="none" role="img" aria-label="估值走势图"></svg>
+      <div class="legend"><span><i style="border-color:var(--pe)"></i><b id="legMain">市盈率 PE-TTM</b></span><span><i style="border-color:var(--up);border-top-style:dashed"></i>高估 P80</span><span><i style="border-color:var(--muted);border-top-style:dashed"></i>中位</span><span><i style="border-color:var(--down);border-top-style:dashed"></i>低估 P20</span></div>
+    </section>
+    <section class="panel table-wrap">
+      <div class="panel-head"><h2>区间估值明细</h2><span class="hint">最新在前</span><span class="tag" style="margin-left:auto">日频</span></div>
+      <table><thead><tr><th>日期</th><th>收盘价</th><th>PE-TTM</th><th>分位</th><th>PB-MRQ</th><th>分位</th><th>股息率</th></tr></thead><tbody id="tbody"></tbody></table>
+    </section>
+  </main>
+
+  <aside class="rail">
+    <h3>估值位置</h3>
+    <div class="card"><svg id="gauge" viewBox="0 0 270 180" role="img" aria-label="估值标尺"></svg><p>位置按当前值与 P20 / 中位 / P80 计算，不按图上比例目测。</p></div>
+    <h3>口径</h3>
+    <div class="card"><div class="kv"><span>股价</span><b>前复权</b></div><div class="kv"><span>PE</span><b>TTM</b></div><div class="kv"><span>PB</span><b>MRQ</b></div><div class="kv"><span>三线</span><b>P80 / 中位 / P20</b></div></div>
+    <h3>数据来源</h3>
+    <p class="note">天天基金 / 东方财富；日频更新。演示数据，非真实行情。</p>
+  </aside>
+</div>
+
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function el(t,a,x){var n=document.createElementNS(NS,t);for(var k in a)n.setAttribute(k,a[k]);if(x!=null)n.textContent=x;return n;}
+  function lcg(s){return function(){s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+  function walk(seed,n,start,vol,drift){var r=lcg(seed),a=[],v=start;for(var i=0;i<n;i++){v=v*(1+(r()-0.5)*vol)+drift*(0.6+r()*0.8);a.push(v);}return a;}
+  function fmt(v,d){return d===0?Math.round(v).toLocaleString('en-US'):v.toFixed(d);}
+  function cv(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
+  var CFG={
+    PRICE:{seed:11,start:1310,end:1482.6,vol:.055,drift:2.3,dec:0,bands:[1600,1420,1240],label:'股价（前复权）',color:'var(--price)'},
+    PE:{seed:29,start:18.2,end:21.4,vol:.10,drift:.045,dec:1,bands:[23.8,19.2,15.1],label:'市盈率 PE-TTM',color:'var(--pe)'},
+    PB:{seed:47,start:8.4,end:7.82,vol:.085,drift:-.012,dec:2,bands:[9.7,8.1,6.6],label:'市净率 PB-MRQ',color:'var(--pb)'}
+  };
+  var state={metric:'PE'};
+  function draw(){
+    var c=CFG[state.metric],svg=document.getElementById('chart'),W=820,H=270,L=54,R=64,T=16,B=32;
+    svg.innerHTML='';
+    var v=walk(c.seed,72,c.start,c.vol,c.drift),f=c.end/v[v.length-1];v=v.map(function(x){return x*f;});
+    var mn=Math.min.apply(null,v.concat(c.bands)),mx=Math.max.apply(null,v.concat(c.bands)),sp=(mx-mn)||1;mn-=sp*.1;mx+=sp*.1;
+    function X(i){return L+i*(W-L-R)/(v.length-1);} function Y(x){return T+(mx-x)/(mx-mn)*(H-T-B);}
+    for(var i=0;i<=4;i++){var yv=mn+(mx-mn)*i/4,y=Y(yv);svg.appendChild(el('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:cv('--line2')}));svg.appendChild(el('text',{x:L-8,y:y+4,'text-anchor':'end',fill:cv('--muted'),'font-size':10.5,'font-family':'var(--mono)'},fmt(yv,c.dec)));}
+    [['high',c.bands[0],'--up','高估 '+fmt(c.bands[0],c.dec)],['mid',c.bands[1],'--muted','中位 '+fmt(c.bands[1],c.dec)],['low',c.bands[2],'--down','低估 '+fmt(c.bands[2],c.dec)]].forEach(function(b){var y=Y(b[1]);svg.appendChild(el('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:cv(b[2]),'stroke-width':1,'stroke-dasharray':'4 4'}));svg.appendChild(el('text',{x:W-R+6,y:y+4,fill:cv(b[2]),'font-size':10,'font-family':'var(--mono)'},b[3]));});
+    var d='M'+X(0).toFixed(1)+' '+Y(v[0]).toFixed(1);for(i=1;i<v.length;i++)d+=' L'+X(i).toFixed(1)+' '+Y(v[i]).toFixed(1);
+    svg.appendChild(el('path',{d:d,fill:'none',stroke:c.color,'stroke-width':2,'stroke-linejoin':'round'}));
+    svg.appendChild(el('circle',{cx:X(v.length-1),cy:Y(v[v.length-1]),r:4,fill:c.color}));
+    document.getElementById('legMain').textContent=c.label;
+  }
+  function gauge(){
+    var c=CFG[state.metric],svg=document.getElementById('gauge');svg.innerHTML='';
+    var x0=20,x1=240,yT=20,yB=146;
+    svg.appendChild(el('line',{x1:x0,x2:x0,y1:yT,y2:yB,stroke:cv('--line'),'stroke-width':1}));
+    function y(r){return yB-(yB-yT)*r;}
+    [[.9,'--up','高估 '+fmt(c.bands[0],c.dec)],[.55,'--muted','中位 '+fmt(c.bands[1],c.dec)],[.18,'--down','低估 '+fmt(c.bands[2],c.dec)]].forEach(function(b){svg.appendChild(el('line',{x1:x0,x2:x1,y1:y(b[0]),y2:y(b[0]),stroke:cv(b[1]),'stroke-dasharray':'4 4'}));svg.appendChild(el('text',{x:x1+4,y:y(b[0])+3,fill:cv('--ink2'),'font-size':9},b[2]));});
+    svg.appendChild(el('rect',{x:x0,y:yT,width:8,height:yB-yT,fill:cv('--line'),rx:1}));
+    var ry=y(.78);svg.appendChild(el('rect',{x:x0,y:ry,width:8,height:yB-ry,fill:c.color,rx:1}));
+    svg.appendChild(el('polygon',{points:(x0+12)+','+ry+' '+(x0+22)+','+(ry-5)+' '+(x0+22)+','+(ry+5),fill:c.color}));
+    svg.appendChild(el('text',{x:x0+27,y:ry+4,fill:cv('--ink'),'font-size':10.5},'当前 78%'));
+  }
+  function table(){
+    var rows=[['2026-12-18','1,482.60','21.4','78%','7.82','64%','2.16%'],['2026-12-17','1,461.20','21.0','74%','7.70','61%','2.19%'],['2026-12-16','1,455.80','20.9','72%','7.68','60%','2.20%'],['2026-12-15','1,438.50','20.6','69%','7.59','57%','2.22%'],['2026-12-12','1,449.30','20.8','71%','7.64','59%','2.21%'],['2026-12-11','1,431.70','20.4','66%','7.55','55%','2.24%']];
+    var tb=document.getElementById('tbody');tb.innerHTML='';
+    rows.forEach(function(r){var tr=document.createElement('tr');r.forEach(function(x,i){var td=document.createElement('td');td.textContent=x;if(i>0)td.className='num';tr.appendChild(td);});tb.appendChild(tr);});
+  }
+  function sync(){draw();gauge();}
+  Array.prototype.forEach.call(document.querySelectorAll('#seg button'),function(b){b.addEventListener('click',function(){state.metric=b.dataset.metric;Array.prototype.forEach.call(document.querySelectorAll('#seg button'),function(x){x.classList.toggle('on',x===b);});sync();});});
+  table();sync();
+  var tb=document.getElementById('themeBtn');
+  function theme(t){if(t==='dark'){document.documentElement.setAttribute('data-theme','dark');tb.textContent='◐ 切换浅色';}else{document.documentElement.removeAttribute('data-theme');tb.textContent='◐ 切换深色';}sync();}
+  var saved=null;try{saved=localStorage.getItem('wb3-theme');}catch(e){}
+  theme(saved==='dark'?'dark':'light');
+  tb.addEventListener('click',function(){var n=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';theme(n);try{localStorage.setItem('wb3-theme',n);}catch(e){}});
+})();
+</script>
+</body>
+</html>

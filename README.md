@@ -9,7 +9,7 @@
 ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-D71F00)
 ![Frontend](https://img.shields.io/badge/前端-原生%20ES%20Module%20·%20零构建-blue)
 ![Database](https://img.shields.io/badge/数据库-SQLite%20%7C%20MySQL%20%7C%20PostgreSQL-4479A1)
-![Tests](https://img.shields.io/badge/测试-后端%20681%20·%20前端%20281-brightgreen)
+![Tests](https://img.shields.io/badge/测试-后端%20684%20·%20前端%20287-brightgreen)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
 
 ---
@@ -112,9 +112,13 @@
 
 ## 界面预览
 
-**股票 · 股价 / PE / PB 绘图**：贵州茅台，3 年区间，PE(TTM) 叠加 P75 / P50 / P25 估值带。
+**股票 · 股价 / PE / PB 绘图**：XD 贵州茅台，3 年区间，股价（前复权）叠加 P80 / 中位 / P20 估值带；纯白底三栏工作台，右侧为估值位置标尺。
 
 ![股价 PE PB 绘图](docs/screenshots/readme-01-stock-pe.png)
+
+**浅色 / 深色主题**：默认浅色，点顶栏「◐ 切换深色」即时换肤并记住选择；深色为中性深灰，不是青色底。
+
+![深色主题](docs/screenshots/readme-16-dark.png)
 
 **股票 · 大盘数据**：7 个主要指数当日快照，点卡片切换分时与日 K；下图是上证指数当日分时（蓝线为点位、橙虚线为均价、灰虚线为昨收）与近 60 日 K 线 + 成交量。
 
@@ -156,7 +160,7 @@
 
 <img src="docs/screenshots/readme-13-mobile.png" width="360" alt="移动端">
 
-> 截图取自本机实际运行环境，行情数据日期为 2026-11-26 / 11-27。实际界面以你本地取数时间为准。
+> 截图取自本机实际运行环境（2026-12-20），行情数据日期为 2026-12-18。实际界面以你本地取数时间为准。
 > AI 助手截图是未配置厂商时的 VIP 登录入口——AI 功能需要先在「模型配置」里填好厂商才能对话。
 
 ---
