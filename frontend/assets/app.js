@@ -831,6 +831,7 @@ import {
     state.chart = echarts.init(el("chart"), null, { renderer: "canvas" });
     /* 拖动窗口时 resize 会高频触发；120ms 尾部节流避免低配设备连续重排。
        图表实例可能尚未就绪，回调里再判一次空。 */
+    /** @type {number|null} */
     var resizeTimer = null;
     window.addEventListener("resize", function () {
       if (resizeTimer !== null) clearTimeout(resizeTimer);
@@ -1092,7 +1093,11 @@ import {
     });
   }
 
-  /** 安全取数：空值一律显示占位符，不显示 0。 */
+  /**
+   * 安全取数：空值一律显示占位符，不显示 0。
+   * @param {*} value
+   * @returns {string}
+   */
   function textOrDash(value) {
     return value === null || value === undefined || value === "" ? "—" : String(value);
   }
@@ -1112,6 +1117,10 @@ import {
     var pb = bands.pb || {};
     var price = bands.price || {};
 
+    /**
+     * @param {string} id
+     * @param {string} value
+     */
     function set(id, value) {
       var node = el(id);
       if (node) node.textContent = value;
@@ -1121,7 +1130,8 @@ import {
     set("symPrice", last ? textOrDash(last.price) : "—");
     set("symAdjust", textOrDash(meta.adjustLabel));
     set("symSource", String(meta.isSample ? "示例数据" : textOrDash(meta.source)));
-    set("symRange", points.length ? (points[0].date + " ~ " + last.date) : "—");
+    var first = points[0];
+    set("symRange", first && last ? (first.date + " ~ " + last.date) : "—");
     set("kpiPrice", last ? textOrDash(last.price) : "—");
     set("kpiPriceSub", textOrDash(meta.adjustLabel));
     set("kpiPE", last ? textOrDash(last.pe) : "—");
@@ -1139,48 +1149,68 @@ import {
   function renderRailGauge() {
     var svg = document.getElementById("railGauge");
     if (!svg || !state.payload) return;
-    var band = (state.payload.bands || {})[state.activeMetric.toLowerCase()];
+    const svgEl = svg;
+    /** @type {import("./chart/types.js").MetricField} */
+    var field = state.activeMetric === "PE" ? "pe" : (state.activeMetric === "PB" ? "pb" : "price");
+    var bands = state.payload.bands || /** @type {any} */ ({});
+    var band = bands[field];
     var points = state.payload.points || [];
     if (!band || !band.high || !band.avg || !band.low || !points.length) {
-      svg.innerHTML = "";
+      svgEl.innerHTML = "";
       return;
     }
     var last = points[points.length - 1];
-    var raw = last ? last[state.activeMetric.toLowerCase()] : null;
+    var raw = last ? last[field] : null;
     if (raw === null || raw === undefined || raw === "") {
-      svg.innerHTML = "";
+      svgEl.innerHTML = "";
       return;
     }
     var style = getComputedStyle(document.documentElement);
+    /**
+     * @param {string} name
+     * @returns {string}
+     */
     function color(name) { return style.getPropertyValue(name).trim(); }
     var high = Number(band.high), mid = Number(band.avg), low = Number(band.low), cur = Number(raw);
     if (![high, mid, low, cur].every(function (n) { return isFinite(n); })) return;
     var ratio = high === low ? 0.5 : Math.max(0, Math.min(1, (cur - low) / (high - low)));
     var x0 = 24, x1 = 250, yTop = 20, yBot = 146;
+    /**
+     * @param {number} r
+     * @returns {number}
+     */
     function y(r) { return yBot - (yBot - yTop) * r; }
     var NS = "http://www.w3.org/2000/svg";
+    /**
+     * @param {string} tag
+     * @param {Record<string, string|number>} attrs
+     * @param {string} [text]
+     * @returns {SVGElement}
+     */
     function mk(tag, attrs, text) {
-      var n = document.createElementNS(NS, tag);
-      for (var k in attrs) n.setAttribute(k, attrs[k]);
+      var n = /** @type {SVGElement} */ (document.createElementNS(NS, tag));
+      for (var k in attrs) n.setAttribute(k, String(attrs[k]));
       if (text !== undefined) n.textContent = text;
       return n;
     }
-    svg.innerHTML = "";
-    svg.appendChild(mk("line", { x1: x0, x2: x0, y1: yTop, y2: yBot, stroke: color("--border") }));
-    [[0.9, "--c-high", "高估 " + band.high], [0.55, "--c-avg", "中位 " + band.avg],
-     [0.18, "--c-low", "低估 " + band.low]].forEach(function (b) {
+    svgEl.innerHTML = "";
+    svgEl.appendChild(mk("line", { x1: x0, x2: x0, y1: yTop, y2: yBot, stroke: color("--border") }));
+    /** @type {Array<[number, string, string]>} */
+    var levels = [[0.9, "--c-high", "高估 " + band.high], [0.55, "--c-avg", "中位 " + band.avg],
+      [0.18, "--c-low", "低估 " + band.low]];
+    levels.forEach(function (b) {
       var yy = y(b[0]);
-      svg.appendChild(mk("line", { x1: x0, x2: x1, y1: yy, y2: yy, stroke: color(b[1]), "stroke-dasharray": "4 4" }));
-      svg.appendChild(mk("text", { x: x1 + 4, y: yy + 3, fill: color("--text-2"), "font-size": 9 }, b[2]));
+      svgEl.appendChild(mk("line", { x1: x0, x2: x1, y1: yy, y2: yy, stroke: color(b[1]), "stroke-dasharray": "4 4" }));
+      svgEl.appendChild(mk("text", { x: x1 + 4, y: yy + 3, fill: color("--text-2"), "font-size": 9 }, b[2]));
     });
-    svg.appendChild(mk("rect", { x: x0, y: yTop, width: 8, height: yBot - yTop, fill: color("--border"), rx: 1 }));
+    svgEl.appendChild(mk("rect", { x: x0, y: yTop, width: 8, height: yBot - yTop, fill: color("--border"), rx: 1 }));
     var ry = y(ratio), accent = color("--primary");
-    svg.appendChild(mk("rect", { x: x0, y: ry, width: 8, height: yBot - ry, fill: accent, rx: 1 }));
-    svg.appendChild(mk("polygon", {
+    svgEl.appendChild(mk("rect", { x: x0, y: ry, width: 8, height: yBot - ry, fill: accent, rx: 1 }));
+    svgEl.appendChild(mk("polygon", {
       points: (x0 + 12) + "," + ry + " " + (x0 + 22) + "," + (ry - 5) + " " + (x0 + 22) + "," + (ry + 5),
       fill: accent
     }));
-    svg.appendChild(mk("text", { x: x0 + 27, y: ry + 4, fill: color("--text"), "font-size": 10.5 },
+    svgEl.appendChild(mk("text", { x: x0 + 27, y: ry + 4, fill: color("--text"), "font-size": 10.5 },
       "当前 " + raw));
   }
 
