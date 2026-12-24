@@ -433,10 +433,10 @@ def test_tencent_only_end_uses_single_segment() -> None:
 
 
 def test_tencent_empty_segment_raises_instead_of_silent_gap() -> None:
-    """分段返回空必须报错切源，不能让整段历史静默消失。"""
+    """已有数据之后的空分段须报错切源，不能让中段历史静默消失。"""
     def handler(request: httpx.Request) -> httpx.Response:
         param = request.url.params.get("param", "")
-        if "2005" in param or "2008" in param:
+        if "2014" in param:
             return httpx.Response(200, json={"data": {"sh000001": {"day": []}}})
         return httpx.Response(200, json=json.loads(_TX_KLINE))
 
@@ -447,96 +447,18 @@ def test_tencent_empty_segment_raises_instead_of_silent_gap() -> None:
     p.close()
 
 
-def test_kline_shortfall_warning_distinguishes_non_trading_day() -> None:
-    """接近起始日提示非交易日；差距超过一周应提示上游深度边界。"""
-    p = _provider(_em_range_handler)
-    p.pool._cursor = 0
-    svc = MarketService(p)
-
-    non_trading = svc.kline("SH000001", "day", 60, start="2026-12-19", end="2026-12-24")
-    assert any("非交易日" in w for w in non_trading.meta.warnings)
-
-    shortfall = svc.kline("SH000001", "day", 60, start="2026-12-01", end="2026-12-24")
-    assert any("上游历史最早可追溯至 2026-12-20" in w for w in shortfall.meta.warnings)
-    assert not any("非交易日" in w for w in shortfall.meta.warnings)
-    assert shortfall.limit >= len(shortfall.bars)
-    p.close()
-
-
-# --------------------------------------------------------------------------- 竞态与边界回归
-def test_request_scope_isolates_warnings_and_sources() -> None:
-    """不同请求线程不得共享 meta.source / meta.warnings。"""
-    p = _provider(_vendor_handler("tencent"))
-    p.warnings.append("A 请求降级")
-    p.last_sources["quotes"] = "tencent"
-    seen: Dict[str, Any] = {}
-
-    def other_request() -> None:
-        seen["warnings"] = list(p.warnings)
-        seen["sources"] = dict(p.last_sources)
-
-    t = threading.Thread(target=other_request)
-    t.start()
-    t.join()
-    assert seen["warnings"] == []
-    assert seen["sources"] == {}
-    assert p.drain_warnings() == ["A 请求降级"]
-    assert p.last_sources["quotes"] == "tencent"
-    p.close()
-
-
-def test_kline_cache_hit_keeps_cached_vendor() -> None:
-    """命中 K 线缓存时 meta.source 必须如实指向缓存数据的原厂商。"""
-    state = {"ok": True}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if not state["ok"]:
-            return httpx.Response(500)
-        return _em_range_handler(request)
-
-    p = _provider(handler)
-    p.pool._cursor = 0
-    svc = MarketService(p)
-    first = svc.kline("SH000001", "day", 60, start="2026-12-21", end="2026-12-23")
-    assert first.meta.source == "eastmoney"
-
-    state["ok"] = False
-    second = svc.kline("SH000001", "day", 60, start="2026-12-21", end="2026-12-23")
-    assert second.meta.source == "eastmoney"
-    assert [b.date for b in second.bars] == [b.date for b in first.bars]
-    p.close()
-
-
-def test_sina_only_end_in_past_raises_depth_error() -> None:
-    """只传过去某 end 时新浪不得静默返空，须抛错触发切源。"""
-    p = _provider(_vendor_handler("sina"))
-    src = p.pool.sources["sina"]
-    with pytest.raises(MarketDataSourceError, match="深度不足"):
-        src.fetch_bars("SH000001", INDEXES["SH000001"], "day", 6000, start=None, end="2020-03-31")
-    p.close()
-
-
-def test_tencent_only_end_uses_single_segment() -> None:
-    from app.datasource.market_sources import _TencentSource
-
-    segs = _TencentSource._range_segments(None, "2020-03-31")
-    assert len(segs) == 1
-    assert segs[0][1] == "2020-03-31"
-    assert segs[0][0] <= "2018-01-01"
-
-
-def test_tencent_empty_segment_raises_instead_of_silent_gap() -> None:
-    """分段返回空必须报错切源，不能让整段历史静默消失。"""
+def test_tencent_leading_empty_segments_are_allowed() -> None:
+    """指数上市前的早期空分段属合法区间（如创业板指 2005~2009），不得误判失败。"""
     def handler(request: httpx.Request) -> httpx.Response:
         param = request.url.params.get("param", "")
         if "2005" in param or "2008" in param:
-            return httpx.Response(200, json={"data": {"sh000001": {"day": []}}})
-        return httpx.Response(200, json=json.loads(_TX_KLINE))
+            return httpx.Response(200, json={"data": {"sz399006": {"day": []}}})
+        return httpx.Response(200, json=json.loads(_TX_KLINE.replace("sh000001", "sz399006")))
 
     p = _provider(handler)
     src = p.pool.sources["tencent"]
-    with pytest.raises(MarketDataSourceError, match="分段返回为空"):
-        src.fetch_bars("SH000001", INDEXES["SH000001"], "day", 6000, start="2005-01-01", end="2026-12-24")
+    bars = src.fetch_bars("SZ399006", INDEXES["SZ399006"], "day", 6000, start="2005-01-01", end="2026-12-24")
+    assert len(bars) == 1
     p.close()
 
 

@@ -611,11 +611,13 @@ class _TencentSource(_HttpMixin):
             node = ((payload.get("data") or {}).get(tx) or {})
             rows = node.get(period) or node.get("qfq" + period) or []
             if not rows:
-                # 分段已裁到 <= end 且不请求未来：历史段空返回属上游异常，
-                # 不能静默跳过，否则整段历史会从图里消失且无任何提示。
-                raise MarketDataSourceError(
-                    f"腾讯 K 线分段返回为空：{seg_start} ~ {seg_end}"
-                )
+                # 前导空段常见于指数上市前（如创业板指 2005~2009），属合法；
+                # 已有数据之后又空则返回缺段，属上游异常，须抛错切源而非静默跳过。
+                if by_date:
+                    raise MarketDataSourceError(
+                        f"腾讯 K 线分段返回为空：{seg_start} ~ {seg_end}"
+                    )
+                continue
             for row in rows:
                 parts = list(row) if isinstance(row, (list, tuple)) else str(row).split(",")
                 if len(parts) < 6:
