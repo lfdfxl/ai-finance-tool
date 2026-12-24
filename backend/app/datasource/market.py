@@ -107,7 +107,7 @@ class MarketDataProvider:
         self._direct_client: Optional[httpx.Client] = direct_client
         self._quote_cache: Tuple[float, Dict[str, IndexQuote]] = (0.0, {})
         self._intraday_cache: Dict[str, Tuple[float, str, Optional[Decimal], List[IntradayPoint]]] = {}
-        self._daily_cache: Dict[Tuple[str, str], Tuple[float, List[DailyBar]]] = {}
+        self._daily_cache: Dict[Tuple[str, ...], Tuple[float, List[DailyBar]]] = {}
         self.pool = pool or MarketSourcePool(self)
         #: 最近一次成功取数来源，写入 meta.source 便于核对
         self.last_sources: Dict[str, str] = {}
@@ -239,15 +239,41 @@ class MarketDataProvider:
         return trade_date, pre_close, points
 
     # ------------------------------------------------------------------ K 线
+    @staticmethod
+    def _filter_bars(
+        bars: List[DailyBar],
+        start: Optional[str],
+        end: Optional[str],
+        limit: int,
+        range_mode: bool,
+    ) -> List[DailyBar]:
+        """按日期区间过滤；非区间模式沿用「最近 N 根」。"""
+        if range_mode:
+            out = [
+                b for b in bars
+                if (not start or b.trade_date >= start) and (not end or b.trade_date <= end)
+            ]
+            return out
+        return bars[-limit:]
+
     def fetch_bars(
-        self, code: str, period: str = "day", limit: int = 60, *, force: bool = False
+        self,
+        code: str,
+        period: str = "day",
+        limit: int = 60,
+        *,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        force: bool = False,
     ) -> List[DailyBar]:
         """取某指数日/周/月 K 线，按日期升序。
 
         Args:
             code: 指数代码。
             period: ``day`` / ``week`` / ``month``。
-            limit: K 线根数（夹到 ``[5, 1000]``）。
+            limit: K 线根数（非区间模式夹到 ``[5, 1000]``）。
+            start: 起始日期 ``YYYY-MM-DD``（含），与 ``end`` 任一非空即进入区间模式。
+            end: 结束日期 ``YYYY-MM-DD``（含）。
             force: 忽略进程内缓存。
         """
         meta = INDEXES.get(code)
@@ -255,21 +281,29 @@ class MarketDataProvider:
             raise MarketDataSourceError(f"不支持的指数代码：{code}")
         if period not in KLINE_PERIODS:
             raise MarketDataSourceError(f"不支持的 K 线周期：{period}")
+        range_mode = bool(start or end)
         limit = max(5, min(int(limit), 1000))
+        fetch_limit = 6000 if range_mode else limit
 
         now = time.time()
-        key = (code, period)
+        key = (
+            (code, period, start or "", end or "")
+            if range_mode
+            else (code, period, "", "", limit)
+        )
         cached = self._daily_cache.get(key)
         if (
             not force
             and cached
             and now - cached[0] < _TTL_DAILY
-            and len(cached[1]) >= limit
+            and (range_mode or len(cached[1]) >= limit)
         ):
-            return cached[1][-limit:]
+            return self._filter_bars(cached[1], start, end, limit, range_mode)
 
         def action(vendor: str) -> List[DailyBar]:
-            return self.pool.sources[vendor].fetch_bars(code, meta, period, limit)
+            return self.pool.sources[vendor].fetch_bars(
+                code, meta, period, fetch_limit, start=start, end=end
+            )
 
         try:
             vendor, bars = self.pool.call(period.upper() + "K线", action)
@@ -279,12 +313,16 @@ class MarketDataProvider:
                 self.pool.warnings.append(
                     self._stale_warning(period + " K 线", cached[0], _TTL_DAILY)
                 )
-                return cached[1][-limit:]
+                return self._filter_bars(cached[1], start, end, limit, range_mode)
             raise
 
         bars.sort(key=lambda b: b.trade_date)
+        # 区间键可能随用户操作增长，限制缓存条目避免无界增长
+        if len(self._daily_cache) >= 48:
+            for old_key in sorted(self._daily_cache, key=lambda k: self._daily_cache[k][0])[:24]:
+                self._daily_cache.pop(old_key, None)
         self._daily_cache[key] = (now, bars)
-        return bars[-limit:]
+        return self._filter_bars(bars, start, end, limit, range_mode)
 
     def fetch_daily(
         self, code: str, limit: int = 60, *, force: bool = False

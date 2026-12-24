@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -281,3 +282,88 @@ def test_kline_api_validates_params(client) -> None:
     assert bad_code.status_code == 400
     bad_period = client.get("/api/v1/market/kline?period=year")
     assert bad_period.status_code == 400
+
+
+# --------------------------------------------------------------------------- 自定义时间段
+def _em_range_handler(request: httpx.Request) -> httpx.Response:
+    """东财 K 线多日 fixture，用于断言区间过滤与参数透传。"""
+    if "push2his" not in request.url.host:
+        return httpx.Response(500)
+    rows = [
+        "2026-12-20,3550,3560,3570,3540,100,1000",
+        "2026-12-21,3560,3570,3580,3550,110,1100",
+        "2026-12-22,3570,3580,3590,3560,120,1200",
+        "2026-12-23,3580,3590,3600,3570,130,1300",
+        "2026-12-24,3590,3600,3610,3580,140,1400",
+    ]
+    return httpx.Response(200, json={"data": {"klines": rows}})
+
+
+def test_kline_custom_range_filters_dates_and_reports_bounds() -> None:
+    seen: List[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _em_range_handler(request)
+
+    p = _provider(handler)
+    p.pool._cursor = 0
+    svc = MarketService(p)
+    data = svc.kline("SH000001", "day", 60, start="2026-12-21", end="2026-12-23")
+    assert data.start == "2026-12-21"
+    assert data.end == "2026-12-23"
+    assert [b.date for b in data.bars] == ["2026-12-21", "2026-12-22", "2026-12-23"]
+    assert data.rangeFrom == "2026-12-21"
+    assert data.rangeTo == "2026-12-23"
+    # 东财必须收到 beg/end（YYYYMMDD），而不是写死 20500101
+    kline_req = [r for r in seen if "/kline/get" in r.url.path][0]
+    assert kline_req.url.params.get("beg") == "20261221"
+    assert kline_req.url.params.get("end") == "20261223"
+    p.close()
+
+
+def test_kline_custom_range_empty_returns_warning() -> None:
+    p = _provider(_em_range_handler)
+    p.pool._cursor = 0
+    svc = MarketService(p)
+    data = svc.kline("SH000001", "week", 60, start="2020-01-01", end="2020-01-31")
+    assert data.bars == []
+    assert data.rangeFrom is None
+    assert any("没有可用的 K 线数据" in w for w in data.meta.warnings)
+    p.close()
+
+
+def test_tencent_range_segments_cover_whole_span() -> None:
+    from app.datasource.market_sources import _TencentSource
+
+    segs = _TencentSource._range_segments("2015-01-01", "2025-12-31")
+    assert segs[0][0] == "2015-01-01"
+    assert segs[-1][1] == "2025-12-31"
+    for start, end in segs:
+        s, e = date.fromisoformat(start), date.fromisoformat(end)
+        assert s <= e
+        assert e.year <= s.year + 2
+        assert (e - s).days <= 1095
+    for i in range(1, len(segs)):
+        assert date.fromisoformat(segs[i][0]) == date.fromisoformat(segs[i - 1][1]) + timedelta(days=1)
+
+
+def test_sina_range_depth_guard_triggers_vendor_switch() -> None:
+    p = _provider(_vendor_handler("sina"))
+    p.pool._cursor = 2
+    svc = MarketService(p)
+    # 新浪只有最近 3 天数据，请求 2020 年起应抛错并触发切到东财/腾讯（此处仅一家故失败）
+    with pytest.raises(MarketDataSourceError, match="深度不足"):
+        svc.kline("SH000001", "day", 60, start="2020-01-01", end="2026-12-24")
+    p.close()
+
+
+def test_kline_api_validates_custom_range_params(client) -> None:
+    for qs in [
+        "start=2026-13-01",
+        "start=20261224",
+        "start=2026-12-24&end=2026-12-01",
+        "end=not-a-date",
+    ]:
+        resp = client.get("/api/v1/market/kline?" + qs)
+        assert resp.status_code == 400, qs

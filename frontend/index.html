@@ -23,7 +23,7 @@
       root.setAttribute("data-device", mobile ? "mobile" : "desktop");
     })();
   </script>
-  <link rel="stylesheet" href="/assets/app.css?v=20261224a" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261224b" />
 </head>
 <body>
   <!-- ===================================================================
@@ -344,10 +344,31 @@
                 <button class="chip is-active" data-kline-style="candle" type="button">K 线</button>
                 <button class="chip" data-kline-style="close" type="button">收盘线</button>
               </div>
-              <div class="market-days" id="marketDays" role="group" aria-label="日线区间" hidden>
-                <button class="chip" data-market-days="20" type="button">20 日</button>
-                <button class="chip is-active" data-market-days="60" type="button">60 日</button>
-                <button class="chip" data-market-days="120" type="button">120 日</button>
+              <div class="market-days" id="marketDays" role="group" aria-label="按根数快捷区间" hidden>
+                <button class="chip" data-market-days="20" type="button">20 根</button>
+                <button class="chip is-active" data-market-days="60" type="button">60 根</button>
+                <button class="chip" data-market-days="120" type="button">120 根</button>
+              </div>
+              <!-- 日 / 周 / 月 K 线共用的自定义时间段：快捷区间 + 起止日期 -->
+              <div class="market-range-bar" id="marketRangeBar" hidden>
+                <span class="turnover-label">时间段</span>
+                <div class="market-days" id="marketRanges" role="group" aria-label="历史时间段快捷选项">
+                  <button class="chip" data-kline-range="1m" type="button">近1月</button>
+                  <button class="chip" data-kline-range="3m" type="button">近3月</button>
+                  <button class="chip" data-kline-range="6m" type="button">近6月</button>
+                  <button class="chip is-active" data-kline-range="1y" type="button">近1年</button>
+                  <button class="chip" data-kline-range="3y" type="button">近3年</button>
+                  <button class="chip" data-kline-range="5y" type="button">近5年</button>
+                  <button class="chip" data-kline-range="all" type="button">全部</button>
+                </div>
+                <div class="market-range-dates">
+                  <input class="date-input market-range-date" id="marketStartDate" type="date"
+                         min="2005-01-01" aria-label="起始日期" />
+                  <span class="market-range-sep">至</span>
+                  <input class="date-input market-range-date" id="marketEndDate" type="date"
+                         aria-label="结束日期" />
+                  <button class="chip" id="marketRangeApply" type="button">应用</button>
+                </div>
               </div>
             </div>
 

@@ -27,7 +27,7 @@ import re
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
 
@@ -364,19 +364,28 @@ class _EastmoneySource(_HttpMixin):
         return trade_date, _dec(data.get("preClose")), points
 
     def fetch_bars(
-        self, code: str, meta: Dict[str, str], period: str, limit: int
+        self,
+        code: str,
+        meta: Dict[str, str],
+        period: str,
+        limit: int,
+        *,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
     ) -> List[DailyBar]:
+        params: Dict[str, str] = {
+            "secid": meta["secid"],
+            "klt": _EM_KLT[period],
+            "fqt": "0",
+            "lmt": str(limit),
+            "end": end.replace("-", "") if end else "20500101",
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57",
+        }
+        if start:
+            params["beg"] = start.replace("-", "")
         payload = self._em_get(
-            "/api/qt/stock/kline/get",
-            {
-                "secid": meta["secid"],
-                "klt": _EM_KLT[period],
-                "fqt": "0",
-                "lmt": str(limit),
-                "end": "20500101",
-                "fields1": "f1,f2,f3,f4,f5,f6",
-                "fields2": "f51,f52,f53,f54,f55,f56,f57",
-            },
+            "/api/qt/stock/kline/get", params,
             _EM_KLINE_HOSTS,
             max_hosts=len(_EM_KLINE_HOSTS),
         )
@@ -549,23 +558,51 @@ class _TencentSource(_HttpMixin):
         pre_close = _dec(qt[4]) if len(qt) > 4 else None
         return trade_date, pre_close, points
 
+    @staticmethod
+    def _range_segments(start: Optional[str], end: Optional[str]) -> List[Tuple[str, str]]:
+        """把自定义区间切成 ≤3 年的段，绕开腾讯单次 count 截断（count 优先于 start）。"""
+        start_d = date.fromisoformat(start) if start else date(2005, 1, 1)
+        end_d = date.fromisoformat(end) if end else date.today()
+        if start_d > end_d:
+            raise MarketDataSourceError("起始日期晚于结束日期")
+        out: List[Tuple[str, str]] = []
+        cur = start_d
+        while cur <= end_d:
+            seg_end = min(date(cur.year + 2, 12, 31), end_d)
+            out.append((cur.isoformat(), seg_end.isoformat()))
+            cur = date(seg_end.year + 1, 1, 1)
+        return out
+
     def fetch_bars(
-        self, code: str, meta: Dict[str, str], period: str, limit: int
+        self,
+        code: str,
+        meta: Dict[str, str],
+        period: str,
+        limit: int,
+        *,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
     ) -> List[DailyBar]:
         tx = _tx_code(meta["secid"], code)
-        payload = self._get_tx(
-            _TX_KLINE_URL, {"param": f"{tx},{period},,,{limit},"}
-        )
-        node = ((payload.get("data") or {}).get(tx) or {})
-        rows = node.get(period) or node.get("qfq" + period) or []
-        bars: List[DailyBar] = []
-        for row in rows:
-            parts = list(row) if isinstance(row, (list, tuple)) else str(row).split(",")
-            if len(parts) < 6:
-                continue
-            bars.append(
-                DailyBar(
-                    trade_date=str(parts[0]).strip(),
+        if not (start or end):
+            requests = [("", "", limit)]
+        else:
+            seg_count = {"day": 820, "week": 170, "month": 40}.get(period, 820)
+            requests = [(s, e, seg_count) for s, e in self._range_segments(start, end)]
+
+        by_date: Dict[str, DailyBar] = {}
+        for seg_start, seg_end, count in requests:
+            param = f"{tx},{period},{seg_start},{seg_end},{count},"
+            payload = self._get_tx(_TX_KLINE_URL, {"param": param})
+            node = ((payload.get("data") or {}).get(tx) or {})
+            rows = node.get(period) or node.get("qfq" + period) or []
+            for row in rows:
+                parts = list(row) if isinstance(row, (list, tuple)) else str(row).split(",")
+                if len(parts) < 6:
+                    continue
+                day = str(parts[0]).strip()
+                by_date[day] = DailyBar(
+                    trade_date=day,
                     open=_dec(parts[1]),
                     close=_dec(parts[2]),
                     high=_dec(parts[3]),
@@ -573,10 +610,10 @@ class _TencentSource(_HttpMixin):
                     volume=_dec(parts[5]),
                     amount=None,
                 )
-            )
+        bars = [by_date[d] for d in sorted(by_date)]
         if not bars:
             raise MarketDataSourceError("腾讯 K 线返回为空")
-        return bars[-limit:]
+        return bars if (start or end) else bars[-limit:]
 
 
 # --------------------------------------------------------------------------- 新浪
@@ -743,7 +780,14 @@ class _SinaSource(_HttpMixin):
         return out[-limit:]
 
     def fetch_bars(
-        self, code: str, meta: Dict[str, str], period: str, limit: int
+        self,
+        code: str,
+        meta: Dict[str, str],
+        period: str,
+        limit: int,
+        *,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
     ) -> List[DailyBar]:
         symbol = _tx_code(meta["secid"], code)
         datalen = limit
@@ -751,6 +795,15 @@ class _SinaSource(_HttpMixin):
             datalen = min(1023, max(limit * 7, 250))
         elif period == "month":
             datalen = min(1023, max(limit * 31, 500))
+        if start or end:
+            # 新浪只支持「最近 N 根」，按起始日期估算需要回看多少根（上限 1023）
+            span_days = max(0, (date.today() - date.fromisoformat(start)).days) if start else 365
+            if period == "day":
+                datalen = min(1023, max(400, int(span_days * 0.75) + 30))
+            elif period == "week":
+                datalen = min(1023, max(250, int(span_days / 7) + 20))
+            else:
+                datalen = min(1023, max(120, int(span_days / 30) + 12))
         rows = self._get_sina_jsonp(symbol, scale=240, datalen=datalen)
         bars: List[DailyBar] = []
         for row in rows:
@@ -772,9 +825,13 @@ class _SinaSource(_HttpMixin):
             )
         if not bars:
             raise MarketDataSourceError("新浪日线未返回有效数据")
-        if period == "day":
-            return bars[-limit:]
-        return self._aggregate(bars, period, limit)
+        out = bars[-limit:] if period == "day" else self._aggregate(bars, period, limit)
+        if start and out:
+            tolerance = 20 if period == "day" else 45
+            first_day = date.fromisoformat(out[0].trade_date)
+            if first_day > date.fromisoformat(start) + timedelta(days=tolerance):
+                raise MarketDataSourceError("新浪历史深度不足以覆盖指定起始日期")
+        return out
 
 
 # --------------------------------------------------------------------------- 负载均衡池

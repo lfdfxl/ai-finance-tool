@@ -109,7 +109,11 @@
  * @property {string} code 指数代码
  * @property {string} name 指数名称
  * @property {"day"|"week"|"month"} period 周期
- * @property {number} limit 请求根数
+ * @property {number} limit 请求根数或区间模式取数上限
+ * @property {string|null} start 请求的起始日期
+ * @property {string|null} end 请求的结束日期
+ * @property {string|null} rangeFrom 实际返回的首根日期
+ * @property {string|null} rangeTo 实际返回的末根日期
  * @property {MarketDailyBar[]} bars 按日期升序
  * @property {object} meta 取数元信息
  * @property {string} meta.asOf 取数时间

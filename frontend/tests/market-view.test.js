@@ -277,3 +277,26 @@ test("历史图：日/周/月 K 线带 MA5/10/20 与缩放，收盘线模式用�
   assert.equal(closeOption.series[0].name, "收盘价");
   assert.deepEqual(closeOption.series[0].data, [3420, 3476.88, 3606.49]);
 });
+
+test("日/周/月 K 线支持自定义时间段：快捷区间 + 起止日期输入齐全", () => {
+  const html = readFileSync(join(root, "index.html"), "utf8");
+  const view = html.slice(html.indexOf('id="viewMarket"'));
+  const panel = view.match(/<section class="card market-chart-panel" id="marketIndexPanel">([\s\S]*?)<\/section>/);
+  assert.ok(panel, "缺少统一的指数主图卡片 #marketIndexPanel");
+  const body = panel[1];
+
+  for (const id of ["marketRangeBar", "marketRanges", "marketStartDate", "marketEndDate", "marketRangeApply"]) {
+    assert.ok(body.includes(`id="${id}"`), `缺少元素 #${id}`);
+  }
+  for (const preset of ["1m", "3m", "6m", "1y", "3y", "5y", "all"]) {
+    assert.ok(body.includes(`data-kline-range="${preset}"`), `缺少 ${preset} 快捷区间`);
+  }
+  assert.match(body, /id="marketStartDate"[^>]*type="date"/);
+  assert.match(body, /id="marketEndDate"[^>]*type="date"/);
+
+  const viewJs = readFileSync(join(root, "assets/market/view.js"), "utf8");
+  assert.match(viewJs, /isRangeMode\(\)/, "应区分时间段模式与根数模式");
+  assert.match(viewJs, /&start=/, "请求须透传 start");
+  assert.match(viewJs, /&end=/, "请求须透传 end");
+  assert.match(viewJs, /function klineLimit\(\) \{\s*return state\.days;/, "根数模式不应再按周期写死");
+});

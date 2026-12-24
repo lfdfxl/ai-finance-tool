@@ -30,6 +30,9 @@ const PERIOD_LABEL = { intraday: "当日分时", day: "日 K", week: "周 K", mo
  * @type {{
  *   selected: string,
  *   days: number,
+ *   startDate: string,
+ *   endDate: string,
+ *   rangePreset: string,
  *   period: string,
  *   klineStyle: string,
  *   klineCache: Record<string, MarketKline>,
@@ -50,6 +53,9 @@ const PERIOD_LABEL = { intraday: "当日分时", day: "日 K", week: "周 K", mo
 const state = {
   selected: "SH000001",
   days: 60,
+  startDate: "",
+  endDate: "",
+  rangePreset: "1y",
   period: "intraday",
   klineStyle: "candle",
   klineCache: {},
@@ -210,6 +216,52 @@ function renderMeta(payload) {
   el("marketDisclaimer").textContent = payload.meta.disclaimer;
 }
 
+/** 本地今天，YYYY-MM-DD（不用 UTC，避免东八区清晨跨日）。 */
+function todayISO() {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return d.getFullYear() + "-" + mm + "-" + dd;
+}
+
+/**
+ * 由快捷选项计算起止日期；`all` 取东财可覆盖的最早年份。
+ *
+ * @param {string} preset 快捷标识
+ * @returns {{start: string, end: string}} 起止日期
+ */
+function rangeForPreset(preset) {
+  const end = todayISO();
+  if (preset === "all") return { start: "2005-01-01", end: end };
+  const days = { "1m": 30, "3m": 90, "6m": 180, "1y": 365, "3y": 1095, "5y": 1825 }[preset] || 365;
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return { start: d.getFullYear() + "-" + mm + "-" + dd, end: end };
+}
+
+/** 当前是否处于自定义时间段模式（否则按最近 N 根）。 */
+function isRangeMode() {
+  return Boolean(state.startDate || state.endDate);
+}
+
+/** 同步日期输入框的值/上界与快捷按钮高亮。 */
+function syncRangeUI() {
+  const startInput = /** @type {HTMLInputElement} */ (el("marketStartDate"));
+  const endInput = /** @type {HTMLInputElement} */ (el("marketEndDate"));
+  startInput.max = todayISO();
+  endInput.max = todayISO();
+  startInput.value = state.startDate;
+  endInput.value = state.endDate;
+  Array.from(el("marketRanges").querySelectorAll("[data-kline-range]")).forEach(function (node) {
+    node.classList.toggle("is-active", node.getAttribute("data-kline-range") === state.rangePreset);
+  });
+  Array.from(el("marketDays").querySelectorAll("[data-market-days]")).forEach(function (node) {
+    node.classList.toggle("is-active", !isRangeMode() && node.getAttribute("data-market-days") === String(state.days));
+  });
+}
+
 /** 按当前周期显示/隐藏周期工具条，并高亮周期按钮。 */
 function applyPeriodUI() {
   const intraday = state.period === "intraday";
@@ -219,19 +271,22 @@ function applyPeriodUI() {
   el("marketIntradayCaption").hidden = !intraday;
   el("marketDailyCaption").hidden = intraday;
   el("marketKlineStyle").hidden = intraday;
-  el("marketDays").hidden = intraday || state.period !== "day";
+  el("marketDays").hidden = intraday;
+  el("marketRangeBar").hidden = intraday;
   el("marketIntraday").hidden = !intraday;
   el("marketDaily").hidden = intraday;
+  syncRangeUI();
 }
 
-/** 当前历史图请求根数：日线跟随 20/60/120 选择，周/月固定 60 根。 */
+/** 根数模式下请求的最近 K 线根数（日/周/月共用，不再写死周/月 60 根）。 */
 function klineLimit() {
-  return state.period === "day" ? state.days : 60;
+  return state.days;
 }
 
-/** 缓存键。 */
+/** 缓存键：时间段模式按起止日期，根数模式按根数。 */
 function klineKey() {
-  return state.selected + "|" + state.period + "|" + klineLimit();
+  const span = isRangeMode() ? (state.startDate || "") + "~" + (state.endDate || "") : "limit" + klineLimit();
+  return state.selected + "|" + state.period + "|" + span;
 }
 
 /**
@@ -273,14 +328,19 @@ function renderKline(data) {
   state.charts.daily.resize();
 
   const label = PERIOD_LABEL[data.period] || "历史走势";
+  const span = (data.start || data.end)
+    ? ((data.rangeFrom || "—") + " ~ " + (data.rangeTo || "—"))
+    : "近 " + data.bars.length + " 根";
   el("marketDailyCaption").textContent =
-    label + " · 近 " + data.bars.length + " 根 · 来源 " + data.meta.source;
+    label + " · " + span + " · " + data.bars.length + " 根 · 来源 " + data.meta.source;
   const warnings = data.meta && data.meta.warnings ? data.meta.warnings : [];
   if (warnings.length) {
     el("marketDailyEmpty").hidden = false;
     el("marketDailyEmpty").textContent = warnings.join("；");
   }
 }
+
+let klineSeq = 0;
 
 /**
  * 拉取并渲染选中指数的历史 K 线（带前端短缓存）。
@@ -289,34 +349,42 @@ function renderKline(data) {
  * @returns {void}
  */
 function loadKline(force) {
-  if (state.klineLoading) return;
   const key = klineKey();
   const cached = state.klineCache[key];
   if (!force && cached) {
+    klineSeq += 1; // 取消仍在途的旧请求，避免其回包覆盖当前缓存
     renderKline(cached);
     return;
   }
 
+  const reqSeq = ++klineSeq;
   state.klineLoading = true;
   el("marketDailyEmpty").hidden = true;
-  const url =
+  let url =
     "/market/kline?code=" + encodeURIComponent(state.selected) +
-    "&period=" + encodeURIComponent(state.period) +
-    "&limit=" + klineLimit();
+    "&period=" + encodeURIComponent(state.period);
+  if (isRangeMode()) {
+    if (state.startDate) url += "&start=" + encodeURIComponent(state.startDate);
+    if (state.endDate) url += "&end=" + encodeURIComponent(state.endDate);
+  } else {
+    url += "&limit=" + klineLimit();
+  }
 
   getJson(url)
     .then(function (/** @type {MarketKline} */ data) {
+      if (reqSeq !== klineSeq) return;
       state.klineCache[key] = data;
       renderKline(data);
     })
     .catch(function (err) {
+      if (reqSeq !== klineSeq) return;
       const msg = err && err.message ? err.message : String(err);
       el("marketDailyEmpty").hidden = false;
       el("marketDailyEmpty").textContent = "历史数据获取失败：" + msg;
       el("marketDaily").hidden = true;
     })
     .then(function () {
-      state.klineLoading = false;
+      if (reqSeq === klineSeq) state.klineLoading = false;
     });
 }
 
@@ -535,6 +603,9 @@ function clearOverlay() {
 export function initMarketView() {
   if (state.initialized) return;
   state.initialized = true;
+  const initial = rangeForPreset(state.rangePreset);
+  state.startDate = initial.start;
+  state.endDate = initial.end;
   applyPeriodUI();
 
   el("marketRefresh").addEventListener("click", function () {
@@ -576,11 +647,50 @@ export function initMarketView() {
     const btn = target && target.closest ? target.closest("[data-market-days]") : null;
     if (!btn) return;
     const days = Number(btn.getAttribute("data-market-days"));
-    if (!days || days === state.days) return;
+    if (!days) return;
     state.days = days;
-    Array.from(el("marketDays").querySelectorAll("[data-market-days]")).forEach(function (node) {
-      node.classList.toggle("is-active", node === btn);
-    });
+    // 点根数快捷即退出自定义时间段，日/周/月三周期都按同一根数取最近 K 线
+    state.startDate = "";
+    state.endDate = "";
+    state.rangePreset = "";
+    syncRangeUI();
+    state.klineCache = {};
+    loadKline(true);
+  });
+
+  el("marketRanges").addEventListener("click", function (event) {
+    const target = /** @type {HTMLElement|null} */ (event.target);
+    const btn = target && target.closest ? target.closest("[data-kline-range]") : null;
+    if (!btn) return;
+    const preset = btn.getAttribute("data-kline-range") || "";
+    const range = rangeForPreset(preset);
+    state.rangePreset = preset;
+    state.startDate = range.start;
+    state.endDate = range.end;
+    syncRangeUI();
+    state.klineCache = {};
+    loadKline(true);
+  });
+
+  el("marketRangeApply").addEventListener("click", function () {
+    const startInput = /** @type {HTMLInputElement} */ (el("marketStartDate"));
+    const endInput = /** @type {HTMLInputElement} */ (el("marketEndDate"));
+    const start = (startInput.value || "").trim();
+    const end = (endInput.value || "").trim();
+    if (!start && !end) {
+      el("marketDailyEmpty").hidden = false;
+      el("marketDailyEmpty").textContent = "请至少填写起始日期或结束日期";
+      return;
+    }
+    if (start && end && start > end) {
+      el("marketDailyEmpty").hidden = false;
+      el("marketDailyEmpty").textContent = "起始日期不能晚于结束日期";
+      return;
+    }
+    state.startDate = start;
+    state.endDate = end;
+    state.rangePreset = "";
+    syncRangeUI();
     state.klineCache = {};
     loadKline(true);
   });

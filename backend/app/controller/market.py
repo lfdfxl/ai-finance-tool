@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import date
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -35,6 +36,20 @@ INDEX_OPTIONS = [{"code": code, "name": meta["name"]} for code, meta in INDEXES.
 
 #: 叠加个股只接受 6 位 A 股代码（港股/美股暂无同口径的量能数据）
 _A_SHARE_CODE = re.compile(r"^\d{6}$")
+_DATE_TEXT = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_kline_date(value: Optional[str], label: str) -> Optional[str]:
+    """校验自选日期区间参数，空串按未传处理。"""
+    if not value:
+        return None
+    if not _DATE_TEXT.match(value):
+        raise InvalidParamError(f"{label} 须为 YYYY-MM-DD 格式")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise InvalidParamError(f"{label} 不是有效日期：" + value[:16]) from exc
+    return value
 
 
 @router.get(
@@ -86,8 +101,10 @@ def market_overview(
     "/market/kline",
     summary="指数历史 K 线（日 / 周 / 月）",
     description=(
-        "返回选中指数的日/周/月 K 线，按收盘价形成的历史序列，含开高低收与成交量。\n\n"
+        "返回选中指数的日/周/月 K 线，含开高低收与成交量。\n\n"
         "- `period` 可选 `day` / `week` / `month`；周、月线按自然周/自然月聚合或取上游原生周期；\n"
+        "- 自定义时间段：传 `start` / `end`（`YYYY-MM-DD`，可只传一端），三周期通用，"
+        "与 `limit` 模式互斥（优先按日期区间取数）；不传则按 `limit` 取最近 N 根；\n"
         "- 数据源按轮询分摊，单源报错自动切换至东财 / 腾讯 / 新浪其余厂商，并进入冷却；\n"
         "- 全部上游不可用时若存在近期缓存则展示缓存并在 `meta.warnings` 明示，无缓存时返回 503。"
     ),
@@ -95,7 +112,9 @@ def market_overview(
 def market_kline(
     code: str = Query(DEFAULT_CODE, description="指数代码，如 SH000001"),
     period: str = Query("day", description="K 线周期：day / week / month"),
-    limit: int = Query(60, ge=20, le=1000, description="K 线根数"),
+    limit: int = Query(60, ge=20, le=1000, description="K 线根数（未传 start/end 时生效）"),
+    start: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD（含）"),
+    end: Optional[str] = Query(None, description="结束日期 YYYY-MM-DD（含）"),
     request_id: str = Depends(get_request_id),
     access: None = Depends(require_module("market", "market")),
     container: Container = Depends(get_container),
@@ -107,9 +126,13 @@ def market_kline(
         )
     if period not in KLINE_PERIODS:
         raise InvalidParamError("不支持的 K 线周期：" + period[:16] + "；可选：day、week、month")
+    start_day = _parse_kline_date(start, "start")
+    end_day = _parse_kline_date(end, "end")
+    if start_day and end_day and start_day > end_day:
+        raise InvalidParamError("起始日期不能晚于结束日期")
 
     try:
-        data = container.market_service.kline(code, period, limit)
+        data = container.market_service.kline(code, period, limit, start=start_day, end=end_day)
     except MarketDataSourceError as exc:
         logger.warning("指数 K 线不可用 code=%s period=%s err=%s", code, period, exc)
         raise DataSourceUnavailableError(

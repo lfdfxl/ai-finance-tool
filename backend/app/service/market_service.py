@@ -291,14 +291,22 @@ class MarketService:
         ]
 
     def kline(
-        self, code: str = DEFAULT_CODE, period: str = "day", limit: int = 60
+        self,
+        code: str = DEFAULT_CODE,
+        period: str = "day",
+        limit: int = 60,
+        *,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
     ) -> MarketKline:
-        """取选中指数的日/周/月 K 线（收盘价历史序列）。
+        """取选中指数的日/周/月 K 线，支持按自定义起止日期或最近 N 根。
 
         Args:
             code: 指数代码（须在 ``INDEXES`` 中）。
             period: ``day`` / ``week`` / ``month``。
-            limit: K 线根数，夹到 ``[20, 1000]``。
+            limit: K 线根数，夹到 ``[20, 1000]``（区间模式下仅作上游取数保护）。
+            start: 起始日期 ``YYYY-MM-DD``（含）。
+            end: 结束日期 ``YYYY-MM-DD``（含）。
 
         Raises:
             MarketDataSourceError: 所有上游均不可用且无缓存。
@@ -306,22 +314,34 @@ class MarketService:
         selected = code if code in INDEXES else DEFAULT_CODE
         period = period if period in KLINE_PERIODS else "day"
         limit = max(20, min(int(limit), 1000))
+        range_mode = bool(start or end)
 
         drain = getattr(self.provider, "drain_warnings", None)
         try:
-            bars = self.provider.fetch_bars(selected, period, limit)
+            bars = self.provider.fetch_bars(
+                selected, period, limit, start=start, end=end
+            )
         except MarketDataSourceError:
             if drain is not None:
                 drain()
             raise
         warnings = drain() if drain is not None else []
+        out = self._to_daily_bars(bars)
+        if range_mode and not out:
+            warnings.append("所选时间段内没有可用的 K 线数据，请调整起止日期")
+        elif range_mode and start and out and out[0].date > start:
+            warnings.append(f"起始日期 {start} 非交易日，已展示其后首个交易日")
 
         return MarketKline(
             code=selected,
             name=INDEXES[selected]["name"],
             period=period,  # type: ignore[arg-type]
-            limit=limit,
-            bars=self._to_daily_bars(bars),
+            limit=6000 if range_mode else limit,
+            start=start,
+            end=end,
+            rangeFrom=out[0].date if out else None,
+            rangeTo=out[-1].date if out else None,
+            bars=out,
             meta=MarketKlineMeta(
                 asOf=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 code=selected,
