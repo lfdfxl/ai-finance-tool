@@ -973,3 +973,21 @@ P50 明显靠下）。用户拿它当「基准线」读图，基准线自己漂�
   必须按最新交易日过滤后再画分时。
 - 北证50 在东财 secid 里记作 `0.899050`，映射到腾讯/新浪代码时不能只看市场位，
   否则会拼成 `sz899050` 而丢掉北证数据。
+
+### 35. 桌面三栏 grid 在移动端未撤销导致整页压窄（2026-12-24）
+
+**现象**：手机视口（390px）下整页内容被压在左侧 204px 窄条内，右侧大片空白；
+指数标题「上证指数」竖排成单字，周期切换按钮溢出卡片，图表挤到 154px 宽。
+
+**根因**：`.body:has(> .rail)` 的三栏 `grid-template-columns: 204px minmax(0,1fr) 300px`
+在 `@media (max-width: 960px)` 里只隐藏了 `.sidebar`，既没把 `.body` 恢复为 flex，
+也没隐藏 `.rail`。`.sidebar` 退出网格流后，`.content` 占首列 204px、`.rail` 被挤成
+29px 竖排、末列 300px 空置，计算值为 `204px 0px 300px`。
+
+**修法**：≤960px 断点内显式写 `.body:has(> .rail){display:flex}` 与
+`.body>.rail{display:none}`；≤720px 给 `.market-chart-head` / `.market-days` 补
+`flex-wrap:wrap`、标题 `white-space:nowrap`，防止超窄屏与长标题再次挤压。
+同时递增 `index.html` 的 `app.css?v=` 参数，避免手机内置浏览器缓存旧样式。
+
+**教训**：新增桌面级 `:has()` / 多列 grid 布局时，必须在同一提交里补齐移动断点
+（含列的 display 复位与辅助轨隐藏），并用真实手机视口实测，不能只看宽度媒体查询是否写了。

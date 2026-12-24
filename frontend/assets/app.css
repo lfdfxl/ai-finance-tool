@@ -732,6 +732,11 @@ input, select { font-family: inherit; font-size: inherit; color: var(--text); }
 /* 响应式 */
 @media (max-width: 960px) {
   .sidebar { display: none; }
+  /* 桌面三栏 grid 在窄屏必须撤销：否则 .sidebar 退出网格流后，
+     .content 会占 204px 首列、.rail 挤出 29px 竖排文字、末列 300px 空置，
+     整页被压成窄条。手机端直接隐藏详情轨，主内容占满全宽。 */
+  .body:has(> .rail) { display: flex; }
+  .body > .rail { display: none; }
   .chart-box { height: 380px; }
   .toolbar-row { gap: 12px; }
   /* 窄屏下图例会换行，角标挪到底部，避免压住图例 */
@@ -1723,6 +1728,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .market-card-price { font-size: 19px; }
   .market-chart { height: 260px; }
   .market-chart-daily { height: 240px; }
+  /* 指数标题与周期按钮在窄屏允许换行，防止标题被压成竖排单字、按钮溢出卡片 */
+  .market-chart-head { flex-wrap: wrap; }
+  .market-chart-head .market-days { flex-wrap: wrap; }
+  .market-selected { white-space: nowrap; }
+  .market-chart-tools { row-gap: 8px; }
 }
 
 /* ===========================================================================
