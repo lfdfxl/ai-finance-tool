@@ -8,7 +8,7 @@
      - 卡片展示值全部是后端格式化好的字符串，这里不做任何数值运算；
      - 指数主图支持「分时 / 日K / 周K / 月K」自由切换，历史图可选 K 线或收盘线；
      - 后端三家数据源轮询 + 失败自动切换，降级/陈旧缓存提示在 meta.warnings 明示；
-     - 历史图按 code+period+limit 在前端短缓存，切回来不必重新回源。
+     - 历史图按 code+period+(时间段或根数) 在前端短缓存，切回来不必重新回源。
    =========================================================================== */
 
 import { buildIntradayOption, buildKlineOption, buildTurnoverOption } from "./charts.js";
@@ -250,7 +250,9 @@ function isRangeMode() {
 function syncRangeUI() {
   const startInput = /** @type {HTMLInputElement} */ (el("marketStartDate"));
   const endInput = /** @type {HTMLInputElement} */ (el("marketEndDate"));
-  startInput.max = todayISO();
+  startInput.min = "2005-01-01";
+  startInput.max = state.endDate || todayISO();
+  endInput.min = state.startDate || "2005-01-01";
   endInput.max = todayISO();
   startInput.value = state.startDate;
   endInput.value = state.endDate;
@@ -354,6 +356,7 @@ function loadKline(force) {
   const cached = state.klineCache[key];
   if (!force && cached) {
     klineSeq += 1; // 取消仍在途的旧请求，避免其回包覆盖当前缓存
+    state.klineLoading = false;
     renderKline(cached);
     return;
   }
@@ -389,21 +392,36 @@ function loadKline(force) {
     });
 }
 
+/** 清空上一张 K 线并按当前指数/周期/时间段强制回源，避免切换瞬间显示旧指数图。 */
+function reloadKline() {
+  el("marketDaily").hidden = true;
+  el("marketDailyCaption").textContent = "正在加载…";
+  loadKline(true);
+}
+
+/** 概览请求序号：快速切换指数时只允许最新一次响应落地。 */
+let overviewSeq = 0;
+
 /**
- * 拉取概览 + 按当前周期渲染指数主图。
+ * 拉取概览 + 渲染指数卡片与分时。
+ *
+ * 历史图（日/周/月 K）由切换指数、周期与刷新的事件处理器直接驱动，
+ * 不再经由概览回调间接触发，避免概览晚返回时拉到已过期的指数或吞掉切换请求。
  *
  * @returns {void}
  */
 function load() {
-  if (state.loading) return;
+  const reqSeq = ++overviewSeq;
+  const code = state.selected;
   setBusy(true);
   showWarning("");
 
   const url =
-    "/market/overview?code=" + encodeURIComponent(state.selected) + "&days=" + state.days;
+    "/market/overview?code=" + encodeURIComponent(code) + "&days=" + state.days;
 
   getJson(url)
     .then(function (/** @type {MarketPayload} */ payload) {
+      if (reqSeq !== overviewSeq || payload.selected !== state.selected) return;
       state.payload = payload;
       renderCards(payload);
       renderMeta(payload);
@@ -411,18 +429,18 @@ function load() {
         renderIntraday(payload);
       } else {
         applyPeriodUI();
-        loadKline();
       }
       const warnings = payload.meta.warnings || [];
       showWarning(warnings.join("；"));
     })
     .catch(function (err) {
+      if (reqSeq !== overviewSeq) return;
       const msg = err && err.message ? err.message : String(err);
       showWarning("大盘数据获取失败：" + msg);
       el("marketAsOf").textContent = "取数失败，请稍后重试";
     })
     .then(function () {
-      setBusy(false);
+      if (reqSeq === overviewSeq) setBusy(false);
     });
 }
 
@@ -612,6 +630,7 @@ export function initMarketView() {
   el("marketRefresh").addEventListener("click", function () {
     state.klineCache = {};
     load();
+    if (state.period !== "intraday") reloadKline();
   });
 
   el("marketPeriods").addEventListener("click", function (event) {
@@ -623,8 +642,11 @@ export function initMarketView() {
     state.period = period;
     applyPeriodUI();
     if (period === "intraday") {
-      if (state.payload) renderIntraday(state.payload);
-      else load();
+      if (state.payload && state.payload.selected === state.selected) {
+        renderIntraday(state.payload);
+      } else {
+        load();
+      }
     } else {
       loadKline();
     }
@@ -678,9 +700,15 @@ export function initMarketView() {
     const endInput = /** @type {HTMLInputElement} */ (el("marketEndDate"));
     const start = (startInput.value || "").trim();
     const end = (endInput.value || "").trim();
+    const isoDate = /^\d{4}-\d{2}-\d{2}$/;
     if (!start && !end) {
       el("marketDailyEmpty").hidden = false;
       el("marketDailyEmpty").textContent = "请至少填写起始日期或结束日期";
+      return;
+    }
+    if ((start && !isoDate.test(start)) || (end && !isoDate.test(end))) {
+      el("marketDailyEmpty").hidden = false;
+      el("marketDailyEmpty").textContent = "日期格式须为 YYYY-MM-DD";
       return;
     }
     if (start && end && start > end) {
@@ -706,6 +734,7 @@ export function initMarketView() {
     state.klineCache = {};
     markActive(code);
     load();
+    if (state.period !== "intraday") reloadKline();
   });
 
   el("turnoverYears").addEventListener("click", function (event) {
@@ -755,7 +784,7 @@ export function showMarketView() {
     showSectorView();
     return;
   }
-  if (!state.payload) {
+  if (!state.payload || state.payload.selected !== state.selected) {
     load();
   } else {
     if (state.charts.intraday) state.charts.intraday.resize();

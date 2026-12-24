@@ -330,13 +330,19 @@ class MarketService:
         if range_mode and not out:
             warnings.append("所选时间段内没有可用的 K 线数据，请调整起止日期")
         elif range_mode and start and out and out[0].date > start:
-            warnings.append(f"起始日期 {start} 非交易日，已展示其后首个交易日")
+            gap = (date.fromisoformat(out[0].date) - date.fromisoformat(start)).days
+            if gap <= 7:
+                warnings.append(f"起始日期 {start} 非交易日，已展示其后首个交易日")
+            else:
+                warnings.append(
+                    f"上游历史最早可追溯至 {out[0].date}，{start} 之前暂无数据"
+                )
 
         return MarketKline(
             code=selected,
             name=INDEXES[selected]["name"],
             period=period,  # type: ignore[arg-type]
-            limit=6000 if range_mode else limit,
+            limit=max(6000, len(out)) if range_mode else limit,
             start=start,
             end=end,
             rangeFrom=out[0].date if out else None,

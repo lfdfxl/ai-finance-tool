@@ -24,6 +24,7 @@ import json
 import logging
 import random
 import re
+import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -558,11 +559,22 @@ class _TencentSource(_HttpMixin):
         pre_close = _dec(qt[4]) if len(qt) > 4 else None
         return trade_date, pre_close, points
 
+    #: 单次区间请求最多切 12 段（约 36 年），防止超长区间放大上游请求
+    _MAX_SEGMENTS = 12
+
     @staticmethod
     def _range_segments(start: Optional[str], end: Optional[str]) -> List[Tuple[str, str]]:
-        """把自定义区间切成 ≤3 年的段，绕开腾讯单次 count 截断（count 优先于 start）。"""
-        start_d = date.fromisoformat(start) if start else date(2005, 1, 1)
-        end_d = date.fromisoformat(end) if end else date.today()
+        """把自定义区间切成 ≤3 年的段，绕开腾讯单次 count 截断（count 优先于 start）。
+
+        只传 ``end`` 时不再从 2005 年起空打多段：回推 3 年窗口即可覆盖该 end，
+        避免 5～6 次完全落在 end 之后的无效请求。
+        """
+        today = date.today()
+        end_d = min(date.fromisoformat(end), today) if end else today
+        if start:
+            start_d = date.fromisoformat(start)
+        else:
+            start_d = date(max(2005, end_d.year - 2), 1, 1)
         if start_d > end_d:
             raise MarketDataSourceError("起始日期晚于结束日期")
         out: List[Tuple[str, str]] = []
@@ -571,6 +583,8 @@ class _TencentSource(_HttpMixin):
             seg_end = min(date(cur.year + 2, 12, 31), end_d)
             out.append((cur.isoformat(), seg_end.isoformat()))
             cur = date(seg_end.year + 1, 1, 1)
+        if len(out) > _TencentSource._MAX_SEGMENTS:
+            raise MarketDataSourceError("请求区间跨度过长，请缩短起止日期")
         return out
 
     def fetch_bars(
@@ -596,6 +610,12 @@ class _TencentSource(_HttpMixin):
             payload = self._get_tx(_TX_KLINE_URL, {"param": param})
             node = ((payload.get("data") or {}).get(tx) or {})
             rows = node.get(period) or node.get("qfq" + period) or []
+            if not rows:
+                # 分段已裁到 <= end 且不请求未来：历史段空返回属上游异常，
+                # 不能静默跳过，否则整段历史会从图里消失且无任何提示。
+                raise MarketDataSourceError(
+                    f"腾讯 K 线分段返回为空：{seg_start} ~ {seg_end}"
+                )
             for row in rows:
                 parts = list(row) if isinstance(row, (list, tuple)) else str(row).split(",")
                 if len(parts) < 6:
@@ -626,6 +646,9 @@ class _SinaSource(_HttpMixin):
     """新浪行情适配器：完整快照 + 1 分钟分时 + 240 分钟日线（周/月由日线聚合）。"""
 
     name = "sina"
+    #: 实测 ``CN_MarketDataService.getKLineData`` 即使请求 datalen=1023 也只返回
+    #: 最近 400 根日线（约 1.6 年）；按 1023 估算深度会导致大量区间请求白打新浪再切源。
+    _MAX_DEPTH = 400
 
     def __init__(self, provider: Any) -> None:
         self._p = provider
@@ -790,20 +813,21 @@ class _SinaSource(_HttpMixin):
         end: Optional[str] = None,
     ) -> List[DailyBar]:
         symbol = _tx_code(meta["secid"], code)
+        cap = self._MAX_DEPTH
         datalen = limit
         if period == "week":
-            datalen = min(1023, max(limit * 7, 250))
+            datalen = min(cap, max(limit * 7, 250))
         elif period == "month":
-            datalen = min(1023, max(limit * 31, 500))
+            datalen = min(cap, max(limit * 31, 500))
         if start or end:
-            # 新浪只支持「最近 N 根」，按起始日期估算需要回看多少根（上限 1023）
+            # 新浪只支持「最近 N 根」，按起始日期估算需要回看多少根（实测上限 400）
             span_days = max(0, (date.today() - date.fromisoformat(start)).days) if start else 365
             if period == "day":
-                datalen = min(1023, max(400, int(span_days * 0.75) + 30))
+                datalen = min(cap, max(400, int(span_days * 0.75) + 30))
             elif period == "week":
-                datalen = min(1023, max(250, int(span_days / 7) + 20))
+                datalen = min(cap, max(250, int(span_days / 7) + 20))
             else:
-                datalen = min(1023, max(120, int(span_days / 30) + 12))
+                datalen = min(cap, max(120, int(span_days / 30) + 12))
         rows = self._get_sina_jsonp(symbol, scale=240, datalen=datalen)
         bars: List[DailyBar] = []
         for row in rows:
@@ -826,11 +850,20 @@ class _SinaSource(_HttpMixin):
         if not bars:
             raise MarketDataSourceError("新浪日线未返回有效数据")
         out = bars[-limit:] if period == "day" else self._aggregate(bars, period, limit)
-        if start and out:
+        if start or end:
+            # 必须同时校验起点和终点：只传过去某 end 时新浪只给最近 400 根，
+            # 过滤后为空却按「空区间」返回会掩盖上游深度不足、阻断自动切源。
+            out = [
+                b for b in out
+                if (not start or b.trade_date >= start) and (not end or b.trade_date <= end)
+            ]
             tolerance = 20 if period == "day" else 45
-            first_day = date.fromisoformat(out[0].trade_date)
-            if first_day > date.fromisoformat(start) + timedelta(days=tolerance):
+            if not out:
+                raise MarketDataSourceError("新浪历史深度不足以覆盖指定时间段")
+            if start and date.fromisoformat(out[0].trade_date) > date.fromisoformat(start) + timedelta(days=tolerance):
                 raise MarketDataSourceError("新浪历史深度不足以覆盖指定起始日期")
+            if end and date.fromisoformat(end) <= date.today() and date.fromisoformat(out[-1].trade_date) < date.fromisoformat(end) - timedelta(days=tolerance):
+                raise MarketDataSourceError("新浪历史深度不足以覆盖指定结束日期")
         return out
 
 
@@ -867,26 +900,30 @@ class MarketSourcePool:
         self._cursor = random.randrange(len(self.vendors))
         self._down_until: Dict[str, float] = {v: 0.0 for v in self.vendors}
         self._fails: Dict[str, int] = {v: 0 for v in self.vendors}
-        #: 累计降级提示，由上层 drain_warnings() 取走写进 meta.warnings
-        self.warnings: List[str] = []
+        #: 轮询游标 / 冷却表跨请求共享，需加锁保护读改写
+        self._lock = threading.RLock()
+
+    @property
+    def warnings(self) -> List[str]:
+        """本次请求的降级提示，由 provider 的 per-request scope 隔离。"""
+        return self._provider.warnings
 
     def drain_warnings(self) -> List[str]:
-        """取出并清空自上次调用以来产生的降级提示。"""
-        out = list(self.warnings)
-        self.warnings.clear()
-        return out
+        """取出并清空本次请求的降级提示。"""
+        return self._provider.drain_warnings()
 
     def status(self) -> Dict[str, Dict[str, Any]]:
         """健康状态（供排查/日志）：冷却中、连续失败次数。"""
         now = time.time()
-        return {
-            v: {
-                "down": self._down_until[v] > now,
-                "cooldownSeconds": max(0, int(self._down_until[v] - now)),
-                "fails": self._fails[v],
+        with self._lock:
+            return {
+                v: {
+                    "down": self._down_until[v] > now,
+                    "cooldownSeconds": max(0, int(self._down_until[v] - now)),
+                    "fails": self._fails[v],
+                }
+                for v in self.vendors
             }
-            for v in self.vendors
-        }
 
     def call(self, capability: str, action: Callable[[str], _T]) -> Tuple[str, _T]:
         """按轮询顺序调用各厂商，返回 ``(成功厂商, 结果)``。
@@ -896,39 +933,45 @@ class MarketSourcePool:
         """
         now = time.time()
         total = len(self.vendors)
-        start = self._cursor % total
-        order = [(start + off) % total for off in range(total)]
-        healthy = [i for i in order if self._down_until[self.vendors[i]] <= now]
-        probe = healthy or sorted(order, key=lambda i: self._down_until[self.vendors[i]])
+        with self._lock:
+            start = self._cursor % total
+            order = [(start + off) % total for off in range(total)]
+            healthy = [i for i in order if self._down_until[self.vendors[i]] <= now]
+            probe = healthy or sorted(order, key=lambda i: self._down_until[self.vendors[i]])
         errors: List[str] = []
         for idx in probe:
             name = self.vendors[idx]
             try:
+                # 网络请求在锁外执行，避免阻塞其它并发请求
                 result = action(name)
-                self._fails[name] = 0
-                self._down_until[name] = 0.0
-                self._cursor = (idx + 1) % total
-                if idx != start and start in healthy:
-                    msg = f"{capability} 主数据源 {self.vendors[start]} 不可用，已自动切换至 {name}"
-                    logger.warning(msg)
-                    self.warnings.append(msg)
-                return name, result
             except MarketDataSourceError as exc:
-                self._fails[name] += 1
-                if isinstance(exc, _RateLimited):
-                    cooldown = _COOLDOWN_RATE_LIMIT
-                else:
-                    cooldown = min(
-                        self.cooldown_base * (2 ** (self._fails[name] - 1)),
-                        self.cooldown_max,
-                    )
-                self._down_until[name] = time.time() + cooldown
+                with self._lock:
+                    self._fails[name] += 1
+                    if isinstance(exc, _RateLimited):
+                        cooldown = _COOLDOWN_RATE_LIMIT
+                    else:
+                        cooldown = min(
+                            self.cooldown_base * (2 ** (self._fails[name] - 1)),
+                            self.cooldown_max,
+                        )
+                    self._down_until[name] = time.time() + cooldown
                 errors.append(f"{name}: {exc}")
                 logger.warning(
                     "大盘数据源失败，切换下一个 capability=%s vendor=%s cooldown=%.0fs err=%s",
                     capability, name, cooldown, exc,
                 )
-        self._cursor = (start + 1) % total
+                continue
+            with self._lock:
+                self._fails[name] = 0
+                self._down_until[name] = 0.0
+                self._cursor = (idx + 1) % total
+            if idx != start and start in healthy:
+                msg = f"{capability} 主数据源 {self.vendors[start]} 不可用，已自动切换至 {name}"
+                logger.warning(msg)
+                self.warnings.append(msg)
+            return name, result
+        with self._lock:
+            self._cursor = (start + 1) % total
         raise MarketDataSourceError(
             f"{capability} 所有数据源均不可用 -> " + " | ".join(errors)
         )

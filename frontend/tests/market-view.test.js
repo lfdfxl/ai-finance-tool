@@ -305,3 +305,17 @@ test("日/周/月 K 线支持自定义时间段：快捷区间 + 起止日期输
     "概览晚返回时不得把用户已选周期重置回 intraday"
   );
 });
+
+test("指数切换与刷新直接驱动K线，概览响应按序号与选中代码校验", () => {
+  const viewJs = readFileSync(join(root, "assets/market/view.js"), "utf8");
+  assert.match(viewJs, /let overviewSeq = 0;/, "概览须有请求序号");
+  assert.match(viewJs, /payload\.selected !== state\.selected/, "概览回包须校验选中代码");
+  assert.match(viewJs, /if \(state\.period !== "intraday"\) reloadKline\(\);/, "切换指数须直接刷新K线");
+  assert.match(viewJs, /function reloadKline\(\)/, "切换瞬间应隐藏旧指数K线");
+  assert.ok(viewJs.includes("const isoDate = /^\\d{4}-\\d{2}-\\d{2}$/;"), "自定义日期须做格式校验");
+  assert.match(
+    viewJs,
+    /klineSeq \+= 1; \/\/ 取消仍在途的旧请求[\s\S]{0,120}state\.klineLoading = false;/,
+    "命中缓存须复位 klineLoading"
+  );
+});

@@ -22,10 +22,12 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from contextvars import ContextVar
 from datetime import datetime
 from decimal import Decimal
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import httpx
 
@@ -72,6 +74,13 @@ _STALE_QUOTE = 600.0
 _STALE_INTRADAY = 900.0
 _STALE_DAILY = 3600.0
 
+#: 每次请求的独立状态（来源厂商与降级告警）。FastAPI 同步路由在线程池中执行，
+#: ContextVar 会随 anyio 的工作线程传播且各请求互不共享，避免并发时
+#: meta.source / meta.warnings 串味。
+_REQUEST_SCOPE: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
+    "market_request_scope", default=None
+)
+
 
 class MarketDataProvider:
     """取主要指数的大盘数据。
@@ -108,9 +117,11 @@ class MarketDataProvider:
         self._quote_cache: Tuple[float, Dict[str, IndexQuote]] = (0.0, {})
         self._intraday_cache: Dict[str, Tuple[float, str, Optional[Decimal], List[IntradayPoint]]] = {}
         self._daily_cache: Dict[Tuple[str, ...], Tuple[float, List[DailyBar]]] = {}
+        #: 与上述缓存一一对应的命中厂商，缓存命中时仍需如实回填 meta.source
+        self._quote_vendor = ""
+        self._intraday_vendors: Dict[str, str] = {}
+        self._daily_vendors: Dict[Tuple[str, ...], str] = {}
         self.pool = pool or MarketSourcePool(self)
-        #: 最近一次成功取数来源，写入 meta.source 便于核对
-        self.last_sources: Dict[str, str] = {}
 
     # ------------------------------------------------------------------ 基础设施
     @property
@@ -149,9 +160,35 @@ class MarketDataProvider:
         """数据源是否可用（供健康检查展示）。"""
         return True
 
+    @staticmethod
+    def _scope() -> Dict[str, Any]:
+        """获取当前请求的独立状态（来源与告警）。"""
+        scope = _REQUEST_SCOPE.get()
+        if scope is None:
+            scope = {"sources": {}, "warnings": []}
+            _REQUEST_SCOPE.set(scope)
+        return scope
+
+    @property
+    def last_sources(self) -> Dict[str, str]:
+        """本次请求实际命中的厂商，写入 meta.source（按请求隔离）。"""
+        return self._scope()["sources"]
+
+    @last_sources.setter
+    def last_sources(self, value: Dict[str, str]) -> None:
+        self._scope()["sources"] = value
+
+    @property
+    def warnings(self) -> List[str]:
+        """本次请求累积的降级/缓存提示（按请求隔离）。"""
+        return self._scope()["warnings"]
+
     def drain_warnings(self) -> List[str]:
-        """取出并清空数据源降级提示，供上层写入 meta.warnings。"""
-        return self.pool.drain_warnings()
+        """取出并清空当前请求的数据源降级提示，供上层写入 meta.warnings。"""
+        box = self.warnings
+        out = list(box)
+        box.clear()
+        return out
 
     def source_status(self) -> Dict[str, Dict[str, object]]:
         """各厂商冷却与失败状态（供运维排查）。"""
@@ -178,6 +215,8 @@ class MarketDataProvider:
         if not force and cached and now - stamp < _TTL_QUOTE:
             hit = [cached[c] for c in wanted if c in cached]
             if len(hit) == len(wanted):
+                if self._quote_vendor:
+                    self.last_sources["quotes"] = self._quote_vendor
                 return hit
 
         def action(vendor: str) -> List[IndexQuote]:
@@ -185,10 +224,13 @@ class MarketDataProvider:
 
         try:
             vendor, result = self.pool.call("快照", action)
+            self._quote_vendor = vendor
             self.last_sources["quotes"] = vendor
         except MarketDataSourceError as exc:
             if cached and now - stamp < _STALE_QUOTE:
-                self.pool.warnings.append(self._stale_warning("快照", stamp, _TTL_QUOTE))
+                self.warnings.append(self._stale_warning("快照", stamp, _TTL_QUOTE))
+                if self._quote_vendor:
+                    self.last_sources["quotes"] = self._quote_vendor
                 hit = [cached[c] for c in wanted if c in cached]
                 if hit:
                     return hit
@@ -215,6 +257,9 @@ class MarketDataProvider:
         now = time.time()
         cached = self._intraday_cache.get(code)
         if not force and cached and now - cached[0] < _TTL_INTRADAY:
+            cached_vendor = self._intraday_vendors.get(code)
+            if cached_vendor:
+                self.last_sources["intraday"] = cached_vendor
             return cached[1], cached[2], cached[3]
 
         def action(vendor: str) -> Tuple[str, Optional[Decimal], List[IntradayPoint]]:
@@ -222,12 +267,16 @@ class MarketDataProvider:
 
         try:
             vendor, (trade_date, pre_close, points) = self.pool.call("分时", action)
+            self._intraday_vendors[code] = vendor
             self.last_sources["intraday"] = vendor
         except MarketDataSourceError:
             if cached and now - cached[0] < _STALE_INTRADAY:
-                self.pool.warnings.append(
+                self.warnings.append(
                     self._stale_warning("分时", cached[0], _TTL_INTRADAY)
                 )
+                cached_vendor = self._intraday_vendors.get(code)
+                if cached_vendor:
+                    self.last_sources["intraday"] = cached_vendor
                 return cached[1], cached[2], cached[3]
             raise
 
@@ -298,6 +347,9 @@ class MarketDataProvider:
             and now - cached[0] < _TTL_DAILY
             and (range_mode or len(cached[1]) >= limit)
         ):
+            cached_vendor = self._daily_vendors.get(key)
+            if cached_vendor:
+                self.last_sources["bars:" + period] = cached_vendor
             return self._filter_bars(cached[1], start, end, limit, range_mode)
 
         def action(vendor: str) -> List[DailyBar]:
@@ -307,12 +359,16 @@ class MarketDataProvider:
 
         try:
             vendor, bars = self.pool.call(period.upper() + "K线", action)
+            self._daily_vendors[key] = vendor
             self.last_sources["bars:" + period] = vendor
         except MarketDataSourceError:
             if cached and now - cached[0] < _STALE_DAILY:
-                self.pool.warnings.append(
+                self.warnings.append(
                     self._stale_warning(period + " K 线", cached[0], _TTL_DAILY)
                 )
+                cached_vendor = self._daily_vendors.get(key)
+                if cached_vendor:
+                    self.last_sources["bars:" + period] = cached_vendor
                 return self._filter_bars(cached[1], start, end, limit, range_mode)
             raise
 
@@ -321,7 +377,9 @@ class MarketDataProvider:
         if len(self._daily_cache) >= 48:
             for old_key in sorted(self._daily_cache, key=lambda k: self._daily_cache[k][0])[:24]:
                 self._daily_cache.pop(old_key, None)
+                self._daily_vendors.pop(old_key, None)
         self._daily_cache[key] = (now, bars)
+        self._daily_vendors[key] = vendor
         return self._filter_bars(bars, start, end, limit, range_mode)
 
     def fetch_daily(
