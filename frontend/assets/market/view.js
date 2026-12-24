@@ -296,7 +296,8 @@ function klineKey() {
  * @returns {void}
  */
 function renderIntraday(payload) {
-  state.period = "intraday";
+  // 不要在这里改写 state.period：概览请求可能晚于用户切换日/周/月返回，
+  // 强行置回 intraday 会让后续自定义时间段请求带上非法周期。
   applyPeriodUI();
   if (!state.charts.intraday) {
     state.charts.intraday = echarts.init(el("marketIntraday"), null, { renderer: "canvas" });

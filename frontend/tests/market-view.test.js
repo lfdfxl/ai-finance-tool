@@ -299,4 +299,9 @@ test("日/周/月 K 线支持自定义时间段：快捷区间 + 起止日期输
   assert.match(viewJs, /&start=/, "请求须透传 start");
   assert.match(viewJs, /&end=/, "请求须透传 end");
   assert.match(viewJs, /function klineLimit\(\) \{\s*return state\.days;/, "根数模式不应再按周期写死");
+  assert.doesNotMatch(
+    viewJs,
+    /function renderIntraday\(payload\) \{\s*state\.period = "intraday";/,
+    "概览晚返回时不得把用户已选周期重置回 intraday"
+  );
 });
