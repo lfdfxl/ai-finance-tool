@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { buildDailyOption, buildIntradayOption, buildTurnoverOption, MARKET_COLOR } from "../assets/market/charts.js";
+import { buildDailyOption, buildIntradayOption, buildKlineOption, buildTurnoverOption, MARKET_COLOR } from "../assets/market/charts.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const indexHtml = readFileSync(join(root, "index.html"), "utf8");
@@ -82,14 +82,23 @@ test("分时图：Y 轴范围必须包含昨收（否则基准线跑到画布外
   assert.ok(yAxis.max > 3606.49, "Y 轴上界应高于当日最高价");
 });
 
-test("分时图：均价缺失时给占位符而不是 0", () => {
-  const option = buildIntradayOption({
+test("分时图：均价全缺失时不画空图例，部分缺失时给占位符而不是 0", () => {
+  const noAvg = buildIntradayOption({
     date: "2026-11-27",
     preClose: 3000,
     points: [{ time: "09:30", price: 3010, avgPrice: null, volume: null }]
   });
-  const series = /** @type {any[]} */ (option.series);
-  assert.deepEqual(series[1].data, ["-"]);
+  assert.equal(/** @type {any[]} */ (noAvg.series).length, 1, "备份源无均价时不应画空均价线");
+
+  const partial = buildIntradayOption({
+    date: "2026-11-27",
+    preClose: 3000,
+    points: [
+      { time: "09:30", price: 3010, avgPrice: null, volume: null },
+      { time: "09:31", price: 3012, avgPrice: 3011, volume: null }
+    ]
+  });
+  assert.deepEqual(/** @type {any[]} */ (partial.series)[1].data, ["-", 3011]);
 });
 
 const daily = {
@@ -203,21 +212,22 @@ test("量能图：x 轴日期与数据点对齐", () => {
   ]);
 });
 
-test("分时与日线是两张独立卡片：区间按钮只属于日线", () => {
+test("指数主图支持分时 / 日K / 周K / 月K 切换与 K线/收盘线切换", () => {
   const html = readFileSync(join(root, "index.html"), "utf8");
   const view = html.slice(html.indexOf('id="viewMarket"'));
-  const panels = [...view.matchAll(/<section class="card market-chart-panel">([\s\S]*?)<\/section>/g)]
-    .map((m) => m[1]);
+  const panel = view.match(/<section class="card market-chart-panel" id="marketIndexPanel">([\s\S]*?)<\/section>/);
+  assert.ok(panel, "缺少统一的指数主图卡片 #marketIndexPanel");
+  const body = panel[1];
 
-  assert.ok(panels.length >= 2, "大盘图表应有分时、日线两张卡片");
-  const intraday = panels.find((p) => p.includes('id="marketIntraday"'));
-  const daily = panels.find((p) => p.includes('id="marketDaily"'));
-  assert.ok(intraday && daily, "缺少分时或日线卡片");
-
-  assert.ok(!intraday.includes("data-market-days"), "20/60/120 区间按钮不应放在分时卡片里");
-  assert.ok(daily.includes("data-market-days"), "区间按钮应放在日线卡片标题行");
-  assert.ok(daily.includes('id="marketDailyCaption"'), "日线卡片需保留可更新的标题");
-  assert.ok(intraday.includes('id="marketIntradayCaption"'), "分时卡片仍需显示取数日期");
+  for (const period of ["intraday", "day", "week", "month"]) {
+    assert.ok(body.includes(`data-market-period="${period}"`), `缺少 ${period} 周期按钮`);
+  }
+  for (const style of ["candle", "close"]) {
+    assert.ok(body.includes(`data-kline-style="${style}"`), `缺少 ${style} 样式按钮`);
+  }
+  assert.ok(body.includes('id="marketIntraday"') && body.includes('id="marketDaily"'));
+  assert.ok(body.includes('id="marketIntradayCaption"') && body.includes('id="marketDailyCaption"'));
+  assert.ok(body.includes("data-market-days=\"60\""), "日线区间按钮应保留");
 });
 
 test("分时图有图例：指数与均价都要能认出来", () => {
@@ -244,4 +254,26 @@ test("日 K 图有图例：蜡烛与成交量分别标注", () => {
   assert.ok(option.legend, "日 K 图缺少图例");
   const names = /** @type {any[]} */ (option.series).map((s) => s.name);
   assert.deepEqual(names, ["日K", "成交量（亿手）"]);
+});
+
+test("历史图：日/周/月 K 线带 MA5/10/20 与缩放，收盘线模式用收盘价折线", () => {
+  const bars = daily.bars.concat([
+    { date: "2026-11-28", open: 3606.49, close: 3500, high: 3620, low: 3480, volume: 7.1 }
+  ]);
+  for (const [period, label] of [["day", "日K"], ["week", "周K"], ["month", "月K"]]) {
+    const option = /** @type {any} */ (buildKlineOption(bars, { period, style: "candle" }));
+    const names = option.series.map((/** @type {any} */ s) => s.name);
+    assert.equal(names[0], label);
+    assert.deepEqual(names.slice(1, 4), ["MA5", "MA10", "MA20"]);
+    assert.equal(names[4], "成交量（亿手）");
+    assert.ok(option.dataZoom, "历史图应支持缩放");
+    assert.equal(option.series[0].type, "candlestick");
+    assert.equal(option.series[4].data[1].itemStyle.color, MARKET_COLOR.up, "收盘上涨的成交量柱应为红色");
+    assert.equal(option.series[4].data[3].itemStyle.color, MARKET_COLOR.down, "收盘下跌的成交量柱应为绿色");
+  }
+
+  const closeOption = /** @type {any} */ (buildKlineOption(daily.bars, { period: "week", style: "close" }));
+  assert.equal(closeOption.series[0].type, "line");
+  assert.equal(closeOption.series[0].name, "收盘价");
+  assert.deepEqual(closeOption.series[0].data, [3420, 3476.88, 3606.49]);
 });

@@ -102,6 +102,22 @@
  * @property {MarketMeta} meta 来源与口径
  */
 
+/**
+ * 指数历史 K 线接口的 data 段（日 / 周 / 月）。
+ *
+ * @typedef {object} MarketKline
+ * @property {string} code 指数代码
+ * @property {string} name 指数名称
+ * @property {"day"|"week"|"month"} period 周期
+ * @property {number} limit 请求根数
+ * @property {MarketDailyBar[]} bars 按日期升序
+ * @property {object} meta 取数元信息
+ * @property {string} meta.asOf 取数时间
+ * @property {string} meta.source 实际命中的数据源
+ * @property {string[]} meta.warnings 降级/缓存提示
+ * @property {string} meta.disclaimer 免责声明
+ */
+
 export {};
 
 /**

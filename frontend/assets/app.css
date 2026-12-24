@@ -1690,8 +1690,18 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 .market-days { display: flex; gap: 6px; }
 
+/* 指数图周期切换下方的工具行：日期提示 + K线/收盘线 + 日线区间 */
+.market-chart-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 2px;
+}
+
 /* 分时标题右侧的轻提示（日期），不要和日线区间按钮挤在一行 */
 .market-head-hint { margin-left: auto; font-size: 12px; color: var(--text-3); }
+.market-chart-tools .market-head-hint { margin-left: 0; }
 
 .market-daily-title { font-size: 15px; }
 

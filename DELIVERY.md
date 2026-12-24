@@ -2716,6 +2716,44 @@ fund/dca/option.js 1、fund/dca/constants.js 1。
 
 ---
 
+## 26. 大盘多源负载均衡、自动切换与指数多周期图（2026-12-24）
+
+**背景**：阿里云实例 `39.103.85.57` 在 2026-12-23 盘中连续出现
+`/api/v1/market/overview` 返回 503，日志显示 `push2.eastmoney.com/api/qt/ulist.np/get`
+与 `push2his` 全系主机 `RemoteProtocolError: Server disconnected without sending a response`
+（上游对该服务器 IP 的路径/域名级拦截，共 8 次 503）。同日实测腾讯
+`qt.gtimg.cn` / `web.ifzq.gtimg.cn` 与新浪 `hq.sinajs.cn` / `quotes.sina.cn`
+均 200，且覆盖全部 7 个指数（含北证50）的快照、分时与日/周/月 K 线。
+
+**改动**
+
+- 新增 `backend/app/datasource/market_sources.py`：东财 / 腾讯 / 新浪三家独立适配器，
+  统一产出 `IndexQuote` / `IntradayPoint` / `DailyBar`；东财内部多编号主机轮询，
+  单主机探测超时压到 4 秒。
+- `MarketSourcePool` 负责**加权轮询 + 失败自动切换 + 冷却恢复**：随机起点避免多实例
+  同时打同一家；成功即游标前进并清零失败计数；失败按 120s → 240s → 480s（上限 600s）
+  退避冷却，429 直接 600s；全冷却时按到期先后半开探测，上游恢复后自动回切。
+  降级与真实来源写入 `meta.warnings` / `meta.source`。
+- `MarketDataProvider` 增加陈旧缓存兜底：全部上游不可用时，快照/分时/K 线分别在
+  600s / 900s / 3600s 内展示缓存并明示取数时间，而不是立刻 503；无任何缓存才抛错。
+- 新增 `GET /api/v1/market/kline?code=&period=day|week|month&limit=` 与 `MarketKline` DTO，
+  周/月线优先取上游原生周期，新浪源由日线按自然周/月聚合（开取首日、高低取极值、
+  收取末日、量求和）。
+- 前端指数主图合并为单卡周期切换（参考同花顺/东方财富/雪球）：
+  `分时 / 日K / 周K / 月K`，历史图支持 `K 线 / 收盘线`、MA5/10/20、
+  红涨绿跌成交量与 dataZoom 缩放；按 `code|period|limit` 前端短缓存。
+  腾讯/新浪不提供均价线时隐藏均价图例，不臆造换算值。
+
+**验证**
+
+- 阿里云实测：东财被拒时 1.04s 自动切腾讯，快照/分时/周/月 K 在腾讯与新浪间轮询分摊，
+  东财进入 120s 冷却；全部 7 指数均可取数。
+- 新增 `tests/unit/test_market_sources.py` 9 项（三厂商解析、轮询、切换、冷却、
+  429 长冷却、陈旧缓存、服务层与接口校验）；后端全量 **770 passed / 0 failed**，
+  前端 **296 passed**，`tsc -p jsconfig.json` **0 error**。
+
+---
+
 **免责声明**：本工具及其输出的全部数据仅供参考，不构成任何投资建议。行情数据可能延迟或存在缺失，请以交易所及券商官方数据为准。投资有风险，决策需谨慎。
 
 

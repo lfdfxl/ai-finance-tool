@@ -28,6 +28,7 @@ from typing import Dict, List, Optional, Sequence
 from app.datasource.market import (
     DEFAULT_CODE,
     INDEXES,
+    KLINE_PERIODS,
     MarketDataProvider,
     MarketDataSourceError,
 )
@@ -38,6 +39,8 @@ from app.dto.market import (
     IntradayPoint,
     IntradaySeries,
     MarketIndexItem,
+    MarketKline,
+    MarketKlineMeta,
     MarketMeta,
     MarketOverview,
     MarketSummary,
@@ -223,6 +226,11 @@ class MarketService:
 
         summary = self._summary(quotes)
 
+        # 数据源自动切换/陈旧缓存的提示如实透传到页面
+        drain = getattr(self.provider, "drain_warnings", None)
+        if drain is not None:
+            warnings.extend(drain())
+
         return MarketOverview(
             selected=selected,
             indexes=items,
@@ -241,27 +249,84 @@ class MarketService:
             ),
             daily=DailySeries(
                 days=days,
-                bars=[
-                    DailyBar(
-                        date=b.trade_date,
-                        open=float(b.open or b.close or 0),
-                        close=float(b.close or b.open or 0),
-                        high=float(b.high or b.close or 0),
-                        low=float(b.low or b.close or 0),
-                        volume=_to_float(
-                            b.volume / Decimal("100000000") if b.volume is not None else None
-                        ),
-                    )
-                    for b in bars
-                ],
+                bars=self._to_daily_bars(bars),
             ),
             summary=summary,
             meta=MarketMeta(
                 asOf=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 tradeDate=trade_date,
-                source=self.provider.name,
+                source=self._source_label("quotes", "intraday"),
                 cacheTtlSeconds=20,
                 isSample=False,
+                warnings=warnings,
+                disclaimer=_DISCLAIMER,
+            ),
+        )
+
+    def _source_label(self, *keys: str) -> str:
+        """把实际命中的厂商拼进 source，便于核对是否发生自动切换。"""
+        sources = getattr(self.provider, "last_sources", None) or {}
+        hits = [sources.get(k) for k in keys]
+        hits = [h for h in hits if h]
+        if not hits:
+            return self.provider.name
+        unique = list(dict.fromkeys(hits))
+        return "+".join(unique)
+
+    @staticmethod
+    def _to_daily_bars(bars: Sequence) -> List[DailyBar]:
+        """数据源 K 线 → DTO（成交量统一折算为亿手）。"""
+        return [
+            DailyBar(
+                date=b.trade_date,
+                open=float(b.open or b.close or 0),
+                close=float(b.close or b.open or 0),
+                high=float(b.high or b.close or 0),
+                low=float(b.low or b.close or 0),
+                volume=_to_float(
+                    b.volume / Decimal("100000000") if b.volume is not None else None
+                ),
+            )
+            for b in bars
+        ]
+
+    def kline(
+        self, code: str = DEFAULT_CODE, period: str = "day", limit: int = 60
+    ) -> MarketKline:
+        """取选中指数的日/周/月 K 线（收盘价历史序列）。
+
+        Args:
+            code: 指数代码（须在 ``INDEXES`` 中）。
+            period: ``day`` / ``week`` / ``month``。
+            limit: K 线根数，夹到 ``[20, 1000]``。
+
+        Raises:
+            MarketDataSourceError: 所有上游均不可用且无缓存。
+        """
+        selected = code if code in INDEXES else DEFAULT_CODE
+        period = period if period in KLINE_PERIODS else "day"
+        limit = max(20, min(int(limit), 1000))
+
+        drain = getattr(self.provider, "drain_warnings", None)
+        try:
+            bars = self.provider.fetch_bars(selected, period, limit)
+        except MarketDataSourceError:
+            if drain is not None:
+                drain()
+            raise
+        warnings = drain() if drain is not None else []
+
+        return MarketKline(
+            code=selected,
+            name=INDEXES[selected]["name"],
+            period=period,  # type: ignore[arg-type]
+            limit=limit,
+            bars=self._to_daily_bars(bars),
+            meta=MarketKlineMeta(
+                asOf=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                code=selected,
+                period=period,  # type: ignore[arg-type]
+                source=self._source_label("bars:" + period),
                 warnings=warnings,
                 disclaimer=_DISCLAIMER,
             ),

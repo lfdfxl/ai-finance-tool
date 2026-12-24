@@ -1,26 +1,28 @@
 /* ===========================================================================
    大盘数据 —— 视图层
-   作者: WorkBuddy   创建/更新时间: 2026-11-27
-   职责: 拉取 /api/v1/market/overview、渲染指数卡片与两张图，处理交互。
-         图表 option 由 charts.js 的纯函数生成，本文件只管 DOM 与状态。
+   作者: WorkBuddy   创建/更新时间: 2026-12-24
+   职责: 拉取 /api/v1/market/overview 与 /api/v1/market/kline，渲染指数卡片、
+         分时图、日/周/月历史图与量能图，处理周期切换与数据源告警。
 
    约定:
      - 卡片展示值全部是后端格式化好的字符串，这里不做任何数值运算；
-     - 后端 20 秒进程内缓存，手动「刷新」会重新请求，最多拿到 20 秒前的数据，
-       页面上会显示取数时间，不假装实时；
-     - 日线可能因上游不可用而降级为空，此时隐藏日线图并展示提示，
-       当日快照与分时照常可用。
+     - 指数主图支持「分时 / 日K / 周K / 月K」自由切换，历史图可选 K 线或收盘线；
+     - 后端三家数据源轮询 + 失败自动切换，降级/陈旧缓存提示在 meta.warnings 明示；
+     - 历史图按 code+period+limit 在前端短缓存，切回来不必重新回源。
    =========================================================================== */
 
-import { buildDailyOption, buildIntradayOption, buildTurnoverOption } from "./charts.js";
+import { buildIntradayOption, buildKlineOption, buildTurnoverOption } from "./charts.js";
 import { initMarketTabs, initSectorView, showSectorView } from "./sector.js";
 
 /**
  * @typedef {import("./types.js").MarketPayload} MarketPayload
  * @typedef {import("./types.js").MarketTurnover} MarketTurnover
+ * @typedef {import("./types.js").MarketKline} MarketKline
  */
 
 const API = "/api/v1";
+const PERIODS = ["intraday", "day", "week", "month"];
+const PERIOD_LABEL = { intraday: "当日分时", day: "日 K", week: "周 K", month: "月 K" };
 
 /**
  * 模块状态。
@@ -28,6 +30,11 @@ const API = "/api/v1";
  * @type {{
  *   selected: string,
  *   days: number,
+ *   period: string,
+ *   klineStyle: string,
+ *   klineCache: Record<string, MarketKline>,
+ *   klineLoading: boolean,
+ *   kline: MarketKline|null,
  *   payload: MarketPayload|null,
  *   loading: boolean,
  *   initialized: boolean,
@@ -43,6 +50,11 @@ const API = "/api/v1";
 const state = {
   selected: "SH000001",
   days: 60,
+  period: "intraday",
+  klineStyle: "candle",
+  klineCache: {},
+  klineLoading: false,
+  kline: null,
   payload: null,
   loading: false,
   initialized: false,
@@ -85,7 +97,7 @@ function esc(v) {
  * 请求 JSON 并解出 data 段。
  *
  * @param {string} path 接口路径（不含 /api/v1）
- * @returns {Promise<MarketPayload>} data 段
+ * @returns {Promise<any>} data 段
  */
 function getJson(path) {
   return fetch(API + path, { headers: { Accept: "application/json" } })
@@ -97,7 +109,7 @@ function getJson(path) {
     .then(function (body) {
       if (!body) throw new Error("服务返回了无法解析的内容");
       if (body.code !== "OK") throw new Error(body.message || "请求失败");
-      return /** @type {MarketPayload} */ (body.data);
+      return body.data;
     });
 }
 
@@ -193,40 +205,123 @@ function renderMeta(payload) {
   el("marketSelected").textContent = selected ? selected.name : payload.selected;
 
   el("marketIntradayCaption").textContent =
-    "当日分时" + (payload.intraday.date ? "（" + payload.intraday.date + "）" : "");
-  el("marketDailyCaption").textContent = "近 " + payload.daily.days + " 日走势";
+    "当日分时" + (payload.intraday.date ? "（" + payload.intraday.date + "）" : "") +
+    " · 来源 " + payload.meta.source;
   el("marketDisclaimer").textContent = payload.meta.disclaimer;
 }
 
+/** 按当前周期显示/隐藏周期工具条，并高亮周期按钮。 */
+function applyPeriodUI() {
+  const intraday = state.period === "intraday";
+  Array.from(el("marketPeriods").querySelectorAll("[data-market-period]")).forEach(function (node) {
+    node.classList.toggle("is-active", node.getAttribute("data-market-period") === state.period);
+  });
+  el("marketIntradayCaption").hidden = !intraday;
+  el("marketDailyCaption").hidden = intraday;
+  el("marketKlineStyle").hidden = intraday;
+  el("marketDays").hidden = intraday || state.period !== "day";
+  el("marketIntraday").hidden = !intraday;
+  el("marketDaily").hidden = intraday;
+}
+
+/** 当前历史图请求根数：日线跟随 20/60/120 选择，周/月固定 60 根。 */
+function klineLimit() {
+  return state.period === "day" ? state.days : 60;
+}
+
+/** 缓存键。 */
+function klineKey() {
+  return state.selected + "|" + state.period + "|" + klineLimit();
+}
+
 /**
- * 渲染两张图。日线为空时隐藏第二张图。
+ * 渲染分时图。
  *
  * @param {MarketPayload} payload 接口数据
  * @returns {void}
  */
-function renderCharts(payload) {
+function renderIntraday(payload) {
+  state.period = "intraday";
+  applyPeriodUI();
   if (!state.charts.intraday) {
     state.charts.intraday = echarts.init(el("marketIntraday"), null, { renderer: "canvas" });
   }
   state.charts.intraday.setOption(buildIntradayOption(payload.intraday), { notMerge: true });
   state.charts.intraday.resize();
+}
 
-  const hasDaily = payload.daily.bars.length > 0;
-  el("marketDailyEmpty").hidden = hasDaily;
-  el("marketDaily").hidden = !hasDaily;
+/**
+ * 渲染历史 K 线 / 收盘线图。
+ *
+ * @param {MarketKline} data 历史接口数据
+ * @returns {void}
+ */
+function renderKline(data) {
+  state.kline = data;
+  el("marketDailyEmpty").hidden = true;
+  el("marketDaily").hidden = false;
+  el("marketIntraday").hidden = true;
 
-  if (hasDaily) {
-    if (!state.charts.daily) {
-      state.charts.daily = echarts.init(el("marketDaily"), null, { renderer: "canvas" });
-    }
-    state.charts.daily.setOption(buildDailyOption(payload.daily), { notMerge: true });
-    // 容器刚从 hidden 恢复时宽高可能还是 0，必须显式 resize 一次
-    state.charts.daily.resize();
+  if (!state.charts.daily) {
+    state.charts.daily = echarts.init(el("marketDaily"), null, { renderer: "canvas" });
+  }
+  state.charts.daily.setOption(
+    buildKlineOption(data.bars, { period: data.period, style: state.klineStyle }),
+    { notMerge: true }
+  );
+  // 容器刚从 hidden 恢复时宽高可能还是 0，必须显式 resize 一次
+  state.charts.daily.resize();
+
+  const label = PERIOD_LABEL[data.period] || "历史走势";
+  el("marketDailyCaption").textContent =
+    label + " · 近 " + data.bars.length + " 根 · 来源 " + data.meta.source;
+  const warnings = data.meta && data.meta.warnings ? data.meta.warnings : [];
+  if (warnings.length) {
+    el("marketDailyEmpty").hidden = false;
+    el("marketDailyEmpty").textContent = warnings.join("；");
   }
 }
 
 /**
- * 拉取并渲染。
+ * 拉取并渲染选中指数的历史 K 线（带前端短缓存）。
+ *
+ * @param {boolean} [force] 强制回源
+ * @returns {void}
+ */
+function loadKline(force) {
+  if (state.klineLoading) return;
+  const key = klineKey();
+  const cached = state.klineCache[key];
+  if (!force && cached) {
+    renderKline(cached);
+    return;
+  }
+
+  state.klineLoading = true;
+  el("marketDailyEmpty").hidden = true;
+  const url =
+    "/market/kline?code=" + encodeURIComponent(state.selected) +
+    "&period=" + encodeURIComponent(state.period) +
+    "&limit=" + klineLimit();
+
+  getJson(url)
+    .then(function (/** @type {MarketKline} */ data) {
+      state.klineCache[key] = data;
+      renderKline(data);
+    })
+    .catch(function (err) {
+      const msg = err && err.message ? err.message : String(err);
+      el("marketDailyEmpty").hidden = false;
+      el("marketDailyEmpty").textContent = "历史数据获取失败：" + msg;
+      el("marketDaily").hidden = true;
+    })
+    .then(function () {
+      state.klineLoading = false;
+    });
+}
+
+/**
+ * 拉取概览 + 按当前周期渲染指数主图。
  *
  * @returns {void}
  */
@@ -239,11 +334,16 @@ function load() {
     "/market/overview?code=" + encodeURIComponent(state.selected) + "&days=" + state.days;
 
   getJson(url)
-    .then(function (payload) {
+    .then(function (/** @type {MarketPayload} */ payload) {
       state.payload = payload;
       renderCards(payload);
       renderMeta(payload);
-      renderCharts(payload);
+      if (state.period === "intraday") {
+        renderIntraday(payload);
+      } else {
+        applyPeriodUI();
+        loadKline();
+      }
       const warnings = payload.meta.warnings || [];
       showWarning(warnings.join("；"));
     })
@@ -435,9 +535,40 @@ function clearOverlay() {
 export function initMarketView() {
   if (state.initialized) return;
   state.initialized = true;
+  applyPeriodUI();
 
   el("marketRefresh").addEventListener("click", function () {
+    state.klineCache = {};
     load();
+  });
+
+  el("marketPeriods").addEventListener("click", function (event) {
+    const target = /** @type {HTMLElement|null} */ (event.target);
+    const btn = target && target.closest ? target.closest("[data-market-period]") : null;
+    if (!btn) return;
+    const period = btn.getAttribute("data-market-period") || "";
+    if (!PERIODS.includes(period) || period === state.period) return;
+    state.period = period;
+    applyPeriodUI();
+    if (period === "intraday") {
+      if (state.payload) renderIntraday(state.payload);
+      else load();
+    } else {
+      loadKline();
+    }
+  });
+
+  el("marketKlineStyle").addEventListener("click", function (event) {
+    const target = /** @type {HTMLElement|null} */ (event.target);
+    const btn = target && target.closest ? target.closest("[data-kline-style]") : null;
+    if (!btn) return;
+    const style = btn.getAttribute("data-kline-style") || "";
+    if (style !== "candle" && style !== "close") return;
+    state.klineStyle = style;
+    Array.from(el("marketKlineStyle").querySelectorAll("[data-kline-style]")).forEach(function (node) {
+      node.classList.toggle("is-active", node === btn);
+    });
+    if (state.kline) renderKline(state.kline);
   });
 
   el("marketDays").addEventListener("click", function (event) {
@@ -450,7 +581,8 @@ export function initMarketView() {
     Array.from(el("marketDays").querySelectorAll("[data-market-days]")).forEach(function (node) {
       node.classList.toggle("is-active", node === btn);
     });
-    load();
+    state.klineCache = {};
+    loadKline(true);
   });
 
   el("marketGrid").addEventListener("click", function (event) {
@@ -460,6 +592,7 @@ export function initMarketView() {
     const code = card.getAttribute("data-market-code") || "";
     if (!code || code === state.selected) return;
     state.selected = code;
+    state.klineCache = {};
     markActive(code);
     load();
   });

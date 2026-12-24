@@ -155,3 +155,26 @@ class MarketTurnover(BaseModel):
     points: List[TurnoverPoint] = Field(default_factory=list, description="按日期升序")
     overlayCode: Optional[str] = Field(default=None, description="叠加的个股代码")
     meta: TurnoverMeta = Field(description="来源与口径")
+
+
+class MarketKlineMeta(BaseModel):
+    """``/market/kline`` 的数据来源与状态。"""
+
+    asOf: str = Field(description="本次取数时间，YYYY-MM-DD HH:MM:SS")
+    code: str = Field(description="指数代码")
+    period: Literal["day", "week", "month"] = Field(description="K 线周期")
+    source: str = Field(description="实际命中的数据源厂商（自动切换后的真实来源）")
+    isSample: bool = Field(default=False, description="是否示例数据（不提供示例）")
+    warnings: List[str] = Field(default_factory=list, description="降级/缓存提示")
+    disclaimer: str = Field(description="免责声明，前端强制展示")
+
+
+class MarketKline(BaseModel):
+    """``/market/kline`` 的 data 段：按收盘价形成的历史日/周/月 K 线。"""
+
+    code: str = Field(description="指数代码")
+    name: str = Field(description="指数名称")
+    period: Literal["day", "week", "month"] = Field(description="K 线周期")
+    limit: int = Field(description="请求的 K 线根数")
+    bars: List[DailyBar] = Field(default_factory=list, description="按日期升序")
+    meta: MarketKlineMeta = Field(description="来源与口径")

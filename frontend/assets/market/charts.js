@@ -52,6 +52,8 @@ export function buildIntradayOption(intraday) {
   const points = intraday.points || [];
   const times = points.map((p) => p.time);
   const prices = points.map((p) => p.price);
+  // 腾讯/新浪备份源不提供均价线；全为空时不要画一条空图例误导用户
+  const hasAvg = points.some((p) => typeof p.avgPrice === "number");
   const averages = points.map((p) => (p.avgPrice === null ? "-" : p.avgPrice));
   const preClose = intraday.preClose;
 
@@ -180,7 +182,7 @@ export function buildIntradayOption(intraday) {
         lineStyle: { width: 1.2, color: MARKET_COLOR.avg, type: "dashed" },
         itemStyle: { color: MARKET_COLOR.avg }
       }
-    ]
+    ].slice(0, hasAvg ? 2 : 1)
   };
 }
 
@@ -306,6 +308,193 @@ export function buildDailyOption(daily) {
         itemStyle: { color: MARKET_COLOR.bar, opacity: 0.85 }
       }
     ]
+  };
+}
+
+/**
+ * 生成日 / 周 / 月历史图（参考同花顺、东方财富、雪球）：
+ * 主图 K 线或收盘价折线 + MA5/MA10/MA20，副图红涨绿跌成交量，支持缩放。
+ *
+ * @param {Array<{date:string, open:number, close:number, high:number, low:number, volume:number|null}>} bars K 线序列
+ * @param {{period?:string, style?:string}} [options] 周期与展示样式
+ * @returns {Record<string, unknown>} ECharts option
+ */
+export function buildKlineOption(bars, options) {
+  const period = (options && options.period) || "day";
+  const style = (options && options.style) || "candle";
+  const periodName = period === "week" ? "周K" : period === "month" ? "月K" : "日K";
+  const dates = bars.map((b) => b.date);
+  const closes = bars.map((b) => b.close);
+  const candles = bars.map((b) => [b.open, b.close, b.low, b.high]);
+  const volumes = bars.map((b, i) => {
+    const prev = i > 0 ? bars[i - 1] : null;
+    const up = !prev || b.close >= prev.close;
+    const value = typeof b.volume === "number" ? b.volume : 0;
+    return {
+      value: value,
+      itemStyle: { color: up ? MARKET_COLOR.up : MARKET_COLOR.down, opacity: 0.75 }
+    };
+  });
+
+  /** 计算 N 周期简单移动均线；不足 N 根时给空占位 */
+  const ma = function (/** @type {number} */ n) {
+    return closes.map(function (_, i) {
+      if (i + 1 < n) return "-";
+      let sum = 0;
+      for (let k = i + 1 - n; k <= i; k++) sum += closes[k] || 0;
+      return Number((sum / n).toFixed(2));
+    });
+  };
+  const maColors = ["#e8890c", "#2f6fed", "#9333ea"];
+
+  /** @type {any[]} */
+  const mainSeries = [];
+  if (style === "close") {
+    mainSeries.push({
+      name: "收盘价",
+      type: "line",
+      data: closes,
+      showSymbol: false,
+      lineStyle: { width: 2, color: MARKET_COLOR.price },
+      itemStyle: { color: MARKET_COLOR.price },
+      areaStyle: {
+        color: {
+          type: "linear",
+          x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [
+            { offset: 0, color: "rgba(47,111,237,.18)" },
+            { offset: 1, color: "rgba(47,111,237,.01)" }
+          ]
+        }
+      }
+    });
+  } else {
+    mainSeries.push({
+      name: periodName,
+      type: "candlestick",
+      data: candles,
+      itemStyle: {
+        color: MARKET_COLOR.up,
+        color0: MARKET_COLOR.down,
+        borderColor: MARKET_COLOR.up,
+        borderColor0: MARKET_COLOR.down
+      }
+    });
+  }
+  [5, 10, 20].forEach(function (n, idx) {
+    mainSeries.push({
+      name: "MA" + n,
+      type: "line",
+      data: ma(n),
+      showSymbol: false,
+      smooth: true,
+      lineStyle: { width: 1, color: maColors[idx], opacity: 0.9 },
+      itemStyle: { color: maColors[idx] }
+    });
+  });
+  mainSeries.push({
+    name: "成交量（亿手）",
+    type: "bar",
+    data: volumes,
+    xAxisIndex: 1,
+    yAxisIndex: 1
+  });
+
+  return {
+    animation: false,
+    textStyle: { fontFamily: FONT },
+    axisPointer: { link: [{ xAxisIndex: "all" }], label: { backgroundColor: "#5b6676" } },
+    legend: {
+      top: 0,
+      left: 0,
+      itemWidth: 14,
+      itemHeight: 8,
+      itemGap: 12,
+      textStyle: { color: UI_COLOR.text2, fontSize: 11 }
+    },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "cross" },
+      backgroundColor: UI_COLOR.tooltipBg,
+      borderColor: UI_COLOR.axis,
+      textStyle: { color: UI_COLOR.text, fontSize: 12 },
+      formatter: function (/** @type {any} */ params) {
+        const list = Array.isArray(params) ? params : [params];
+        const anchor = list[0];
+        if (!anchor) return "";
+        const idx = anchor.dataIndex;
+        const bar = bars[idx];
+        if (!bar) return "";
+        const prev = idx > 0 ? bars[idx - 1] : null;
+        const pct = prev && prev.close ? ((bar.close - prev.close) / prev.close) * 100 : null;
+        return [
+          "<b>" + bar.date + "</b>",
+          "开：" + fmt(bar.open) + "　收：" + fmt(bar.close),
+          "高：" + fmt(bar.high) + "　低：" + fmt(bar.low),
+          "涨跌：" + (pct === null ? "—" : (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%"),
+          "成交量：" + fmt(bar.volume, " 亿手")
+        ].join("<br/>");
+      }
+    },
+    grid: [
+      { left: 64, right: 22, top: 32, height: "48%" },
+      { left: 64, right: 22, top: "72%", height: "12%" }
+    ],
+    xAxis: [
+      {
+        type: "category",
+        data: dates,
+        gridIndex: 0,
+        boundaryGap: style !== "close",
+        axisLine: { lineStyle: { color: UI_COLOR.axis } },
+        axisTick: { show: false },
+        axisLabel: { show: false }
+      },
+      {
+        type: "category",
+        data: dates,
+        gridIndex: 1,
+        axisLine: { lineStyle: { color: UI_COLOR.axis } },
+        axisTick: { show: false },
+        axisLabel: { show: false }
+      }
+    ],
+    yAxis: [
+      {
+        scale: true,
+        gridIndex: 0,
+        splitNumber: 4,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          color: UI_COLOR.text3,
+          fontSize: 11,
+          formatter: function (/** @type {any} */ value) { return Number(value).toFixed(0); }
+        },
+        splitLine: { lineStyle: { color: UI_COLOR.split } }
+      },
+      {
+        gridIndex: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        splitLine: { show: false }
+      }
+    ],
+    dataZoom: [
+      { type: "inside", xAxisIndex: [0, 1], start: 0, end: 100 },
+      {
+        type: "slider",
+        xAxisIndex: [0, 1],
+        bottom: 4,
+        height: 16,
+        borderColor: UI_COLOR.axis,
+        fillerColor: "rgba(47,111,237,.12)",
+        handleStyle: { color: MARKET_COLOR.price },
+        textStyle: { color: UI_COLOR.text3, fontSize: 10 }
+      }
+    ],
+    series: mainSeries
   };
 }
 

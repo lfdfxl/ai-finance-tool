@@ -16,7 +16,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.datasource.market import DEFAULT_CODE, INDEXES, MarketDataSourceError
+from app.datasource.market import DEFAULT_CODE, INDEXES, KLINE_PERIODS, MarketDataSourceError
 from app.deps import Container, get_container, get_request_id, get_session, require_module
 from app.errors import DataSourceUnavailableError, InvalidParamError
 from app.service.market_service import (
@@ -77,6 +77,43 @@ def market_overview(
         logger.warning("大盘数据不可用 code=%s err=%s", code, exc)
         raise DataSourceUnavailableError(
             "大盘行情暂时不可用，请稍后重试", detail=str(exc)[:200]
+        ) from exc
+
+    return {"code": "OK", "message": "success", "data": data.model_dump(), "requestId": request_id}
+
+
+@router.get(
+    "/market/kline",
+    summary="指数历史 K 线（日 / 周 / 月）",
+    description=(
+        "返回选中指数的日/周/月 K 线，按收盘价形成的历史序列，含开高低收与成交量。\n\n"
+        "- `period` 可选 `day` / `week` / `month`；周、月线按自然周/自然月聚合或取上游原生周期；\n"
+        "- 数据源按轮询分摊，单源报错自动切换至东财 / 腾讯 / 新浪其余厂商，并进入冷却；\n"
+        "- 全部上游不可用时若存在近期缓存则展示缓存并在 `meta.warnings` 明示，无缓存时返回 503。"
+    ),
+)
+def market_kline(
+    code: str = Query(DEFAULT_CODE, description="指数代码，如 SH000001"),
+    period: str = Query("day", description="K 线周期：day / week / month"),
+    limit: int = Query(60, ge=20, le=1000, description="K 线根数"),
+    request_id: str = Depends(get_request_id),
+    access: None = Depends(require_module("market", "market")),
+    container: Container = Depends(get_container),
+) -> Dict[str, Any]:
+    """返回指数历史 K 线。"""
+    if code not in INDEXES:
+        raise InvalidParamError(
+            "不支持的指数代码：" + code[:16] + "；可选：" + "、".join(INDEXES)
+        )
+    if period not in KLINE_PERIODS:
+        raise InvalidParamError("不支持的 K 线周期：" + period[:16] + "；可选：day、week、month")
+
+    try:
+        data = container.market_service.kline(code, period, limit)
+    except MarketDataSourceError as exc:
+        logger.warning("指数 K 线不可用 code=%s period=%s err=%s", code, period, exc)
+        raise DataSourceUnavailableError(
+            "指数历史数据暂时不可用，请稍后重试", detail=str(exc)[:200]
         ) from exc
 
     return {"code": "OK", "message": "success", "data": data.model_dump(), "requestId": request_id}
