@@ -34,7 +34,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from app.db.types import DecimalText
+from app.db.types import DecimalText, ScaledDecimal
 
 
 def utcnow() -> datetime:
@@ -768,44 +768,65 @@ class BackupRecordRow(Base):
     message: Mapped[str] = mapped_column(String(512), nullable=False, default="")
 
 
+class SectorBoardRow(Base):
+    """申万二级板块维度表。
+
+    把 ``stock_valuation_daily`` 逐行重复的板块名收敛为整型 id，供底板按
+    id 分组/建索引，上千行交易日不再重复存中文名称。
+
+    Attributes:
+        id: 自增主键。
+        name: 东财返回的原始 ``BOARD_NAME``（如 ``IT服务Ⅱ``、``半导体``）。
+    """
+
+    __tablename__ = "sector_board"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+
+
 class StockValuationDailyRow(Base):
-    """全市场个股日估值（板块估值聚合的底座）。
+    """全市场个股日估值（板块估值聚合的底座，紧凑结构）。
 
     数据源为东方财富 ``RPT_VALUEANALYSIS_DET``，一次按日期区间批量拉取，
     本地落库后可反复聚合，避免每次算板块都回源。
 
-    为什么要存全市场：
+    为什么要存全市场:
         板块估值 = 成分股估值的截面聚合。若按板块分别回源，90 个行业会
         重复拉取同一批股票；按交易日拉全市场一次，所有板块共用，且天然
-        带``board_name``（个股所属申万二级行业）作为归组依据。
+        带板块归属（``board_id``）作为归组依据。
+
+    存储口径（方案 A 精简，2026-12-25）:
+        - 板块名拆到 ``sector_board``，本表只存整型 ``board_id``；
+        - ``pe_ttm`` / ``pb_mrq`` / ``total_mv`` 用 ``ScaledDecimal`` 落成
+          定点整数（分别 6 / 6 / 2 位小数），读写仍是 Decimal，无浮点误差；
+        - 不落 ``stock_name``（仅展示排错用）与逐行 ``updated_at``；
+        - 主键 (code, trade_date) 与索引都走整型/短字段，SQLite 侧
+          ``WITHOUT ROWID``，不再额外维护一份与表等大的自动主键索引。
 
     Attributes:
         code: 6 位 A 股代码。
         trade_date: 交易日 YYYY-MM-DD。
-        board_name: 数据源给出的所属行业板块名（申万二级口径，可能带 Ⅱ 后缀）。
-        stock_name: 证券简称（仅作展示与排错，不参与计算）。
+        board_id: 所属申万二级板块 id（``sector_board.id``）。
         pe_ttm: 滚动市盈率，亏损股为负。
         pb_mrq: 最新净资产市净率。
         total_mv: 总市值（元），加权估值用。
-        updated_at: 最近一次写入时间（UTC）。
     """
 
     __tablename__ = "stock_valuation_daily"
     __table_args__ = (
         Index("ix_stock_valuation_date", "trade_date"),
-        Index("ix_stock_valuation_board_date", "board_name", "trade_date"),
+        Index("ix_stock_valuation_board_date", "board_id", "trade_date"),
     )
 
     code: Mapped[str] = mapped_column(String(16), primary_key=True)
     trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
-    board_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    stock_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    pe_ttm: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
-    pb_mrq: Mapped[Optional[Decimal]] = mapped_column(DecimalText(6), nullable=True)
-    total_mv: Mapped[Optional[Decimal]] = mapped_column(DecimalText(2), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    board_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("sector_board.id"), nullable=False
     )
+    pe_ttm: Mapped[Optional[Decimal]] = mapped_column(ScaledDecimal(scale=6), nullable=True)
+    pb_mrq: Mapped[Optional[Decimal]] = mapped_column(ScaledDecimal(scale=6), nullable=True)
+    total_mv: Mapped[Optional[Decimal]] = mapped_column(ScaledDecimal(scale=2), nullable=True)
 
 
 class SectorCatalogRow(Base):
@@ -905,6 +926,7 @@ ALL_TABLES = (
     PriceDailyRow,
     DailyOhlcvRow,
     IndexDaily,
+    SectorBoardRow,
     StockValuationDailyRow,
     SectorCatalogRow,
     SectorValuationDailyRow,
@@ -939,6 +961,7 @@ __all__ = [
     "PriceDailyRow",
     "DailyOhlcvRow",
     "IndexDaily",
+    "SectorBoardRow",
     "StockValuationDailyRow",
     "SectorCatalogRow",
     "SectorValuationDailyRow",

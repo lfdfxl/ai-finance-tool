@@ -19,7 +19,7 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Optional
 
-from sqlalchemy import String
+from sqlalchemy import BigInteger, String
 from sqlalchemy.types import TypeDecorator
 
 
@@ -62,6 +62,55 @@ class DecimalText(TypeDecorator):
         if value is None:
             return None
         return Decimal(str(value))
+
+    @property
+    def python_type(self) -> type:
+        """列对应的 Python 类型。"""
+        return Decimal
+
+
+class ScaledDecimal(TypeDecorator):
+    """以定标整数（BIGINT）存储 Decimal 的紧凑列类型。
+
+    与 ``DecimalText`` 的 Python 口径一致（仍读写 Decimal），但落库为整数：
+    ``Decimal("12.345678")`` 在 scale=6 下存 ``12345678``。用于百万行级的历史
+    底座表，避免每行几十字节的文本数值与字符串比较开销。量化规则同为
+    ROUND_HALF_UP；结果按 ``scaleb`` 还原，不经过 float。
+
+    Args:
+        scale: 小数位数（整数放大倍数为 ``10 ** scale``）。
+
+    Example:
+        >>> import sqlalchemy as sa
+        >>> col = sa.Column("pe_ttm", ScaledDecimal(scale=6))
+    """
+
+    impl = BigInteger
+    cache_ok = True
+
+    def __init__(self, scale: int = 6) -> None:
+        if scale < 0:
+            raise ValueError("scale 必须是非负整数")
+        self.scale = scale
+        self.factor = 10 ** scale
+        super().__init__()
+
+    def process_bind_param(self, value: Any, dialect: Any) -> Optional[int]:
+        """Python → DB：Decimal 量化为定标整数。"""
+        if value is None or value == "":
+            return None
+        try:
+            dec = value if isinstance(value, Decimal) else Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValueError(f"无法转换为 Decimal 的数值: {value!r}") from None
+        scaled = (dec * self.factor).to_integral_value(rounding=ROUND_HALF_UP)
+        return int(scaled)
+
+    def process_result_value(self, value: Any, dialect: Any) -> Optional[Decimal]:
+        """DB → Python：定标整数还原为 Decimal。"""
+        if value is None:
+            return None
+        return Decimal(int(value)).scaleb(-self.scale)
 
     @property
     def python_type(self) -> type:

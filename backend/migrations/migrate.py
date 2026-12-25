@@ -255,6 +255,33 @@ def _init_non_sqlite(engine: Engine) -> int:
     return applied
 
 
+def _reclaim_sqlite_space(engine: Engine) -> None:
+    """结构重建后回收 SQLite 空闲页（VACUUM 不能在事务块内执行）。
+
+    仅当空闲页不少于 1024 页且占比达到 10% 时执行：小库/测试库没有整库
+    重写的必要。``VACUUM`` 失败只告警不阻断启动——服务能跑比立刻瘦身重要，
+    磁盘紧张时可稍后手工重试。
+
+    Args:
+        engine: 目标库引擎（仅 SQLite 生效）。
+    """
+    if engine.dialect.name != "sqlite":
+        return
+    try:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            freelist = int(conn.execute(text("PRAGMA freelist_count")).scalar() or 0)
+            pages = int(conn.execute(text("PRAGMA page_count")).scalar() or 0)
+            if pages <= 0 or freelist < 1024 or freelist * 100 < pages * 10:
+                return
+            logger.info("回收 SQLite 空闲页：freelist=%s/%s，开始 VACUUM", freelist, pages)
+            conn.exec_driver_sql("VACUUM")
+            conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+            after = int(conn.execute(text("PRAGMA page_count")).scalar() or 0)
+            logger.info("VACUUM 完成：page_count %s -> %s", pages, after)
+    except Exception as exc:  # noqa: BLE001 - 空间回收失败不影响迁移结果与服务启动
+        logger.warning("VACUUM 回收 SQLite 空间失败（可稍后重试）：%s", exc)
+
+
 def run_migrations(database_url: str | None = None, status_only: bool = False) -> int:
     """执行迁移。
 
@@ -299,6 +326,8 @@ def run_migrations(database_url: str | None = None, status_only: bool = False) -
                     continue
                 _apply(engine, path)
                 count += 1
+            if count:
+                _reclaim_sqlite_space(engine)
             if count == 0:
                 logger.info("数据库已是最新，无需迁移")
             return count

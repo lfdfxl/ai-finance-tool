@@ -55,7 +55,7 @@ BUSINESS_TABLES = (
     "valuation_bands_cache", "funds", "fund_nav", "fund_nav_coverage",
     "fund_events", "fund_profiles", "fund_search_histories", "finance_indicator_cache",
     "market_cache", "dividend_events", "price_daily", "index_daily",
-    "daily_ohlcv", "sector_catalog", "sector_valuation_daily",
+    "daily_ohlcv", "sector_board", "sector_catalog", "sector_valuation_daily",
     "vip_ai_calls",
 )
 

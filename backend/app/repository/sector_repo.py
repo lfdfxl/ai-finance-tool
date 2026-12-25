@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, load_only
 
 from app.datasource.sector import StockValuationPoint
 from app.domain.models import (
+    SectorBoardRow,
     SectorCatalogRow,
     SectorValuationDailyRow,
     StockValuationDailyRow,
@@ -20,7 +21,8 @@ from app.domain.models import (
 
 
 class SectorRepository:
-    """``sector_catalog`` / ``stock_valuation_daily`` / ``sector_valuation_daily`` 的读写。
+    """``sector_catalog`` / ``sector_board`` / ``stock_valuation_daily`` /
+    ``sector_valuation_daily`` 的读写。
 
     Args:
         session: ORM 会话（事务边界由调用方管理）。
@@ -139,7 +141,13 @@ class SectorRepository:
         同时清掉 ``sector_valuation_daily`` 里该交易日的所有板块聚合行：
         聚合是从这里算出来的，底座一变旧结果就不再成立，必须强制重算，
         否则盘中补数/重跑之后页面会一直展示按半天数据算出的估值。
+
+        ``board_name`` 为空/缺失的点无法归组，直接丢弃（旧结构存了 NULL
+        也从不参与聚合）；板块名按需写入 ``sector_board`` 维度表并复用 id。
         """
+        usable = [p for p in points if p.board_name and p.board_name.strip()]
+        board_ids = self._ensure_board_ids(p.board_name for p in usable)
+
         self.session.execute(
             delete(StockValuationDailyRow).where(
                 StockValuationDailyRow.trade_date == trade_date
@@ -150,43 +158,76 @@ class SectorRepository:
                 SectorValuationDailyRow.trade_date == trade_date
             )
         )
-        if not points:
+        if not usable:
             self.session.flush()
             return 0
-        now = utcnow()
-        self.session.execute(
-            insert(StockValuationDailyRow),
-            [
+
+        payload = []
+        for p in usable:
+            board_id = board_ids.get((p.board_name or "").strip())
+            if board_id is None:
+                continue
+            payload.append(
                 {
                     "code": p.code,
                     "trade_date": p.trade_date,
-                    "board_name": p.board_name,
-                    "stock_name": p.stock_name,
+                    "board_id": board_id,
                     "pe_ttm": p.pe_ttm,
                     "pb_mrq": p.pb_mrq,
                     "total_mv": p.total_mv,
-                    "updated_at": now,
                 }
-                for p in points
-            ],
-        )
+            )
+        self.session.execute(insert(StockValuationDailyRow), payload)
         self.session.flush()
-        return len(points)
+        return len(payload)
+
+    def _ensure_board_ids(self, names: Iterable[str]) -> Dict[str, int]:
+        """按板块名取维度 id，不存在则补建（并发下靠唯一键冲突忽略兜底）。"""
+        wanted = sorted({n.strip() for n in names if n and n.strip()})
+        if not wanted:
+            return {}
+
+        def _fetch(keys: Sequence[str]) -> Dict[str, int]:
+            rows = self.session.execute(
+                select(SectorBoardRow.name, SectorBoardRow.id).where(
+                    SectorBoardRow.name.in_(list(keys))
+                )
+            ).all()
+            return {str(name): int(board_id) for name, board_id in rows}
+
+        mapping = _fetch(wanted)
+        missing = [name for name in wanted if name not in mapping]
+        if not missing:
+            return mapping
+        if self._dialect() == "sqlite":
+            stmt = sqlite_insert(SectorBoardRow).values([{"name": name} for name in missing])
+            stmt = stmt.on_conflict_do_nothing(index_elements=["name"])
+            self.session.execute(stmt)
+        else:
+            for name in missing:
+                self.session.add(SectorBoardRow(name=name))
+        self.session.flush()
+        mapping.update(_fetch(missing))
+        return mapping
 
     def board_names(self) -> List[str]:
-        """底座里出现过的全部 ``BOARD_NAME``（申万二级口径）。"""
-        rows = self.session.execute(
-            select(StockValuationDailyRow.board_name)
-            .where(StockValuationDailyRow.board_name.is_not(None))
-            .distinct()
-        ).scalars()
+        """维度表里的全部申万二级板块名（升序）。"""
+        rows = self.session.execute(select(SectorBoardRow.name)).scalars()
         return sorted({x for x in rows if x})
 
     def load_points(
         self, boards: Sequence[str], start: date, end: date
     ) -> List[StockValuationDailyRow]:
         """读某组板块在区间内的个股估值（只取聚合需要的列）。"""
-        if not boards:
+        names = [b for b in boards if b]
+        if not names:
+            return []
+        board_ids = list(
+            self.session.execute(
+                select(SectorBoardRow.id).where(SectorBoardRow.name.in_(names))
+            ).scalars()
+        )
+        if not board_ids:
             return []
         return list(
             self.session.execute(
@@ -194,14 +235,13 @@ class SectorRepository:
                 .options(
                     load_only(
                         StockValuationDailyRow.trade_date,
-                        StockValuationDailyRow.board_name,
                         StockValuationDailyRow.pe_ttm,
                         StockValuationDailyRow.pb_mrq,
                         StockValuationDailyRow.total_mv,
                     )
                 )
                 .where(
-                    StockValuationDailyRow.board_name.in_(list(boards)),
+                    StockValuationDailyRow.board_id.in_(board_ids),
                     StockValuationDailyRow.trade_date >= start.isoformat(),
                     StockValuationDailyRow.trade_date <= end.isoformat(),
                 )

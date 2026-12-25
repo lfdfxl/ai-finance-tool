@@ -475,10 +475,10 @@ class SectorService:
     def _board_names(
         self, session: Session, repo: SectorRepository, refresh: bool = False
     ) -> List[str]:
-        """取底座里出现过的申万二级板块名（带进程内缓存）。
+        """取维度表 ``sector_board`` 里的板块名清单（带进程内缓存）。
 
-        ``SELECT DISTINCT board_name`` 要扫 147 万行；详情页每打开一个板块、
-        预热每循环一个行业都会调一次，缓存一小时足够（底座一天只更新一次）。
+        板块名已收进 ``sector_board``（约 128 行），不再从千万行底做
+        ``DISTINCT``；详情页与预热仍频繁复用，保留一小时缓存。
         目录被刷新（``refresh=True``）时强制重取——新的行业可能对应新板块。
         """
         now = time.monotonic()

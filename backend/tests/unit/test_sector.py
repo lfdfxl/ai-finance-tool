@@ -95,9 +95,9 @@ class TestTableSync:
         assert set(REBUILDABLE_TABLES) & set(BUSINESS_TABLES) == set()
 
     def test_sector_tables_registered(self) -> None:
-        """板块三张表必须出现在备份或再生清单里。"""
+        """板块相关表必须出现在备份或再生清单里。"""
         names = set(BUSINESS_TABLES) | set(REBUILDABLE_TABLES)
-        assert {"sector_catalog", "sector_valuation_daily"} <= names
+        assert {"sector_board", "sector_catalog", "sector_valuation_daily"} <= names
         assert "stock_valuation_daily" in set(REBUILDABLE_TABLES)
 
 
@@ -109,8 +109,6 @@ class TestValuationAggregate:
         return StockValuationDailyRow(
             code=code,
             trade_date=day,
-            board_name="半导体",
-            stock_name=code,
             pe_ttm=None if pe is None else Decimal(pe),
             pb_mrq=None if pb is None else Decimal(pb),
             total_mv=Decimal(mv),
@@ -550,8 +548,6 @@ class TestRequestBudget:
                     StockValuationDailyRow(
                         code="A",
                         trade_date="2026-11-28",
-                        board_name="银行",
-                        stock_name="A",
                         pe_ttm=Decimal("5"),
                         pb_mrq=Decimal("0.5"),
                         total_mv=Decimal("100"),
@@ -652,6 +648,7 @@ class TestWarmIncrementalRun:
 
         from app.domain.models import (
             MarketCache,
+            SectorBoardRow,
             SectorCatalogRow,
             SectorValuationDailyRow,
             StockValuationDailyRow,
@@ -659,6 +656,7 @@ class TestWarmIncrementalRun:
 
         engine = create_engine("sqlite://")
         tables = [
+            SectorBoardRow.__table__,
             SectorCatalogRow.__table__,
             StockValuationDailyRow.__table__,
             SectorValuationDailyRow.__table__,
@@ -671,16 +669,24 @@ class TestWarmIncrementalRun:
     @staticmethod
     def _seed(session, days: list) -> None:
         """给「银行」板块铺两只股票在给定交易日的估值。"""
-        from app.domain.models import StockValuationDailyRow
+        from sqlalchemy import select
 
+        from app.domain.models import SectorBoardRow, StockValuationDailyRow
+
+        board = session.execute(
+            select(SectorBoardRow).where(SectorBoardRow.name == "银行")
+        ).scalar_one_or_none()
+        if board is None:
+            board = SectorBoardRow(name="银行")
+            session.add(board)
+            session.flush()
         for day in days:
             for code, pe in (("A", "5"), ("B", "15")):
                 session.add(
                     StockValuationDailyRow(
                         code=code,
                         trade_date=day,
-                        board_name="银行",
-                        stock_name=code,
+                        board_id=board.id,
                         pe_ttm=Decimal(pe),
                         pb_mrq=Decimal("0.5"),
                         total_mv=Decimal("100"),
@@ -772,6 +778,154 @@ class TestWarmIncrementalRun:
             rows = repo.load_valuation_range("881155", date(2026, 1, 1), date(2026, 1, 31))
             assert len(rows) == 1
             assert Decimal(str(rows[0].avg_pe)) == Decimal("12")
+
+
+class TestCompactValuationRepo:
+    """方案 A 紧凑结构：板块维度、定点整数估值、整日替换与索引可查。"""
+
+    @staticmethod
+    def _engine():
+        from sqlalchemy import create_engine
+
+        from app.domain.models import (
+            SectorBoardRow,
+            SectorValuationDailyRow,
+            StockValuationDailyRow,
+        )
+
+        engine = create_engine("sqlite://")
+        for table in (
+            SectorBoardRow.__table__,
+            StockValuationDailyRow.__table__,
+            SectorValuationDailyRow.__table__,
+        ):
+            table.create(engine)
+        return engine
+
+    @staticmethod
+    def _pv(code: str, day: str, board: str | None, pe: str, pb: str, mv: str):
+        return StockValuationPoint(
+            code=code,
+            trade_date=day,
+            board_name=board,
+            stock_name=f"{code}-name",
+            pe_ttm=Decimal(pe),
+            pb_mrq=Decimal(pb),
+            total_mv=Decimal(mv),
+        )
+
+    def test_replace_day_creates_board_dimension_and_keeps_exact_decimals(self) -> None:
+        from sqlalchemy import text
+        from sqlalchemy.orm import Session
+
+        from app.domain.models import SectorBoardRow
+        from app.repository.sector_repo import SectorRepository
+
+        engine = self._engine()
+        with Session(engine) as session:
+            repo = SectorRepository(session)
+            wrote = repo.replace_day(
+                "2026-12-25",
+                [
+                    self._pv("600000", "2026-12-25", "银行Ⅱ", "12.345678", "0.503800", "4133238759558.6"),
+                    self._pv("000001", "2026-12-25", "银行Ⅱ", "-3732650.640913", "-1.475940", "24060780.0"),
+                    self._pv("300750", "2026-12-25", "电池", "25.1", "3.5", "1000000000.00"),
+                    self._pv("999999", "2026-12-25", None, "10", "1", "100"),
+                ],
+            )
+            session.commit()
+            assert wrote == 3
+            boards = session.query(SectorBoardRow).order_by(SectorBoardRow.name).all()
+            assert [b.name for b in boards] == ["电池", "银行Ⅱ"]
+
+            raw = session.execute(
+                text(
+                    "SELECT pe_ttm, pb_mrq, total_mv, typeof(pe_ttm) AS t "
+                    "FROM stock_valuation_daily WHERE code = '600000'"
+                )
+            ).mappings().one()
+            assert raw["pe_ttm"] == 12345678
+            assert raw["pb_mrq"] == 503800
+            assert raw["total_mv"] == 413323875955860
+            assert raw["t"] == "integer"
+
+            rows = repo.load_points(["银行Ⅱ"], date(2026, 12, 1), date(2026, 12, 31))
+            assert len(rows) == 2
+            by_code = {r.code: r for r in rows}
+            assert by_code["600000"].pe_ttm == Decimal("12.345678")
+            assert by_code["600000"].pb_mrq == Decimal("0.503800")
+            assert by_code["600000"].total_mv == Decimal("4133238759558.6")
+            assert by_code["000001"].pe_ttm == Decimal("-3732650.640913")
+
+    def test_replace_day_is_idempotent_and_clears_same_day_aggregate(self) -> None:
+        from sqlalchemy.orm import Session
+
+        from app.domain.models import SectorValuationDailyRow
+        from app.repository.sector_repo import SectorRepository
+
+        engine = self._engine()
+        with Session(engine) as session:
+            session.add(
+                SectorValuationDailyRow(
+                    sector_code="881155",
+                    trade_date="2026-12-25",
+                    avg_pe="1",
+                    avg_pb="1",
+                    weighted_pe="1",
+                    weighted_pb="1",
+                    sample_size=1,
+                    source="test",
+                )
+            )
+            session.flush()
+            repo = SectorRepository(session)
+            repo.replace_day("2026-12-25", [self._pv("A", "2026-12-25", "银行", "5", "0.5", "100")])
+            session.commit()
+            assert (
+                session.query(SectorValuationDailyRow)
+                .filter(SectorValuationDailyRow.trade_date == "2026-12-25")
+                .count()
+                == 0
+            )
+            repo.replace_day("2026-12-25", [self._pv("B", "2026-12-25", "银行Ⅱ", "8", "0.8", "200")])
+            session.commit()
+            rows = repo.load_points(["银行", "银行Ⅱ"], date(2026, 12, 1), date(2026, 12, 31))
+            assert [r.code for r in rows] == ["B"]
+            # 换名不会重复建同名板块
+            assert sorted(repo.board_names()) == ["银行", "银行Ⅱ"]
+
+    def test_load_points_filters_boards_and_date_range(self) -> None:
+        from sqlalchemy.orm import Session
+
+        from app.repository.sector_repo import SectorRepository
+
+        engine = self._engine()
+        with Session(engine) as session:
+            repo = SectorRepository(session)
+            repo.replace_day(
+                "2026-12-24",
+                [
+                    self._pv("A", "2026-12-24", "银行", "5", "0.5", "100"),
+                    self._pv("B", "2026-12-24", "半导体", "50", "5", "300"),
+                ],
+            )
+            repo.replace_day(
+                "2026-12-25",
+                [
+                    self._pv("A", "2026-12-25", "银行", "6", "0.6", "100"),
+                    self._pv("C", "2026-12-25", "银行", "7", "0.7", "100"),
+                ],
+            )
+            session.commit()
+            hit = repo.load_points(["银行"], date(2026, 12, 25), date(2026, 12, 25))
+            assert [r.code for r in hit] == ["A", "C"]
+            assert repo.load_points(["不存在"], date(2026, 12, 1), date(2026, 12, 31)) == []
+            cov = repo.valuation_coverage()
+            assert cov == ("2026-12-24", "2026-12-25")
+            assert repo.existing_dates(date(2026, 12, 1), date(2026, 12, 31)) == {
+                "2026-12-24",
+                "2026-12-25",
+            }
 
 
 class TestMarketCodeWhitelist:

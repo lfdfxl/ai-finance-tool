@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.db.types import DecimalText
+from app.db.types import DecimalText, ScaledDecimal
 from app.domain.models import Base, DailyMetric, Stock
 
 
@@ -59,6 +59,49 @@ class TestDecimalText:
         col = DecimalText(scale=4)
         with pytest.raises(ValueError):
             col.process_bind_param("not-a-number", None)
+
+
+class TestScaledDecimal:
+    """定标整数列的精确往返与边界。"""
+
+    def test_roundtrip_six_decimals_and_negative(self) -> None:
+        col = ScaledDecimal(scale=6)
+        for text in ("12.345678", "-3732650.640913", "0.503800", "0", "-0.000001"):
+            bound = col.process_bind_param(Decimal(text), None)
+            assert isinstance(bound, int)
+            assert col.process_result_value(bound, None) == Decimal(text)
+
+    def test_large_total_mv_cents(self) -> None:
+        """总市值上限万亿级（13 位整数 + 2 位小数）不能溢出或丢分。"""
+        col = ScaledDecimal(scale=2)
+        value = Decimal("4133238759558.61")
+        bound = col.process_bind_param(value, None)
+        assert bound == 413323875955861
+        assert col.process_result_value(bound, None) == value
+
+    def test_quantizes_half_up(self) -> None:
+        col = ScaledDecimal(scale=2)
+        assert col.process_bind_param(Decimal("1.005"), None) == 101
+        assert col.process_bind_param(Decimal("-1.005"), None) == -101
+        assert col.process_bind_param(Decimal("1.004"), None) == 100
+
+    def test_none_and_empty_passthrough(self) -> None:
+        col = ScaledDecimal(scale=6)
+        assert col.process_bind_param(None, None) is None
+        assert col.process_bind_param("", None) is None
+        assert col.process_result_value(None, None) is None
+
+    def test_accepts_string_input(self) -> None:
+        """数据源/JSON 传入字符串也应精确落成整数。"""
+        col = ScaledDecimal(scale=6)
+        assert col.process_bind_param("5.188414", None) == 5188414
+
+    def test_rejects_unparseable(self) -> None:
+        col = ScaledDecimal(scale=6)
+        with pytest.raises(ValueError):
+            col.process_bind_param("not-a-number", None)
+        with pytest.raises(ValueError):
+            ScaledDecimal(scale=-1)
 
 
 class TestOrmRoundtrip:

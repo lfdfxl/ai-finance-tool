@@ -69,12 +69,14 @@ def _unlock(fd: int) -> None:
 
 
 @contextmanager
-def migration_lock(settings: Settings, timeout: float = 120.0) -> Iterator[None]:
+def migration_lock(settings: Settings, timeout: float = 600.0) -> Iterator[None]:
     """获取迁移锁，退出时自动释放。
 
     Args:
         settings: 当前配置（决定锁文件位置）。
         timeout: 最长等待秒数；超时抛 TimeoutError（说明另一个进程卡住了）。
+            默认 10 分钟：大表重建 + VACUUM 等结构性迁移可能耗时数分钟，
+            另一个进程启动时应等待而不是 120 秒就失败退出。
 
     Yields:
         None

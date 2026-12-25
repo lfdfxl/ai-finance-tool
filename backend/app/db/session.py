@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
+import time
 from contextlib import contextmanager
 from typing import Iterator, Optional
 
@@ -63,9 +65,20 @@ def _install_sqlite_pragmas(engine: Engine) -> None:
     def _set_pragma(dbapi_conn, _record):  # type: ignore[no-untyped-def]
         cur = dbapi_conn.cursor()
         try:
-            cur.execute("PRAGMA journal_mode=WAL")
-            cur.execute("PRAGMA foreign_keys=ON")
+            # 先给忙等待：public / admin 同时启动、新库同时建 WAL 时，
+            # 切换 journal_mode 需要排他锁，直接执行可能立刻报
+            # "attempt to write a readonly database" / "database is locked"。
             cur.execute("PRAGMA busy_timeout=30000")
+            for attempt in range(5):
+                try:
+                    cur.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    msg = str(exc).lower()
+                    if attempt == 4 or ("locked" not in msg and "readonly" not in msg):
+                        raise
+                    time.sleep(0.1 * (attempt + 1))
+            cur.execute("PRAGMA foreign_keys=ON")
             cur.execute("PRAGMA synchronous=NORMAL")
         finally:
             cur.close()
