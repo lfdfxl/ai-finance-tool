@@ -6,13 +6,22 @@ import json
 import os
 import zipfile
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from app.config import Settings
 from app.db.session import Database
-from app.domain.models import AiProviderRow, FeatureFlagRow, utcnow
+from app.domain.models import (
+    AiProviderRow,
+    DailyMetric,
+    FeatureFlagRow,
+    SectorBoardRow,
+    Stock,
+    StockValuationDailyRow,
+    utcnow,
+)
 from app.dto.backup import BackupSettingsRequest
 from app.service.backup_service import BackupService, next_run_at
 from app.service.config_snapshot import ConfigSnapshotService
@@ -417,3 +426,70 @@ class TestRestore:
         with pytest.raises(ValueError):
             svc.restore(bad.read_bytes(), "config", "RESTORE")
         db.dispose()
+
+    def test_backup_all_excludes_derived_sector_tables(self, tmp_path) -> None:
+        """sector_board 与底座同为派生表：不进备份，恢复时也不动本地数据。"""
+        settings, db, svc = _service(tmp_path)
+        with db.transaction() as session:
+            board = SectorBoardRow(name="银行")
+            session.add(board)
+            session.flush()
+            board_id = board.id
+            session.add(StockValuationDailyRow(
+                code="600000",
+                trade_date="2026-12-25",
+                board_id=board_id,
+                pe_ttm=Decimal("10.123456"),
+                pb_mrq=Decimal("0.503800"),
+                total_mv=Decimal("4133238759558.61"),
+            ))
+        svc.save(_local_request(tmp_path, dbScope="all"))
+        record = svc.run()
+        assert record["status"] == "ok", record
+        with zipfile.ZipFile(record["location"]) as zf:
+            names = set(zf.namelist())
+        assert "data/sector_board.json" not in names
+        assert "data/stock_valuation_daily.json" not in names
+
+        result = svc.restore(Path(record["location"]).read_bytes(), "all", "RESTORE")
+        assert result["tables"]["stocks"]["restored"] == 0
+        with db.transaction() as session:
+            assert session.query(SectorBoardRow).count() == 1
+            row = session.query(StockValuationDailyRow).one()
+            assert row.board_id == board_id
+            assert row.total_mv == Decimal("4133238759558.61")
+        db.dispose()
+
+    def test_restore_all_orders_parent_tables_before_children(self, tmp_path) -> None:
+        """跨机器空库恢复：父表 stocks 必须先于子表 daily_metrics 写入。"""
+        src_dir = tmp_path / "src"
+        dst_dir = tmp_path / "dst"
+        src_dir.mkdir()
+        dst_dir.mkdir()
+        src_settings, src_db, src_svc = _service(src_dir)
+        with src_db.transaction() as session:
+            stock = Stock(market="A_SHARE", code="600000", name="浦发银行", currency="CNY")
+            session.add(stock)
+            session.flush()
+            session.add(DailyMetric(
+                stock_id=stock.id,
+                trade_date=datetime(2026, 12, 25),
+                close_price=Decimal("10.5000"),
+                source="eastmoney",
+                is_sample=False,
+            ))
+        src_svc.save(_local_request(src_dir, dbScope="all"))
+        record = src_svc.run()
+        assert record["status"] == "ok", record
+
+        dst_settings, dst_db, dst_svc = _service(dst_dir)
+        result = dst_svc.restore(Path(record["location"]).read_bytes(), "all", "RESTORE")
+        assert result["tables"]["stocks"]["restored"] == 1
+        assert result["tables"]["daily_metrics"]["restored"] == 1
+        with dst_db.transaction() as session:
+            assert session.query(Stock).count() == 1
+            metric = session.query(DailyMetric).one()
+            assert metric.stock_id == 1
+            assert metric.close_price == Decimal("10.5000")
+        src_db.dispose()
+        dst_db.dispose()

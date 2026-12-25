@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
 from sqlalchemy import create_engine, inspect, text
 
 from migrations.migrate import _apply, _iter_migration_files, _reclaim_sqlite_space, run_migrations
@@ -107,6 +108,66 @@ def test_fresh_migrations_match_orm_schema(tmp_path: Path) -> None:
         assert db_idx == model_idx
         board_cols = {c["name"] for c in inspect(engine).get_columns("sector_board")}
         assert board_cols == {"id", "name"}
+    finally:
+        engine.dispose()
+
+
+def test_orm_create_all_matches_migration_without_rowid(tmp_path: Path) -> None:
+    """ORM 直接 create_all 也必须建出 WITHOUT ROWID 与两个新索引，避免两套结构漂移。"""
+    from app.domain.models import Base
+
+    url = f"sqlite:///{(tmp_path / 'orm.db').as_posix()}"
+    engine = create_engine(url)
+    try:
+        Base.metadata.create_all(engine)
+        with engine.connect() as conn:
+            ddl = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type='table' AND name='stock_valuation_daily'")
+            ).scalar()
+            indexes = {
+                r[0]
+                for r in conn.execute(
+                    text(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE type='index' AND tbl_name='stock_valuation_daily'"
+                    )
+                )
+            }
+        assert "WITHOUT ROWID" in ddl.upper()
+        assert indexes == {"ix_stock_valuation_board_date", "ix_stock_valuation_date"}
+    finally:
+        engine.dispose()
+
+
+def test_legacy_schema_rejected_before_non_sqlite_init(tmp_path: Path) -> None:
+    """已有旧版 stock_valuation_daily 的远端库不能被静默当成新结构使用。"""
+    from migrations.migrate import _assert_stock_valuation_schema_compatible
+
+    url = f"sqlite:///{(tmp_path / 'legacy_remote.db').as_posix()}"
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE stock_valuation_daily ("
+                "code VARCHAR(16) NOT NULL, trade_date VARCHAR(10) NOT NULL, "
+                "board_name VARCHAR(64), stock_name VARCHAR(64), "
+                "pe_ttm VARCHAR(64), pb_mrq VARCHAR(64), total_mv VARCHAR(64), "
+                "updated_at DATETIME NOT NULL, PRIMARY KEY (code, trade_date))"
+            ))
+        with pytest.raises(RuntimeError, match="旧版 stock_valuation_daily"):
+            _assert_stock_valuation_schema_compatible(engine)
+    finally:
+        engine.dispose()
+
+
+def test_fresh_schema_passes_non_sqlite_compatibility_guard(tmp_path: Path) -> None:
+    from migrations.migrate import _assert_stock_valuation_schema_compatible
+
+    url = f"sqlite:///{(tmp_path / 'fresh_remote.db').as_posix()}"
+    run_migrations(url)
+    engine = create_engine(url)
+    try:
+        _assert_stock_valuation_schema_compatible(engine)
     finally:
         engine.dispose()
 

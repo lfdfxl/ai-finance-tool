@@ -45,6 +45,19 @@ ENV_KEYS = (
 
 _ENV_LINE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")
 
+#: MySQL / TiDB 系统库或只读库：不允许作为业务库（CREATE TABLE 会被拒绝，
+#: 例如 TiDB Serverless 填 sys 会报 1142 CREATE command denied）。
+RESERVED_REMOTE_SCHEMAS = frozenset({
+    "mysql", "information_schema", "performance_schema", "sys", "metrics_schema",
+})
+
+
+def _reserved_schema_message(name: str) -> str:
+    return (
+        f"不能使用系统库 {name}（只读或禁止建表）；"
+        "请先在 MySQL/TiDB 中创建独立业务库并填写其库名（如 affin）"
+    )
+
 
 def _quote_env(value: str) -> str:
     """给 .env 值加双引号（实现见 ``app.util.envfile``，两处共用同一规则）。"""
@@ -105,6 +118,13 @@ class DbAdminService:
                 "databaseUrl": url,
             }
 
+        if req.backend != "sqlite" and req.name.strip().lower() in RESERVED_REMOTE_SCHEMAS:
+            return {
+                "ok": False,
+                "message": _reserved_schema_message(req.name.strip()),
+                "latencyMs": 0,
+            }
+
         start = time.perf_counter()
         engine = None
         try:
@@ -136,6 +156,8 @@ class DbAdminService:
         missing = missing_fields(req.backend, req.host, req.name, req.user)
         if missing:
             raise ValueError("缺少连接参数: " + "、".join(missing))
+        if req.backend != "sqlite" and req.name.strip().lower() in RESERVED_REMOTE_SCHEMAS:
+            raise ValueError(_reserved_schema_message(req.name.strip()))
 
         if req.backend == "sqlite":
             path = req.name.strip() or DEFAULT_SQLITE_PATH

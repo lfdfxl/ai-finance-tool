@@ -72,12 +72,23 @@ def _install_sqlite_pragmas(engine: Engine) -> None:
             for attempt in range(5):
                 try:
                     cur.execute("PRAGMA journal_mode=WAL")
-                    break
+                    row = cur.fetchone()
+                    mode = str(row[0]).strip().lower() if row else ""
                 except sqlite3.OperationalError as exc:
                     msg = str(exc).lower()
                     if attempt == 4 or ("locked" not in msg and "readonly" not in msg):
                         raise
-                    time.sleep(0.1 * (attempt + 1))
+                else:
+                    if mode == "wal":
+                        break
+                    # 忙时 PRAGMA 可能不抛错而直接返回旧模式（如 delete），
+                    # 需要检查返回值并重试，避免连接静默跑在回滚日志模式上。
+                    if attempt == 4:
+                        logger.warning(
+                            "SQLite journal_mode 未能切换到 WAL（当前 %s），继续使用当前模式",
+                            mode or "未知",
+                        )
+                time.sleep(0.1 * (attempt + 1))
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute("PRAGMA synchronous=NORMAL")
         finally:

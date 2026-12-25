@@ -103,7 +103,12 @@ class ScaledDecimal(TypeDecorator):
             dec = value if isinstance(value, Decimal) else Decimal(str(value))
         except (InvalidOperation, ValueError, TypeError):
             raise ValueError(f"无法转换为 Decimal 的数值: {value!r}") from None
+        if not dec.is_finite():
+            raise ValueError(f"非有限数值无法写入定标整数列: {value!r}")
         scaled = (dec * self.factor).to_integral_value(rounding=ROUND_HALF_UP)
+        limit = 1 << 63
+        if not (-limit <= scaled < limit):
+            raise ValueError(f"数值超出 64 位定标整数范围: {value!r}")
         return int(scaled)
 
     def process_result_value(self, value: Any, dialect: Any) -> Optional[Decimal]:

@@ -24,7 +24,7 @@ import threading
 import zipfile
 from datetime import datetime, timedelta, timezone, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
@@ -55,17 +55,20 @@ BUSINESS_TABLES = (
     "valuation_bands_cache", "funds", "fund_nav", "fund_nav_coverage",
     "fund_events", "fund_profiles", "fund_search_histories", "finance_indicator_cache",
     "market_cache", "dividend_events", "price_daily", "index_daily",
-    "daily_ohlcv", "sector_board", "sector_catalog", "sector_valuation_daily",
+    "daily_ohlcv", "sector_catalog", "sector_valuation_daily",
     "vip_ai_calls",
 )
 
 #: 有 ORM 模型但不进备份的表（备份自身的元数据，恢复旧配置会把当前设置冲掉）。
 BACKUP_EXCLUDED_TABLES = ("backup_settings", "backup_records")
 
-#: 体积过大且完全可再生的派生表：备份里不带，恢复后由后台按需回填。
-#: stock_valuation_daily 一年约 140 万行（全市场 × 交易日），JSON 导出会到几百 MB，
-#: 而它只是板块估值聚合的原料，东财接口可重新拉取（约 7 分钟），因此不进备份。
-REBUILDABLE_TABLES = ("stock_valuation_daily",)
+#: 不跨库备份、可由本地数据自动重建的派生表：
+#:  - stock_valuation_daily：一年约 140 万行，东财接口可重新拉取（约 7 分钟）；
+#:  - sector_board：板块维度表（约 128 行），由 replace_day/_ensure_board_ids
+#:    按需自动补建。它被 stock_valuation_daily.board_id 外键引用，若随备份
+#:    整表替换并删除旧行，本地底座非空时会触发 FOREIGN KEY constraint failed；
+#:    且其 id 映射只对本地底座有意义，本就不适合跨机器恢复。
+REBUILDABLE_TABLES = ("stock_valuation_daily", "sector_board")
 
 CONFIG_TABLE_NAMES = (
     "users", "role_module_permissions", "feature_flags", "ai_providers",
@@ -575,6 +578,7 @@ class BackupService:
                 result["tables"].update(stats.get("tables", {}))
 
             if scope == "all":
+                pending: Dict[str, List[Dict[str, Any]]] = {}
                 for entry in sorted(names):
                     if not entry.startswith("data/") or not entry.endswith(".json"):
                         continue
@@ -586,10 +590,22 @@ class BackupService:
                     # 恢复的 API Key 换成源机密文，直接解不开。
                     if config_included and table_name in CONFIG_TABLE_NAMES:
                         continue
-                    rows = json.loads(
+                    pending[table_name] = json.loads(
                         self._read_entry(zf, entry, _MAX_TABLE_ENTRY).decode("utf-8")
                     )
-                    result["tables"][table_name] = self._restore_table(table_name, rows)
+                if pending:
+                    # 父表先恢复（如 stocks 先于 daily_metrics），否则外键校验失败；
+                    # 整个业务数据段放在一个事务里，任何一张表失败都整体回滚，
+                    # 避免逐表提交留下半恢复状态。
+                    ordered = _order_tables_by_fk(pending)
+                    with self.database.transaction() as session:
+                        for table_name in ordered:
+                            result["tables"][table_name] = self._restore_table(
+                                session, table_name, pending[table_name]
+                            )
+                    # 序列对齐必须在事务提交后单独执行：失败也只影响后续自增，不回滚数据
+                    for table_name in ordered:
+                        self._reset_sequence(table_name)
         result["restartRequired"] = True
         return result
 
@@ -626,26 +642,28 @@ class BackupService:
                 chunks.append(chunk)
         return b"".join(chunks)
 
-    def _restore_table(self, table_name: str, rows: List[Dict[str, Any]]) -> Dict[str, int]:
-        """整表替换（先清空再插入），保留原 id 以维持关联。"""
+    def _restore_table(
+        self, session: Session, table_name: str, rows: List[Dict[str, Any]]
+    ) -> Dict[str, int]:
+        """整表替换（先清空再插入），保留原 id 以维持关联。
+
+        调用方负责事务边界（``restore`` 把整段业务数据放在同一事务中）。
+        """
         model = self._model_for(table_name)
         # 账号表不允许被空文件清空：清掉 users 就等于把自己锁在门外
         if table_name in ("users", "vip_users") and not rows:
             logger.warning("备份包中 %s 为空，跳过整表恢复以保护当前账号", table_name)
             return {"restored": 0, "skipped": "empty"}
-        with self.database.transaction() as session:
-            session.execute(delete(model))
-            count = 0
-            for raw in rows:
-                values = {}
-                for col in model.__table__.columns:
-                    if col.name in raw:
-                        values[col.name] = _restore_value(col, raw[col.name])
-                session.add(model(**values))
-                count += 1
-            session.flush()
-        # 序列对齐必须在事务提交后单独执行：失败也只影响后续自增，不回滚数据
-        self._reset_sequence(table_name)
+        session.execute(delete(model))
+        count = 0
+        for raw in rows:
+            values = {}
+            for col in model.__table__.columns:
+                if col.name in raw:
+                    values[col.name] = _restore_value(col, raw[col.name])
+            session.add(model(**values))
+            count += 1
+        session.flush()
         return {"restored": count}
 
     def _reset_sequence(self, table_name: str) -> None:
@@ -662,6 +680,46 @@ class BackupService:
                 ), {"t": table_name})
         except Exception:  # noqa: BLE001 - 序列不存在（非自增主键）时跳过
             logger.warning("重置序列失败 table=%s", table_name)
+
+
+def _order_tables_by_fk(table_names: Iterable[str]) -> List[str]:
+    """按外键依赖排序恢复顺序：被引用的父表排在引用它的子表之前。
+
+    同层按表名升序，保证结果稳定；环（理论上不该有）遇到时直接跳过，不无限递归。
+
+    Args:
+        table_names: 待恢复表名集合。
+
+    Returns:
+        排好序的表名列表。
+    """
+    wanted = set(table_names)
+    parents: Dict[str, List[str]] = {}
+    for name in wanted:
+        refs = set()
+        for fk in BackupService._model_for(name).__table__.foreign_keys:
+            target = fk.column.table.name
+            if target in wanted and target != name:
+                refs.add(target)
+        parents[name] = sorted(refs)
+
+    ordered: List[str] = []
+    done: Set[str] = set()
+    visiting: Set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in done or name in visiting:
+            return
+        visiting.add(name)
+        for parent in parents.get(name, ()):
+            visit(parent)
+        visiting.discard(name)
+        done.add(name)
+        ordered.append(name)
+
+    for name in sorted(wanted):
+        visit(name)
+    return ordered
 
 
 def _restore_value(column, value: Any) -> Any:

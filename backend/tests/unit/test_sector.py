@@ -99,6 +99,9 @@ class TestTableSync:
         names = set(BUSINESS_TABLES) | set(REBUILDABLE_TABLES)
         assert {"sector_board", "sector_catalog", "sector_valuation_daily"} <= names
         assert "stock_valuation_daily" in set(REBUILDABLE_TABLES)
+        # 板块维度表由底座自动重建，不能进整表备份（否则恢复时触发外键冲突）
+        assert "sector_board" in set(REBUILDABLE_TABLES)
+        assert "sector_board" not in set(BUSINESS_TABLES)
 
 
 class TestValuationAggregate:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from app.config import Settings
 from app.dto.db_admin import DbConfigRequest
 from app.service.db_admin_service import DbAdminService
@@ -93,3 +95,22 @@ def test_test_remote_missing_fields(tmp_path: Path) -> None:
     result = _service(tmp_path).test(DbConfigRequest(backend="mysql", host="", name="affin", user="root"))
     assert result["ok"] is False
     assert "缺少连接参数" in result["message"]
+
+
+def test_rejects_reserved_system_schema(tmp_path: Path) -> None:
+    """TiDB/MySQL 系统库（如 sys）禁止建表，测试与保存都要提前拦截。"""
+    svc = _service(tmp_path)
+    req = DbConfigRequest(backend="mysql", host="gateway.tidbcloud.com", name="sys", user="u", password="p")
+    result = svc.test(req)
+    assert result["ok"] is False
+    assert "系统库" in result["message"]
+    with pytest.raises(ValueError, match="系统库"):
+        svc.save(req)
+
+
+def test_allows_normal_business_schema(tmp_path: Path) -> None:
+    """普通业务库名不受系统库校验影响（实际连接由后续测试/环境负责）。"""
+    from app.service.db_admin_service import RESERVED_REMOTE_SCHEMAS
+
+    assert "affin" not in RESERVED_REMOTE_SCHEMAS
+    assert "SYS".lower() in RESERVED_REMOTE_SCHEMAS

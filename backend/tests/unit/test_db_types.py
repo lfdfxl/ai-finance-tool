@@ -103,6 +103,21 @@ class TestScaledDecimal:
         with pytest.raises(ValueError):
             ScaledDecimal(scale=-1)
 
+    @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity", "sNaN"])
+    def test_rejects_non_finite(self, text: str) -> None:
+        """NaN/Infinity 不能进入定标整数列（否则 int() 抛 OverflowError 或静默出错）。"""
+        col = ScaledDecimal(scale=6)
+        with pytest.raises(ValueError):
+            col.process_bind_param(Decimal(text), None)
+
+    def test_rejects_64bit_overflow(self) -> None:
+        """超出有符号 64 位整数范围时给出明确 ValueError，而不是数据库报错。"""
+        col = ScaledDecimal(scale=6)
+        with pytest.raises(ValueError, match="64 位"):
+            col.process_bind_param(Decimal("9223372036855"), None)
+        # 边界内最大值可正常绑定
+        assert col.process_bind_param(Decimal("9223372036854.775807"), None) == (1 << 63) - 1
+
 
 class TestOrmRoundtrip:
     """通过 ORM 的端到端精度验证。"""

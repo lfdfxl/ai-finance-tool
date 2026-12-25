@@ -105,9 +105,11 @@ def _apply(engine: Engine, path: Path) -> None:
 #: 只有这些关键词说明脚本改的是**结构**（SQLite 方言，非 SQLite 后端由 ORM 建表覆盖）。
 _DDL_MARKERS = ("create table", "alter table", "create index", "rename to", "drop table")
 
-#: 这些脚本只对 SQLite 有意义：操作对象已在后续迁移里改名/删除（如 013 把
-#: ``data_sources`` 改名为 ``data_sources_disabled``），在 ORM 结构上无表可写。
-_SQLITE_ONLY_MIGRATIONS = frozenset({"003_tencent_kline_source"})
+#: 这些脚本在非 SQLite 后端无需执行、只登记版本号：
+#: - 003_tencent_kline_source：操作对象已在 013 改名/停用；
+#: - 019_market_permission：纯 ``INSERT OR IGNORE``（SQLite 方言）补 feature_flags，
+#:   而 ``_init_non_sqlite`` 的 DEFAULT_FEATURE_FLAGS 已包含 market，无需重复执行。
+_SQLITE_ONLY_MIGRATIONS = frozenset({"003_tencent_kline_source", "019_market_permission"})
 
 
 def _is_ddl_migration(path: Path) -> bool:
@@ -175,6 +177,31 @@ DEFAULT_VIP_MODELS = [
 ]
 
 
+def _assert_stock_valuation_schema_compatible(engine: Engine) -> None:
+    """检测非 SQLite 已有库是否仍是旧的 ``stock_valuation_daily`` 结构。
+
+    023 的结构+数据转换只支持 SQLite 执行；``create_all`` 不会 ALTER 已存在的
+    旧表，若继续启动，ORM 查询 ``board_id`` 会报列不存在、旧数据也不会清理。
+    因此初始化阶段直接 fail-fast，给出明确处理指引。
+
+    Args:
+        engine: 已完成 ``create_all`` 的目标库引擎。
+
+    Raises:
+        RuntimeError: 检测到旧版结构（缺 ``board_id`` 或仍含 ``board_name``）。
+    """
+    from sqlalchemy import inspect as sa_inspect
+
+    cols = {c["name"] for c in sa_inspect(engine).get_columns("stock_valuation_daily")}
+    required = {"code", "trade_date", "board_id", "pe_ttm", "pb_mrq", "total_mv"}
+    if not required.issubset(cols) or "board_name" in cols:
+        raise RuntimeError(
+            "检测到旧版 stock_valuation_daily 表结构（缺少 board_id 或仍含 board_name）。"
+            "023 紧凑化迁移只支持 SQLite 自动转换；请先在 SQLite 完成迁移后导出，"
+            "或在 MySQL/PostgreSQL 新建空业务库后重新初始化（历史缓存不跨库迁移）。"
+        )
+
+
 def _init_non_sqlite(engine: Engine) -> int:
     """在 MySQL / PostgreSQL 上初始化 schema。
 
@@ -184,6 +211,8 @@ def _init_non_sqlite(engine: Engine) -> int:
     ② 写入与 SQLite 迁移一致的种子数据（功能开关、默认模型）；
     ③ 逐脚本分类处理：结构类只登记版本号（结构已由 ① 覆盖），数据类
        （清缓存/改数据）真正执行，执行失败只告警、不登记，下次启动重试。
+    ④ 若检测到旧版 ``stock_valuation_daily``（023 未转换），直接抛错拒绝启动，
+       避免缺列报错或带着旧数据继续运行。
 
     Args:
         engine: 目标库引擎。
@@ -197,6 +226,7 @@ def _init_non_sqlite(engine: Engine) -> int:
     from app.domain.models import Base, FeatureFlagRow, VipModelRow, utcnow
 
     Base.metadata.create_all(engine)
+    _assert_stock_valuation_schema_compatible(engine)
 
     with Session(engine) as session:
         existing_flags = {row[0] for row in session.execute(select(FeatureFlagRow.feature_key))}

@@ -817,6 +817,9 @@ class StockValuationDailyRow(Base):
     __table_args__ = (
         Index("ix_stock_valuation_date", "trade_date"),
         Index("ix_stock_valuation_board_date", "board_id", "trade_date"),
+        # 与 023 迁移保持一致：复合主键表在 SQLite 上走 WITHOUT ROWID，
+        # 省掉一份与表等大的隐藏主键索引；其他方言忽略该选项。
+        {"sqlite_with_rowid": False},
     )
 
     code: Mapped[str] = mapped_column(String(16), primary_key=True)
