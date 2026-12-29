@@ -213,9 +213,17 @@ class IndexPositionService:
         yield_10y = treasury.yield_10y if treasury else None
         erp = dy - yield_10y if dy is not None and yield_10y is not None else None
         if dy is None:
-            warnings.append("该区间内暂无股息率快照，股债利差未计算")
+            warnings.append(
+                ("该区间内暂无股息率快照，股债利差未计算" if range_mode else "暂无股息率快照，股债利差未计算")
+            )
         if yield_10y is None:
-            warnings.append("该区间内暂无 10 年期国债收益率，股债利差未计算")
+            warnings.append(
+                (
+                    "该区间内暂无 10 年期国债收益率，股债利差未计算"
+                    if range_mode
+                    else "暂无 10 年期国债收益率，股债利差未计算"
+                )
+            )
         elif dy is not None and dy_row and treasury and treasury.trade_date != dy_row.trade_date:
             warnings.append(
                 f"股息率（{dy_row.trade_date}）与国债收益率（{treasury.trade_date}）"
@@ -295,8 +303,15 @@ class IndexPositionService:
                 logger.warning("指数 PE 历史不可用 code=%s err=%s", index_code, exc)
                 warnings.append("指数 PE 历史本次未能回源，展示的是本地已有序列")
 
+        # 快照缓存 payload 记下覆盖的指数清单：清单扩容后旧缓存立刻失效，
+        # 否则在 TTL 内新指数（如后来加入的上证指数）的 PB / 股息率会一直是空
         snapshot_key = "index-position:snapshot"
-        if cache.get(snapshot_key, _SNAPSHOT_TTL_HOURS) is None:
+        covered = sorted(INDEXES)
+        cached_snapshot = cache.get(snapshot_key, _SNAPSHOT_TTL_HOURS)
+        snapshot_fresh = (
+            isinstance(cached_snapshot, dict) and cached_snapshot.get("codes") == covered
+        )
+        if not snapshot_fresh:
             try:
                 snapshots = self.valuation_provider.fetch_snapshot()
                 if snapshots:
@@ -306,7 +321,10 @@ class IndexPositionService:
                             for s in snapshots
                         ]
                     )
-                    cache.put(snapshot_key, {"tradeDate": snapshots[0].trade_date})
+                    cache.put(
+                        snapshot_key,
+                        {"tradeDate": snapshots[0].trade_date, "codes": covered},
+                    )
                     fetched = True
                 else:
                     warnings.append("PB / 股息率快照本次返回为空，展示的是本地已有值")

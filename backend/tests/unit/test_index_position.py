@@ -34,6 +34,7 @@ from app.repository.index_position_repo import (
     IndexValuationRepository,
     TreasuryYieldRepository,
 )
+from app.repository.market_cache_repo import MarketCacheRepository
 from app.service.index_position_service import IndexPositionService
 
 
@@ -290,6 +291,8 @@ class TestIndexPositionService:
         )
         assert data.pb is None and data.erp is None
         assert any("股息率" in w for w in data.meta.warnings)
+        # 非区间模式不能出现「该区间内」字样
+        assert not any("该区间内" in w for w in data.meta.warnings)
 
     def test_upstream_failure_falls_back_to_local(self, session: Session) -> None:
         """上游不可用但本地有序列时照常展示，并标记来自缓存。"""
@@ -312,6 +315,34 @@ class TestIndexPositionService:
         service.position(session, "000300")
         service.position(session, "000300")
         assert valuation.pe_calls == 1
+
+    def test_snapshot_cache_invalidated_when_index_list_changes(self, session: Session) -> None:
+        """快照缓存的指数清单与当前不支持时视为失效，立即重取。"""
+        points = _pe_series(date(2025, 1, 1), 100, Decimal("0.01"))
+        last_day = points[-1].trade_date
+        # 旧缓存只覆盖沪深300（扩容前的状态）
+        MarketCacheRepository(session).put(
+            "index-position:snapshot",
+            {"tradeDate": last_day, "codes": ["000300"]},
+        )
+        valuation = FakeValuation(
+            pe_points=points,
+            snapshots=[
+                IndexValuationSnapshot(
+                    index_code="000001",
+                    trade_date=last_day,
+                    pb=Decimal("1.34"),
+                    dividend_yield=Decimal("2.52"),
+                )
+            ],
+        )
+        service = self._service(valuation, FakeTreasury())
+        data = service.position(session, "000001")
+        assert valuation.snapshot_calls == 1
+        assert data.pb == "1.34"
+        # 重取后写入的清单与当前一致，下一次不再回源
+        service.position(session, "000001")
+        assert valuation.snapshot_calls == 1
 
     def test_unsupported_code_raises(self, session: Session) -> None:
         """不支持的指数代码直接 400。"""
