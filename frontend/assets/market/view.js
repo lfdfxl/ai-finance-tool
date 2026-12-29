@@ -13,6 +13,7 @@
 
 import { buildIntradayOption, buildKlineOption, buildTurnoverOption } from "./charts.js";
 import { initMarketTabs, initSectorView, showSectorView } from "./sector.js";
+import { initPositionView, showPositionView } from "./position.js";
 
 /**
  * @typedef {import("./types.js").MarketPayload} MarketPayload
@@ -768,6 +769,7 @@ export function initMarketView() {
   // 板块是大盘模块的二级视图，切换按钮与列表都在 market/sector.js 里维护
   initMarketTabs();
   initSectorView();
+  initPositionView();
 
   window.addEventListener("resize", function () {
     if (el("viewMarket").hidden) return;
@@ -782,6 +784,10 @@ export function showMarketView() {
   // 停在「板块」页签时不要顺手拉大盘数据，只把板块视图的图重新量一次
   if (!el("marketPaneSector").hidden) {
     showSectorView();
+    return;
+  }
+  if (!el("marketPanePosition").hidden) {
+    showPositionView();
     return;
   }
   if (!state.payload || state.payload.selected !== state.selected) {

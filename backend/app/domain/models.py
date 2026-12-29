@@ -907,6 +907,59 @@ class SectorValuationDailyRow(Base):
     )
 
 
+class IndexValuationDailyRow(Base):
+    """指数日估值（PE / PB / 股息率），指数位置分析的底座。
+
+    口径（两源分列，互不覆盖）:
+        - ``pe_ttm`` 只来自中证官网滚动市盈率历史接口；
+        - ``pb`` / ``dividend_yield`` 只来自中证官网当日估值快照，快照不含历史，
+          因此这两列自启用之日起逐日累积，早期日期为空属正常；
+        - 快照里的 ``pe`` 是静态市盈率，与 ``pe_ttm`` 不同源，不写入本表。
+
+    Attributes:
+        index_code: 指数代码，如 ``000300``。
+        trade_date: 交易日 YYYY-MM-DD。
+        pe_ttm: 滚动市盈率。
+        pb: 市净率。
+        dividend_yield: 股息率（百分数，不带 %）。
+        source: 数据来源标识。
+        updated_at: 最近一次写入时间（UTC）。
+    """
+
+    __tablename__ = "index_valuation_daily"
+    __table_args__ = (Index("ix_index_valuation_date", "trade_date"),)
+
+    index_code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    pe_ttm: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+    pb: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+    dividend_yield: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class TreasuryYieldDailyRow(Base):
+    """10 年期国债收益率日序列（股债利差的分母）。
+
+    Attributes:
+        trade_date: 交易日 YYYY-MM-DD。
+        yield_10y: 10 年期国债收益率（百分数，不带 %）。
+        source: 数据来源标识。
+        updated_at: 最近一次写入时间（UTC）。
+    """
+
+    __tablename__ = "treasury_yield_daily"
+
+    trade_date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    yield_10y: Mapped[Optional[Decimal]] = mapped_column(DecimalText(4), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
 #: 便于测试与迁移脚本引用
 ALL_TABLES = (
     Stock,
@@ -933,6 +986,8 @@ ALL_TABLES = (
     StockValuationDailyRow,
     SectorCatalogRow,
     SectorValuationDailyRow,
+    IndexValuationDailyRow,
+    TreasuryYieldDailyRow,
     AiProviderRow,
     VipUserRow,
     VipModelRow,
@@ -968,6 +1023,8 @@ __all__ = [
     "StockValuationDailyRow",
     "SectorCatalogRow",
     "SectorValuationDailyRow",
+    "IndexValuationDailyRow",
+    "TreasuryYieldDailyRow",
     "AiProviderRow",
     "VipUserRow",
     "VipModelRow",

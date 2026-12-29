@@ -56,6 +56,7 @@ BUSINESS_TABLES = (
     "fund_events", "fund_profiles", "fund_search_histories", "finance_indicator_cache",
     "market_cache", "dividend_events", "price_daily", "index_daily",
     "daily_ohlcv", "sector_catalog", "sector_valuation_daily",
+    "index_valuation_daily", "treasury_yield_daily",
     "vip_ai_calls",
 )
 

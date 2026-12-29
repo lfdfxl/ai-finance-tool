@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.datasource.index_valuation import INDEXES as POSITION_INDEXES
 from app.datasource.market import DEFAULT_CODE, INDEXES, KLINE_PERIODS, MarketDataSourceError
 from app.deps import Container, get_container, get_request_id, get_session, require_module
 from app.errors import DataSourceUnavailableError, InvalidParamError
@@ -189,4 +190,40 @@ def market_turnover(
             "成交量 / 成交额暂时不可用，请稍后重试", detail=str(exc)[:200]
         ) from exc
 
+    return {"code": "OK", "message": "success", "data": data.model_dump(), "requestId": request_id}
+
+
+@router.get(
+    "/market/index-position",
+    summary="指数位置（PE 分位 / 估值带 / 股债利差）",
+    description=(
+        "返回单个宽基指数的估值位置：滚动 PE 历史序列、全历史与近 10/5/3 年分位、"
+        "P80/P20 估值带，以及当前 PB、股息率与股债利差。\n\n"
+        f"- 支持的指数：{'、'.join(f'{code} {name}' for code, name in POSITION_INDEXES.items())}；\n"
+        "- PE 取中证官网滚动市盈率历史（2011-06-28 起），快照里的静态市盈率不参与计算；\n"
+        "- PB 与股息率只有当日快照，**没有历史分位**，其历史自启用之日起逐日累积；\n"
+        "- 股债利差 = 指数股息率 − 10 年期国债收益率；\n"
+        "- 上游不可用时优先展示本地已有序列，并在 `meta.warnings` 明示。"
+    ),
+)
+def market_index_position(
+    code: str = Query("000300", description="指数代码：000300 沪深300 / 000905 中证500"),
+    request_id: str = Depends(get_request_id),
+    session: Session = Depends(get_session),
+    access: None = Depends(require_module("market", "market")),
+    container: Container = Depends(get_container),
+) -> Dict[str, Any]:
+    """返回指数位置分析结果。
+
+    Args:
+        code: 指数代码。
+        request_id: 请求链路 id。
+        session: 数据库会话（本地底座读写）。
+        container: 依赖容器。
+
+    Raises:
+        InvalidParamError: 指数代码不支持。
+        NoDataError: 本地无 PE 序列且上游也取不到。
+    """
+    data = container.index_position_service.position(session, code)
     return {"code": "OK", "message": "success", "data": data.model_dump(), "requestId": request_id}

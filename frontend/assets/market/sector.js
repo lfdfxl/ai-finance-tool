@@ -16,6 +16,7 @@ import {
   buildSectorMetricOption,
   buildSectorOverlayOption
 } from "./charts.js";
+import { showPositionView } from "./position.js";
 
 const API = "/api/v1";
 
@@ -451,7 +452,9 @@ export function initMarketTabs() {
     });
     el("marketPaneMarket").hidden = tab !== "market";
     el("marketPaneSector").hidden = tab !== "sector";
+    el("marketPanePosition").hidden = tab !== "position";
     if (tab === "sector") showSectorView();
+    if (tab === "position") showPositionView();
   });
 }
 

@@ -305,6 +305,9 @@
             <button class="market-tab" data-market-tab="sector" type="button" role="tab" aria-selected="false">
               板块
             </button>
+            <button class="market-tab" data-market-tab="position" type="button" role="tab" aria-selected="false">
+              指数位置
+            </button>
           </div>
 
           <div id="marketPaneMarket">
@@ -510,6 +513,59 @@
                 <p class="market-disclaimer" id="sectorDisclaimer"></p>
               </div>
             </div>
+          </div>
+
+          <!-- ---------------- 指数位置（大盘的二级视图） ---------------- -->
+          <div id="marketPanePosition" hidden>
+            <section class="card market-panel">
+              <div class="market-head">
+                <div>
+                  <h2 class="market-title">指数位置</h2>
+                  <p class="market-sub" id="positionAsOf">正在获取…</p>
+                </div>
+                <div class="market-actions">
+                  <div class="market-days" id="positionCodes" role="group" aria-label="指数选择">
+                    <button class="chip is-active" data-position-code="000300" type="button">沪深300</button>
+                    <button class="chip" data-position-code="000905" type="button">中证500</button>
+                  </div>
+                  <button class="chip" id="positionRefresh" type="button">刷新</button>
+                </div>
+              </div>
+              <div class="market-grid" id="positionCards" aria-label="指数估值指标"></div>
+              <p class="market-warning" id="positionWarning" hidden></p>
+            </section>
+
+            <section class="card market-chart-panel">
+              <div class="market-chart-head">
+                <h3 class="market-selected">滚动 PE 历史与估值带</h3>
+                <span class="market-head-hint">虚线为全历史 P80 / 中位 / P20</span>
+              </div>
+              <div class="market-chart market-chart-daily" id="positionChart"></div>
+              <p class="market-empty" id="positionEmpty" hidden></p>
+            </section>
+
+            <section class="card market-panel">
+              <div class="market-chart-head">
+                <h3 class="sector-metric-title">多窗口分位</h3>
+                <span class="market-head-hint">分位口径：小于当前值的样本数 / (n − 1)</span>
+              </div>
+              <div class="peer-table-wrap">
+                <table class="peer-table">
+                  <thead>
+                    <tr>
+                      <th>窗口</th>
+                      <th>当前分位</th>
+                      <th>z 值</th>
+                      <th>高估线 P80</th>
+                      <th>低估线 P20</th>
+                      <th>样本数</th>
+                    </tr>
+                  </thead>
+                  <tbody id="positionWindows"></tbody>
+                </table>
+              </div>
+              <p class="market-disclaimer" id="positionDisclaimer"></p>
+            </section>
           </div>
         </section>
 

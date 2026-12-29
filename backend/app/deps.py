@@ -21,6 +21,8 @@ from app.datasource.dividend import DividendDataProvider
 from app.datasource.finance import FinanceDataProvider
 from app.datasource.rate import RateDataProvider
 from app.datasource.index import IndexDataProvider
+from app.datasource.index_valuation import IndexValuationDataSource
+from app.datasource.treasury import TreasuryYieldDataSource
 from app.datasource.market import MarketDataProvider
 from app.datasource.peer import PeerDataProvider
 from app.datasource.registry import ProviderRegistry
@@ -40,6 +42,7 @@ from app.service.finance_service import FinanceService
 from app.service.fund_service import FundService
 from app.service.history_service import SearchHistoryService
 from app.service.market_service import MarketService
+from app.service.index_position_service import IndexPositionService
 from app.service.peer_service import PeerService
 from app.service.search_service import SearchService
 from app.service.sector_service import SectorService
@@ -111,6 +114,18 @@ class Container:
             max_retries=self.settings.http_max_retries,
         )
         self.market_service = MarketService(self.market_provider, self.turnover_provider)
+        # 指数位置：中证 PE 历史 + 当日 PB/股息率快照 + 东财 10 年国债收益率
+        self.index_valuation_provider = IndexValuationDataSource(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.treasury_provider = TreasuryYieldDataSource(
+            timeout=self.settings.http_timeout_seconds,
+            max_retries=self.settings.http_max_retries,
+        )
+        self.index_position_service = IndexPositionService(
+            self.index_valuation_provider, self.treasury_provider
+        )
         # 板块：同花顺行业指数 + 东财全市场个股估值聚合（大盘模块的二级视图）
         self.sector_provider = SectorDataSource(
             timeout=self.settings.http_timeout_seconds,
@@ -152,6 +167,8 @@ class Container:
         self.market_provider.close()
         self.turnover_provider.close()
         self.sector_provider.close()
+        self.index_valuation_provider.close()
+        self.treasury_provider.close()
         self.finance_provider.close()
         self.dividend_provider.close()
         self.rate_provider.close()
