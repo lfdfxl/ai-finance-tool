@@ -152,7 +152,7 @@ class TestIndexValuationDataSource:
         transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
         source = IndexValuationDataSource(client=httpx.Client(transport=transport))
         rows = source.fetch_snapshot()
-        assert {r.index_code for r in rows} == {"000300", "000905"}
+        assert {r.index_code for r in rows} == {"000001", "000300", "000905"}
         hs300 = next(r for r in rows if r.index_code == "000300")
         assert hs300.trade_date == "2026-12-29"
         assert hs300.pb == Decimal("1.30")
@@ -324,3 +324,50 @@ class TestIndexPositionService:
             self._service(FakeValuation(error=True), FakeTreasury(error=True)).position(
                 session, "000300"
             )
+
+    # ------------------------------------------------------------------ 自选区间
+    def test_range_adds_custom_window_and_filters_points(self, session: Session) -> None:
+        """自选区间要额外给出「自选区间」窗口，图表只保留区间内的点。"""
+        points = _pe_series(date(2020, 1, 1), 1200, Decimal("0.01"))
+        service = self._service(FakeValuation(pe_points=points), FakeTreasury())
+        data = service.position(session, "000300", "2021-01-01", "2021-12-31")
+        labels = [w.label for w in data.windows]
+        assert labels[-1] == "自选区间"
+        custom = data.windows[-1]
+        assert custom.sampleSize == len(
+            [p for p in points if "2021-01-01" <= p.trade_date <= "2021-12-31"]
+        )
+        assert all("2021-01-01" <= p.date <= "2021-12-31" for p in data.points)
+        assert data.meta.rangeStart == "2021-01-01"
+        assert data.meta.rangeEnd == "2021-12-31"
+
+    def test_range_anchors_on_range_end(self, session: Session) -> None:
+        """区间模式下当前值取区间末交易日，并提示不是最新交易日。"""
+        points = _pe_series(date(2020, 1, 1), 1200, Decimal("0.01"))
+        service = self._service(FakeValuation(pe_points=points), FakeTreasury())
+        data = service.position(session, "000300", None, "2021-06-30")
+        last_in_range = [p for p in points if p.trade_date <= "2021-06-30"][-1]
+        assert data.meta.tradeDate == last_in_range.trade_date
+        assert data.pe == str(last_in_range.pe.quantize(Decimal("0.01")))
+        assert any("区间末交易日" in w for w in data.meta.warnings)
+
+    def test_range_without_data_raises(self, session: Session) -> None:
+        """区间内没有任何 PE 数据时报 400，不返回空壳。"""
+        points = _pe_series(date(2024, 1, 1), 100, Decimal("0.01"))
+        service = self._service(FakeValuation(pe_points=points), FakeTreasury())
+        with pytest.raises(InvalidParamError):
+            service.position(session, "000300", "2010-01-01", "2010-12-31")
+
+    def test_reversed_range_raises(self, session: Session) -> None:
+        """起始晚于结束直接 400。"""
+        points = _pe_series(date(2024, 1, 1), 100, Decimal("0.01"))
+        service = self._service(FakeValuation(pe_points=points), FakeTreasury())
+        with pytest.raises(InvalidParamError):
+            service.position(session, "000300", "2025-01-01", "2024-01-01")
+
+    def test_all_supported_indexes_are_accepted(self, session: Session) -> None:
+        """五个已支持指数都能出结果（上游序列由替身提供）。"""
+        points = _pe_series(date(2024, 1, 1), 200, Decimal("0.01"))
+        service = self._service(FakeValuation(pe_points=points), FakeTreasury())
+        for code in ("000300", "000905", "000906", "000001", "000688"):
+            assert service.position(session, code).code == code

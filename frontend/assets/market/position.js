@@ -54,6 +54,7 @@ const API = "/api/v1";
  * @property {PositionPoint[]} points PE 序列
  * @property {{
  *   asOf: string, tradeDate: string|null, startDate: string|null,
+ *   rangeStart: string|null, rangeEnd: string|null,
  *   pbDate: string|null, treasuryDate: string|null, peSource: string,
  *   snapshotSource: string, treasurySource: string, bandMethod: string,
  *   sampleSize: number, fromCache: boolean, warnings: string[], disclaimer: string
@@ -65,6 +66,8 @@ const API = "/api/v1";
  *
  * @type {{
  *   code: string,
+ *   startDate: string,
+ *   endDate: string,
  *   data: IndexPosition|null,
  *   chart: EChartsInstance|null,
  *   loading: boolean,
@@ -74,6 +77,8 @@ const API = "/api/v1";
  */
 const state = {
   code: "000300",
+  startDate: "",
+  endDate: "",
   data: null,
   chart: null,
   loading: false,
@@ -235,11 +240,16 @@ function renderChart(data) {
  */
 function renderMeta(data) {
   const meta = data.meta;
+  const ranged = Boolean(meta.rangeStart || meta.rangeEnd);
   el("positionAsOf").textContent =
     data.name + " · 取数 " + meta.asOf +
     " · PE 区间 " + text(meta.startDate) + " ~ " + text(meta.tradeDate) +
     " · " + meta.bandMethod +
     (meta.fromCache ? " · 本地缓存" : "");
+
+  el("positionRangeHint").textContent = ranged
+    ? "自选区间 " + text(meta.rangeStart) + " ~ " + text(meta.rangeEnd) + "（分位以区间末交易日为锚点）"
+    : "不选则按最新交易日";
 
   const warn = el("positionWarning");
   const messages = meta.warnings || [];
@@ -261,7 +271,10 @@ function load(force) {
   if (state.loading && !force) return;
   state.loading = true;
   const seq = ++state.seq;
-  getJson("/market/index-position?code=" + encodeURIComponent(state.code))
+  let path = "/market/index-position?code=" + encodeURIComponent(state.code);
+  if (state.startDate) path += "&start=" + encodeURIComponent(state.startDate);
+  if (state.endDate) path += "&end=" + encodeURIComponent(state.endDate);
+  getJson(path)
     .then(function (/** @type {IndexPosition} */ data) {
       if (seq !== state.seq) return;
       state.loading = false;
@@ -305,6 +318,30 @@ export function initPositionView() {
   });
 
   el("positionRefresh").addEventListener("click", function () {
+    load(true);
+  });
+
+  el("positionRangeApply").addEventListener("click", function () {
+    const startInput = /** @type {HTMLInputElement} */ (el("positionStart"));
+    const endInput = /** @type {HTMLInputElement} */ (el("positionEnd"));
+    const start = (startInput.value || "").trim();
+    const end = (endInput.value || "").trim();
+    if (start && end && start > end) {
+      el("positionRangeHint").textContent = "起始日期不能晚于结束日期";
+      return;
+    }
+    state.startDate = start;
+    state.endDate = end;
+    el("positionRangeClear").hidden = !start && !end;
+    load(true);
+  });
+
+  el("positionRangeClear").addEventListener("click", function () {
+    /** @type {HTMLInputElement} */ (el("positionStart")).value = "";
+    /** @type {HTMLInputElement} */ (el("positionEnd")).value = "";
+    state.startDate = "";
+    state.endDate = "";
+    el("positionRangeClear").hidden = true;
     load(true);
   });
 

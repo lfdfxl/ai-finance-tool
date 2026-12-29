@@ -55,8 +55,10 @@ class IndexPositionMeta(BaseModel):
     """口径与来源说明。"""
 
     asOf: str = Field(description="本次计算时间")
-    tradeDate: Optional[str] = Field(default=None, description="PE 最新交易日")
+    tradeDate: Optional[str] = Field(default=None, description="PE 最新交易日（区间模式下为区间末交易日）")
     startDate: Optional[str] = Field(default=None, description="PE 序列起始交易日")
+    rangeStart: Optional[str] = Field(default=None, description="用户自选区间起点；未指定为 null")
+    rangeEnd: Optional[str] = Field(default=None, description="用户自选区间终点；未指定为 null")
     pbDate: Optional[str] = Field(default=None, description="PB / 股息率最新交易日")
     treasuryDate: Optional[str] = Field(default=None, description="国债收益率最新交易日")
     peSource: str = Field(description="PE 来源标识")

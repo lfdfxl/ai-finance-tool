@@ -203,11 +203,15 @@ def market_turnover(
         "- PE 取中证官网滚动市盈率历史（2011-06-28 起），快照里的静态市盈率不参与计算；\n"
         "- PB 与股息率只有当日快照，**没有历史分位**，其历史自启用之日起逐日累积；\n"
         "- 股债利差 = 指数股息率 − 10 年期国债收益率；\n"
+        "- 自选区间：传 `start` / `end`（`YYYY-MM-DD`，可只传一端），分位以区间末交易日为锚点，"
+        "并额外给出「自选区间」窗口，图表只画区间内的点；\n"
         "- 上游不可用时优先展示本地已有序列，并在 `meta.warnings` 明示。"
     ),
 )
 def market_index_position(
-    code: str = Query("000300", description="指数代码：000300 沪深300 / 000905 中证500"),
+    code: str = Query("000300", description="指数代码，如 000300 沪深300 / 000906 中证800"),
+    start: Optional[str] = Query(None, description="自选区间起始日期 YYYY-MM-DD（含）"),
+    end: Optional[str] = Query(None, description="自选区间结束日期 YYYY-MM-DD（含）"),
     request_id: str = Depends(get_request_id),
     session: Session = Depends(get_session),
     access: None = Depends(require_module("market", "market")),
@@ -217,13 +221,17 @@ def market_index_position(
 
     Args:
         code: 指数代码。
+        start: 自选区间起点。
+        end: 自选区间终点。
         request_id: 请求链路 id。
         session: 数据库会话（本地底座读写）。
         container: 依赖容器。
 
     Raises:
-        InvalidParamError: 指数代码不支持。
+        InvalidParamError: 指数代码不支持、日期格式不对或区间内无数据。
         NoDataError: 本地无 PE 序列且上游也取不到。
     """
-    data = container.index_position_service.position(session, code)
+    start_day = _parse_kline_date(start, "start")
+    end_day = _parse_kline_date(end, "end")
+    data = container.index_position_service.position(session, code, start_day, end_day)
     return {"code": "OK", "message": "success", "data": data.model_dump(), "requestId": request_id}

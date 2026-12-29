@@ -1,7 +1,8 @@
 """指数位置业务逻辑。
 
 用途: 组装「大盘 → 指数位置」视图：指数 PE 历史 + 当日 PB / 股息率快照 +
-      10 年期国债收益率，计算全历史与滚动 3/5/10 年分位、估值带与股债利差。
+      10 年期国债收益率，计算全历史与滚动 3/5/10 年分位、估值带与股债利差，
+      并支持用户自选时间区间。
 模块: service.index_position
 作者: WorkBuddy
 创建/更新时间: 2026-12-29
@@ -15,7 +16,10 @@
     - 分位口径沿用 ``domain.valuation``：线性插值分位、``小于当前值的样本数
       / (n-1)``，与个股估值带完全一致；
     - 指数 PE 不做 IQR 去极值：2015 年那样的高点是真实历史位置，剔掉会让
-      "历史高位"永远显示不到。
+      "历史高位"永远显示不到；
+    - 自选区间：以**区间末交易日**为锚点计算全历史/近 10、5、3 年分位，并
+      额外给出「自选区间」窗口；图表只画区间内的点；PB / 股息率 / 国债收益率
+      取不晚于区间末日的最新值，取不到就留空并提示。
 """
 
 from __future__ import annotations
@@ -82,8 +86,6 @@ _PE_SOURCE = "csindex:pe（滚动市盈率历史）"
 _SNAPSHOT_SOURCE = "csindex:snapshot（当日 PB / 股息率）"
 _TREASURY_SOURCE = "eastmoney:treasury-yield（10 年期国债收益率）"
 
-_QUANT_2 = Decimal("0.01")
-
 
 def _fmt(value: Optional[Decimal], digits: int = 2) -> Optional[str]:
     """Decimal → 定长字符串；None 透传。"""
@@ -128,28 +130,38 @@ class IndexPositionService:
         self.treasury_provider = treasury_provider
 
     # ------------------------------------------------------------------ 对外
-    def position(self, session: Session, index_code: str) -> IndexPositionData:
+    def position(
+        self,
+        session: Session,
+        index_code: str,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+    ) -> IndexPositionData:
         """组装某指数的位置分析结果。
 
         Args:
             session: 数据库会话（由调用方管理事务边界）。
-            index_code: ``000300`` / ``000905``。
+            index_code: ``000300`` / ``000905`` / ``000906`` / ``000001`` / ``000688``。
+            start: 自选区间起点 ``YYYY-MM-DD``（含），可空。
+            end: 自选区间终点 ``YYYY-MM-DD``（含），可空。
 
         Raises:
-            InvalidParamError: 指数代码不支持。
+            InvalidParamError: 指数代码不支持、起止颠倒或区间内无数据。
             NoDataError: 本地无 PE 序列且上游也取不到。
         """
         if index_code not in INDEXES:
             raise InvalidParamError(
                 "不支持的指数代码：" + index_code[:16] + "；可选：" + "、".join(INDEXES)
             )
+        if start and end and start > end:
+            raise InvalidParamError("起始日期不能晚于结束日期")
 
         warnings: List[str] = []
         fetched = self._sync(session, index_code, warnings)
 
         repo = IndexValuationRepository(session)
         rows = repo.load_series(index_code)
-        pe_series = [
+        pe_series: List[Tuple[str, Decimal]] = [
             (r.trade_date, r.pe_ttm)
             for r in rows
             if r.pe_ttm is not None and r.pe_ttm > 0
@@ -160,32 +172,51 @@ class IndexPositionService:
                 detail={"code": index_code},
             )
 
-        current_day, current_pe = pe_series[-1]
-        values = [pe for _, pe in pe_series]
+        range_mode = bool(start or end)
+        low = start or pe_series[0][0]
+        high = end or pe_series[-1][0]
+        in_range = [item for item in pe_series if low <= item[0] <= high]
+        if not in_range:
+            raise InvalidParamError("所选区间内没有可用的 PE 数据，请调整起止日期")
 
+        anchor_day, current_pe = in_range[-1]
+        if range_mode and anchor_day != pe_series[-1][0]:
+            warnings.append(
+                f"当前展示的是区间末交易日 {anchor_day} 的数值，不是最新交易日"
+            )
+
+        # 标准窗口以区间末交易日为锚点，只用该日之前的样本
+        upto = [item for item in pe_series if item[0] <= anchor_day]
+        windows = self._windows(upto, current_pe, anchor_day)
+        if range_mode:
+            windows.append(self._window("自选区间", None, in_range, current_pe))
+
+        # 估值带始终按全历史给，作为图上的固定参考线
         bands = compute_bands(
-            values,
+            [pe for _, pe in pe_series],
             high_percentile=_HIGH_PERCENTILE,
             low_percentile=_LOW_PERCENTILE,
             drop_non_positive=True,
             iqr_k=None,
             stride=1,
         )
-        windows = self._windows(pe_series, current_pe, current_day)
 
-        pb_row = next((r for r in reversed(rows) if r.pb is not None), None)
-        dy_row = next((r for r in reversed(rows) if r.dividend_yield is not None), None)
-        treasury = TreasuryYieldRepository(session).latest()
+        pb_row = next((r for r in reversed(rows) if r.pb is not None and r.trade_date <= high), None)
+        dy_row = next(
+            (r for r in reversed(rows) if r.dividend_yield is not None and r.trade_date <= high),
+            None,
+        )
+        treasury = TreasuryYieldRepository(session).on_or_before(high)
 
         pb = pb_row.pb if pb_row else None
         dy = dy_row.dividend_yield if dy_row else None
         yield_10y = treasury.yield_10y if treasury else None
         erp = dy - yield_10y if dy is not None and yield_10y is not None else None
         if dy is None:
-            warnings.append("暂无股息率快照，股债利差未计算")
+            warnings.append("该区间内暂无股息率快照，股债利差未计算")
         if yield_10y is None:
-            warnings.append("暂无 10 年期国债收益率，股债利差未计算")
-        elif dy is not None and treasury and dy_row and treasury.trade_date != dy_row.trade_date:
+            warnings.append("该区间内暂无 10 年期国债收益率，股债利差未计算")
+        elif dy is not None and dy_row and treasury and treasury.trade_date != dy_row.trade_date:
             warnings.append(
                 f"股息率（{dy_row.trade_date}）与国债收益率（{treasury.trade_date}）"
                 "不在同一交易日，股债利差为近似值"
@@ -202,6 +233,7 @@ class IndexPositionService:
                     dividendYield=float(r.dividend_yield) if r.dividend_yield is not None else None,
                 )
                 for r in rows
+                if low <= r.trade_date <= high
             ],
             _POINTS_LIMIT,
         )
@@ -221,8 +253,10 @@ class IndexPositionService:
             points=points,
             meta=IndexPositionMeta(
                 asOf=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                tradeDate=current_day,
+                tradeDate=anchor_day,
                 startDate=pe_series[0][0],
+                rangeStart=low if range_mode else None,
+                rangeEnd=high if range_mode else None,
                 pbDate=pb_row.trade_date if pb_row else None,
                 treasuryDate=treasury.trade_date if treasury else None,
                 peSource=_PE_SOURCE,
@@ -302,10 +336,10 @@ class IndexPositionService:
         self,
         pe_series: Sequence[Tuple[str, Decimal]],
         current_pe: Decimal,
-        current_day: str,
+        anchor_day: str,
     ) -> List[PositionWindow]:
         """按全历史 / 近 10、5、3 年分别计算分位与估值带。"""
-        anchor = date.fromisoformat(current_day)
+        anchor = date.fromisoformat(anchor_day)
         out: List[PositionWindow] = []
         for label, years in _WINDOWS:
             if years is None:
@@ -313,24 +347,32 @@ class IndexPositionService:
             else:
                 floor = (anchor - timedelta(days=int(years * 365.25))).isoformat()
                 window = [item for item in pe_series if item[0] >= floor]
-            values = sorted(pe for _, pe in window)
-            bands = compute_bands(
-                [pe for _, pe in window],
-                high_percentile=_HIGH_PERCENTILE,
-                low_percentile=_LOW_PERCENTILE,
-                drop_non_positive=True,
-                iqr_k=None,
-                stride=1,
-            )
-            out.append(
-                PositionWindow(
-                    label=label,
-                    years=years,
-                    percentile=_pct(percentile_of(current_pe, values)),
-                    zscore=_fmt(zscore(current_pe, values), 2),
-                    high=_fmt(bands.high),
-                    low=_fmt(bands.low),
-                    sampleSize=len(values),
-                )
-            )
+            out.append(self._window(label, years, window, current_pe))
         return out
+
+    def _window(
+        self,
+        label: str,
+        years: Optional[int],
+        window: Sequence[Tuple[str, Decimal]],
+        current_pe: Decimal,
+    ) -> PositionWindow:
+        """计算单个窗口的分位、z 值与高低估线。"""
+        values = sorted(pe for _, pe in window)
+        bands = compute_bands(
+            [pe for _, pe in window],
+            high_percentile=_HIGH_PERCENTILE,
+            low_percentile=_LOW_PERCENTILE,
+            drop_non_positive=True,
+            iqr_k=None,
+            stride=1,
+        )
+        return PositionWindow(
+            label=label,
+            years=years,
+            percentile=_pct(percentile_of(current_pe, values)),
+            zscore=_fmt(zscore(current_pe, values), 2),
+            high=_fmt(bands.high),
+            low=_fmt(bands.low),
+            sampleSize=len(values),
+        )

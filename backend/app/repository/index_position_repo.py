@@ -193,3 +193,12 @@ class TreasuryYieldRepository:
             .order_by(TreasuryYieldDailyRow.trade_date.desc())
             .limit(1)
         ).scalar_one_or_none()
+
+    def on_or_before(self, day: str) -> Optional[TreasuryYieldDailyRow]:
+        """不晚于 ``day`` 的最新一条记录；没有则返回 None。"""
+        return self.session.execute(
+            select(TreasuryYieldDailyRow)
+            .where(TreasuryYieldDailyRow.trade_date <= day)
+            .order_by(TreasuryYieldDailyRow.trade_date.desc())
+            .limit(1)
+        ).scalar_one_or_none()

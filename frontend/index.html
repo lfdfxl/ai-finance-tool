@@ -527,9 +527,25 @@
                   <div class="market-days" id="positionCodes" role="group" aria-label="指数选择">
                     <button class="chip is-active" data-position-code="000300" type="button">沪深300</button>
                     <button class="chip" data-position-code="000905" type="button">中证500</button>
+                    <button class="chip" data-position-code="000906" type="button">中证800</button>
+                    <button class="chip" data-position-code="000001" type="button">上证指数</button>
+                    <button class="chip" data-position-code="000688" type="button">科创50</button>
                   </div>
                   <button class="chip" id="positionRefresh" type="button">刷新</button>
                 </div>
+              </div>
+              <div class="market-chart-tools">
+                <span class="market-head-hint">自选区间</span>
+                <div class="market-range-bar" id="positionRangeBar">
+                  <div class="market-range-dates">
+                    <input class="date-input market-range-date" id="positionStart" type="date" aria-label="起始日期">
+                    <span class="market-range-sep">至</span>
+                    <input class="date-input market-range-date" id="positionEnd" type="date" aria-label="结束日期">
+                    <button class="chip" id="positionRangeApply" type="button">应用</button>
+                    <button class="chip" id="positionRangeClear" type="button" hidden>清除</button>
+                  </div>
+                </div>
+                <span class="market-head-hint" id="positionRangeHint">不选则按最新交易日</span>
               </div>
               <div class="market-grid" id="positionCards" aria-label="指数估值指标"></div>
               <p class="market-warning" id="positionWarning" hidden></p>
