@@ -1899,6 +1899,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .sector-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
 .sector-panel { padding: 14px 16px; }
+/* 板块数据完整性提示：放在标题下方、图表上方，避免被长图挤出首屏 */
+.sector-data-warning { margin: 6px 0 0; }
 
 .sector-tools {
   display: flex;

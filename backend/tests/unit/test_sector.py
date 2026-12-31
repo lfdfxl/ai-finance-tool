@@ -264,6 +264,12 @@ class TestBackfillCompleteness:
             def valuation_coverage(self):
                 return base_first, required
 
+            def calendar_dates(self, _start, _end):
+                return []
+
+            def existing_dates(self, _start, _end):
+                return set()
+
             def replace_day(self, day, rows):
                 return len(rows)
 
@@ -346,6 +352,110 @@ class TestBackfillCompleteness:
         start, end = ranges[0]
         assert end < today
         assert end == start + timedelta(days=module._calendar_span(module._BACKFILL_CHUNK_DAYS))
+
+    def test_internal_hole_is_repaired_even_when_tail_and_history_complete(self, monkeypatch):
+        """首尾都在但中段缺交易日时必须补洞，不能永远只补末端/更早历史。
+
+        回归：按页回填中途中断留下 2024-03-04~2024-09-30 的空洞，
+        ``_backfill_once`` 只看 base_first/base_last 导致洞永久存在。
+        """
+        from app.service import sector_service as module
+
+        today = date.today()
+        required = required_last_trading_day(today, datetime.now()).isoformat()
+        calendar = [
+            "2024-02-29", "2024-03-01", "2024-03-04", "2024-03-05",
+            "2024-03-06", "2024-03-07", "2024-10-08",
+        ]
+        existing = {"2024-02-29", "2024-03-01", "2024-10-08"}
+        ranges: list = []
+        written: list = []
+
+        class FakeRepo:
+            def __init__(self, _session):
+                pass
+
+            def valuation_coverage(self):
+                return "2021-08-23", required
+
+            def calendar_dates(self, _start, _end):
+                return list(calendar)
+
+            def existing_dates(self, _start, _end):
+                return set(existing)
+
+            def replace_day(self, day, rows):
+                written.append(day)
+                return len(rows)
+
+        monkeypatch.setattr(module, "SectorRepository", FakeRepo)
+
+        class _Session:
+            def commit(self):
+                pass
+
+        class Provider:
+            def fetch_valuation(self, start, end, on_page=None):
+                ranges.append((start, end))
+                for day in ("2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07"):
+                    if start.isoformat() <= day <= end.isoformat():
+                        on_page([
+                            StockValuationPoint(
+                                code="A",
+                                trade_date=day,
+                                board_name="半导体",
+                                stock_name="A",
+                                pe_ttm=Decimal("20"),
+                                pb_mrq=Decimal("3"),
+                                total_mv=Decimal("100"),
+                            )
+                        ])
+
+        service = SectorService(Provider())  # type: ignore[arg-type]
+        dirty = service._backfill_once(_Session())  # type: ignore[arg-type]
+
+        assert ranges == [(date(2024, 3, 4), date(2024, 3, 7))]
+        assert dirty == ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07"]
+        assert written == ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07"]
+
+    def test_no_internal_hole_returns_empty_without_fetch(self, monkeypatch):
+        """首尾与中间交易日都齐时不回源，也不误报。"""
+        from app.service import sector_service as module
+
+        today = date.today()
+        required = required_last_trading_day(today, datetime.now()).isoformat()
+        calendar = ["2024-03-01", "2024-03-04", "2024-03-05"]
+        ranges: list = []
+
+        class FakeRepo:
+            def __init__(self, _session):
+                pass
+
+            def valuation_coverage(self):
+                return "2021-08-23", required
+
+            def calendar_dates(self, _start, _end):
+                return list(calendar)
+
+            def existing_dates(self, _start, _end):
+                return set(calendar)
+
+            def replace_day(self, day, rows):
+                raise AssertionError("没有缺口时不该写库")
+
+        monkeypatch.setattr(module, "SectorRepository", FakeRepo)
+
+        class _Session:
+            def commit(self):
+                pass
+
+        class Provider:
+            def fetch_valuation(self, start, end, on_page=None):
+                ranges.append((start, end))
+
+        service = SectorService(Provider())  # type: ignore[arg-type]
+        assert service._backfill_once(_Session()) == []  # type: ignore[arg-type]
+        assert ranges == []
 
     def test_long_range_warns_and_kicks_history_backfill(self, monkeypatch):
         """请求区间早于底座起点时必须明说，并安排补数，不能静默截断。"""

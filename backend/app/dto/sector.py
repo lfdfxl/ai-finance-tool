@@ -132,6 +132,10 @@ class SectorMeta(BaseModel):
     lowPercentile: str = Field(description="低分位")
     fromCache: bool = Field(default=True, description="本次是否回源过上游")
     warnings: List[str] = Field(default_factory=list, description="降级或口径提示")
+    dataWarnings: List[str] = Field(
+        default_factory=list,
+        description="数据完整性提示（历史不足、区间缺口等），前端展示在图表上方",
+    )
     disclaimer: str = Field(default=DISCLAIMER)
 
 

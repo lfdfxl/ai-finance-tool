@@ -340,8 +340,8 @@ class SectorService:
             SectorDataSourceError: 行业不存在，或指数日线既取不到也没有缓存。
         """
         days = max(SECTOR_MIN_DAYS, min(int(days), SECTOR_MAX_DAYS))
-        warnings: List[str] = []
-        fetched = self._ensure_catalog(session, warnings)
+        data_warnings: List[str] = []
+        fetched = self._ensure_catalog(session, data_warnings)
 
         repo = SectorRepository(session)
         row = repo.get_catalog(code)
@@ -351,12 +351,17 @@ class SectorService:
         today = date.today()
         start = today - timedelta(days=_calendar_span(days))
 
-        if self._ensure_series(session, "SECTOR", code, row.name, start, warnings):
+        if self._ensure_series(session, "SECTOR", code, row.name, start, data_warnings):
             fetched = True
 
         bars = self._load_recent_series(session, "SECTOR", code, start, days)
         if not bars:
             raise SectorDataSourceError(f"{row.name} 的板块指数日线不可用（上游未响应且本地无缓存）")
+        if len(bars) < days:
+            data_warnings.append(
+                f"板块指数历史仅覆盖至 {bars[0].trade_date}（{len(bars)}/{days} 个交易日），"
+                "更早区间本地暂无数据"
+            )
 
         end = date.fromisoformat(bars[-1].trade_date)
         bar_start = date.fromisoformat(bars[0].trade_date)
@@ -366,7 +371,7 @@ class SectorService:
             row,
             bar_start,
             end,
-            warnings,
+            data_warnings,
             expected_dates=[b.trade_date for b in bars],
         )
         fetched = fetched or val_fetched
@@ -409,13 +414,13 @@ class SectorService:
             weightedPb=_band_positive(w_pb_vals),
         )
 
-        hint = _cyclical_hint(row.name)
-        if hint is not None:
-            warnings.append(hint)
-
         # 叠加序列的区间必须与板块图对齐：用日线首日而不是日历起点，
         # 否则大盘/个股会多出前面那段板块没有数据的时间，横轴被白白拉长
-        overlay = self._overlays(session, bar_start, end, overlay_code, market_code, warnings)
+        overlay = self._overlays(session, bar_start, end, overlay_code, market_code, data_warnings)
+        hint = _cyclical_hint(row.name)
+        warnings: List[str] = list(data_warnings)
+        if hint is not None:
+            warnings.append(hint)
 
         sample = 0
         for item in valuation.values():
@@ -442,6 +447,7 @@ class SectorService:
                 lowPercentile=str(_LOW_PERCENTILE),
                 fromCache=not fetched,
                 warnings=warnings,
+                dataWarnings=list(data_warnings),
                 disclaimer=_SECTOR_DISCLAIMER,
             ),
         )
@@ -928,7 +934,11 @@ class SectorService:
                 # 自己刷新五次才看到 5 年估值。最多 8 轮防上游异常时无限跑。
                 written_dates: List[str] = []
                 for _ in range(_BACKFILL_MAX_ROUNDS):
-                    dates = self._backfill_once(session)
+                    try:
+                        dates = self._backfill_once(session)
+                    except Exception:  # noqa: BLE001 - 单轮失败不能丢掉已写入天数的聚合
+                        logger.exception("板块估值底座回填单轮失败，先对已写入天数做聚合预热")
+                        break
                     if not dates:
                         break
                     written_dates.extend(dates)
@@ -1035,16 +1045,62 @@ class SectorService:
             gaps.append((max(target_start, have_end + timedelta(days=1)), target_end))
         return [(s, e) for s, e in gaps if s <= e]
 
+    def _internal_hole_segment(
+        self,
+        session: Session,
+        base_first: date,
+        base_last: date,
+        target_start: date,
+    ) -> Optional[Tuple[date, date]]:
+        """找出估值底座区间内部的连续缺失交易日（最多一段、按块限长）。
+
+        背景：按页回填中途失败时，已写入的前半段与更早回填的后半段会留下
+        中间空洞；``_backfill_once`` 只按首末推进，永远碰不到这个洞。
+        这里用本地指数交易日历（SH000001）与底座实际已有日期对比来定位。
+
+        Args:
+            session: 数据库会话。
+            base_first: 底座现有最早交易日。
+            base_last: 底座现有最晚交易日。
+            target_start: 目标历史起点（5 年）。
+
+        Returns:
+            ``(start, end)``；没有内部缺口或本地缺少交易日历时返回 None。
+        """
+        lo = max(base_first, target_start)
+        if lo >= base_last:
+            return None
+        repo = SectorRepository(session)
+        calendar = repo.calendar_dates(lo, base_last)
+        if not calendar:
+            return None
+        existing = repo.existing_dates(lo, base_last)
+        missing = [day for day in calendar if day not in existing]
+        if not missing:
+            return None
+        calendar_pos = {day: idx for idx, day in enumerate(calendar)}
+        segment = [missing[0]]
+        for day in missing[1:]:
+            if len(segment) >= _BACKFILL_CHUNK_DAYS:
+                break
+            if calendar_pos[day] == calendar_pos[segment[-1]] + 1:
+                segment.append(day)
+            else:
+                break
+        return date.fromisoformat(segment[0]), date.fromisoformat(segment[-1])
+
     def _backfill_once(self, session: Session) -> List[str]:
         """把估值底座补一段，返回本次写入的交易日清单。
 
         返回日期而不只是天数：下游要按这些日期让聚合结果失效并重算，
         否则「底座补了近两年、聚合却只重算最近 402 天」的老问题会重现。
 
-        两个方向，优先级从近到远：
+        三个方向，优先级从近到远：
 
         1. **末端**：补到最近交易日（列表页涨跌幅/最新估值最需要）；
-        2. **历史**：末端齐了以后，每轮向前补约一年，直到覆盖 ``SECTOR_MAX_DAYS``。
+        2. **内部空洞**：首尾都在但中间缺交易日（上次按页回填中途失败留下的洞），
+           用交易日历比对定位并分段补齐（``_internal_hole_segment``）；
+        3. **历史**：前两项齐了以后，每轮向前补约一年，直到覆盖 ``SECTOR_MAX_DAYS``。
            旧实现只按 ``SECTOR_DEFAULT_DAYS``（250 交易日 ≈ 402 天）回填，
            于是 3/5 年区间的 PE/PB 只剩最近一年，指数曲线却是全的。
 
@@ -1075,9 +1131,20 @@ class SectorService:
                 today, tail_start + timedelta(days=_calendar_span(_BACKFILL_CHUNK_DAYS))
             )
 
+        # 末端齐了之后先补底座内部的中间空洞，再考虑继续向前推历史：
+        # 按页回填中途失败会留下「首尾都在、中段缺失」的洞，只按首末推进永远补不到它。
+        hole: Optional[Tuple[date, date]] = None
+        if tail_start is None and base_first is not None and base_last is not None:
+            hole = self._internal_hole_segment(
+                session,
+                date.fromisoformat(base_first),
+                date.fromisoformat(base_last),
+                target_start,
+            )
+
         history_start: Optional[date] = None
         history_end: Optional[date] = None
-        if tail_start is None and base_first is not None:
+        if tail_start is None and hole is None and base_first is not None:
             first = date.fromisoformat(base_first)
             if first > target_start:
                 history_end = first - timedelta(days=1)
@@ -1086,11 +1153,13 @@ class SectorService:
                     history_end - timedelta(days=_calendar_span(_BACKFILL_CHUNK_DAYS)),
                 )
 
-        if tail_start is None and history_start is None:
+        if tail_start is None and hole is None and history_start is None:
             return []
         if tail_start is not None:
             assert tail_end is not None
             start, end, direction = tail_start, tail_end, "末端"
+        elif hole is not None:
+            start, end, direction = hole[0], hole[1], "补洞"
         else:
             assert history_start is not None and history_end is not None
             start, end, direction = history_start, history_end, "历史"

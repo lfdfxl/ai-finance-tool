@@ -256,12 +256,17 @@ function renderDetail() {
 
   const meta = detail.meta || {};
   const empty = el("sectorOverlayEmpty");
-  const warnings = (meta.warnings || []).slice();
-  if (!detail.points.length) {
-    warnings.push("该板块区间内没有可用数据");
-  }
-  empty.hidden = !warnings.length;
-  empty.textContent = warnings.join("；");
+  // 数据完整性提示（历史不足/区间缺口）放图表上方，不再只写在没有数据的空态里；
+  // 兼容旧响应：没有 dataWarnings 字段时退回 warnings 展示。
+  const dataWarnings = Array.isArray(meta.dataWarnings)
+    ? meta.dataWarnings.slice()
+    : (meta.warnings || []).slice();
+  if (!detail.points.length) dataWarnings.push("该板块区间内没有可用数据");
+  const banner = el("sectorDataWarning");
+  banner.hidden = !dataWarnings.length;
+  banner.textContent = dataWarnings.join("；");
+  empty.hidden = detail.points.length > 0;
+  empty.textContent = detail.points.length ? "" : "该板块区间内没有可用数据";
   el("sectorDisclaimer").textContent = meta.disclaimer || "";
   el("sectorOverlayClear").hidden = !state.overlayCode;
   el("sectorOverlayLabel").textContent = state.overlayCode

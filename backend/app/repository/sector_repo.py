@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, load_only
 
 from app.datasource.sector import StockValuationPoint
 from app.domain.models import (
+    DailyOhlcvRow,
     SectorBoardRow,
     SectorCatalogRow,
     SectorValuationDailyRow,
@@ -131,6 +132,24 @@ class SectorRepository:
             .distinct()
         ).scalars()
         return set(rows)
+
+    def calendar_dates(self, start: date, end: date) -> List[str]:
+        """本地的交易日历：取上证指数（SH000001）日线日期，升序。
+
+        用于比对估值底座 ``stock_valuation_daily`` 是否缺了中间的交易日，
+        避免把周末/节假日当成缺失去反复回源。
+        """
+        rows = self.session.execute(
+            select(DailyOhlcvRow.trade_date)
+            .where(
+                DailyOhlcvRow.kind == "INDEX",
+                DailyOhlcvRow.code == "SH000001",
+                DailyOhlcvRow.trade_date >= start.isoformat(),
+                DailyOhlcvRow.trade_date <= end.isoformat(),
+            )
+            .order_by(DailyOhlcvRow.trade_date)
+        ).scalars()
+        return list(rows)
 
     def replace_day(self, trade_date: str, points: Sequence[StockValuationPoint]) -> int:
         """整日替换：先删该交易日旧数据，再批量插入，并让同日聚合结果失效。

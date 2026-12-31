@@ -54,6 +54,7 @@ test("板块视图的容器齐全（列表 + 同框图 + 五张单指标图）",
     "sectorWeightedPeChart",
     "sectorWeightedPbChart",
     "sectorWarning",
+    "sectorDataWarning",
     "sectorDisclaimer"
   ];
   for (const id of ids) {
@@ -72,6 +73,16 @@ test("大盘视图接线：初始化 tabs 与板块视图，切到板块时不�
   assert.match(viewJs, /initMarketTabs\(\)/);
   assert.match(viewJs, /initSectorView\(\)/);
   assert.match(viewJs, /if \(!el\("marketPaneSector"\)\.hidden\) \{\s*showSectorView\(\);/);
+});
+
+test("数据完整性提示放在图表上方并读取 meta.dataWarnings", () => {
+  assert.ok(indexHtml.includes('id="sectorDataWarning"'), "缺少图表上方的数据提示容器");
+  const bannerPos = indexHtml.indexOf('id="sectorDataWarning"');
+  const overlayPos = indexHtml.indexOf('id="sectorOverlayChart"');
+  assert.ok(bannerPos > 0 && bannerPos < overlayPos, "数据提示应在同框图和单指标图之前");
+  assert.match(sectorJs, /meta\.dataWarnings/);
+  assert.match(sectorJs, /el\("sectorDataWarning"\)/);
+  assert.match(sectorJs, /banner\.hidden = !dataWarnings\.length/);
 });
 
 test("板块视图调用两个板块接口", () => {
