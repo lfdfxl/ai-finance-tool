@@ -21,6 +21,7 @@ import { buildFundOption, describeFundState } from "./option.js";
 import { buildProfileModel } from "./profile.js";
 import { initCompareView, resizeCompareCharts } from "./compare/view.js";
 import { initDcaView, resizeDcaCharts, runDca } from "./dca/view.js";
+import { setSearchLoading, setSearchTarget } from "../search-status.js";
 import { validateFundHits, validateFundPayload, validateFundProfile } from "./validate.js";
 
 /** @typedef {import("./types.js").FundPayload} FundPayload */
@@ -343,6 +344,8 @@ function doSearch(q) {
 /** @param {FundSelection} item 选中的基金 */
 function selectFund(item) {
   state.fund = { code: item.code, name: item.name, category: item.category };
+  // 顶栏搜索入口立即显示当前基金，加载中由 setLoading 追加进度提示
+  setSearchTarget("fund", item.name, item.code);
   var box = el("fundSelected");
   box.className = "fund-selected is-picked";
   box.innerHTML = esc(item.name) + '<span class="fund-code">' + esc(item.code) + "</span>";
@@ -531,7 +534,15 @@ function loadProfile() {
 /** @param {boolean} on 是否进入加载态 */
 function setLoading(on) {
   el("fundChartLoading").hidden = !on;
-  if (on) hideAlert();
+  var text = el("fundChartLoadingText");
+  if (on) {
+    var f = state.fund;
+    text.textContent = f ? "正在加载 " + f.name + "（" + f.code + "）…" : "加载中…";
+    hideAlert();
+  } else {
+    text.textContent = "加载中…";
+  }
+  setSearchLoading("fund", on);
 }
 
 /** @param {FundPayload} payload 已收窄的 payload */

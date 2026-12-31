@@ -2005,6 +2005,23 @@ html { scroll-padding-top: 68px; }
 }
 .global-search:hover { border-color: var(--border-strong); color: var(--text-2); }
 .gs-icon { flex: none; opacity: .8; }
+.gs-spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+}
+.gs-spinner[hidden] { display: none; }
+/* 已选标的：顶栏直接显示当前股票/基金，加载中时用旋转指示替换放大镜图标 */
+.global-search.has-target {
+  color: var(--text);
+  border-color: var(--border-strong);
+  font-weight: 500;
+}
+.global-search.is-loading .gs-icon { display: none; }
 .gs-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .gs-kbd {
   flex: none;
@@ -2286,6 +2303,15 @@ html { scroll-padding-top: 68px; }
     justify-content: center;
   }
   .global-search .gs-text, .global-search .gs-kbd { display: none; }
+  /* 已选标的时在窄屏也显示一行当前标的 / 加载进度，而不是只留一个图标 */
+  .global-search.has-target {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: 210px;
+    padding: 0 10px;
+    justify-content: flex-start;
+  }
+  .global-search.has-target .gs-text { display: block; font-size: 12px; }
   .content { padding: 10px 12px 16px; }
   .mobile-tabbar {
     display: flex;

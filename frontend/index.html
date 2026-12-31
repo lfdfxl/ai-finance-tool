@@ -23,7 +23,7 @@
       root.setAttribute("data-device", mobile ? "mobile" : "desktop");
     })();
   </script>
-  <link rel="stylesheet" href="/assets/app.css?v=20261231a" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261231b" />
 </head>
 <body>
   <!-- ===================================================================
@@ -55,7 +55,8 @@
       <!-- 全局搜索入口：点击或 Ctrl/⌘+K 打开搜索弹层（股票 / 基金共用一层） -->
       <button class="global-search" id="globalSearchTrigger" type="button" aria-haspopup="dialog" aria-controls="searchOverlay" title="全局搜索（Ctrl/⌘ + K）">
         <svg class="gs-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13.5 13.5 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <span class="gs-text">搜索股票 / 基金</span>
+        <span class="gs-spinner" id="globalSearchSpinner" aria-hidden="true" hidden></span>
+        <span class="gs-text" id="globalSearchText" aria-live="polite">搜索股票 / 基金</span>
         <kbd class="gs-kbd">Ctrl K</kbd>
       </button>
       <!-- AI 助手：仅 VIP 账号可用。未登录点击即出现 VIP 登录框；
@@ -317,7 +318,8 @@
               <p>输入代码或名称，选择时间范围后点击「查询」</p>
             </div>
             <div id="chartLoading" class="chart-loading" hidden>
-              <span class="spinner" aria-hidden="true"></span> 加载中…
+              <span class="spinner" aria-hidden="true"></span>
+              <span id="chartLoadingText">加载中…</span>
             </div>
           </div>
         </section>
@@ -902,7 +904,8 @@
                 <p>输入基金代码或名称，点选候选后即可查看近年净值走势</p>
               </div>
               <div id="fundChartLoading" class="chart-loading" hidden>
-                <span class="spinner" aria-hidden="true"></span> 加载中…
+                <span class="spinner" aria-hidden="true"></span>
+                <span id="fundChartLoadingText">加载中…</span>
               </div>
             </div>
           </section>

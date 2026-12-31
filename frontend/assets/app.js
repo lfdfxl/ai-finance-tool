@@ -38,6 +38,7 @@ import { initFinanceView, showFinanceView } from "./finance.js";
 import { initDividendView, showDividendView } from "./dividend.js";
 import { initMarketView, showMarketView } from "./market/view.js";
 import { log, logError } from "./logger.js";
+import { refreshSearchStatus, setSearchLoading, setSearchTarget } from "./search-status.js";
 import { initAccessView } from "./access-view.js";
 import {
   readTheme, writeTheme, applyThemeToDocument,
@@ -90,6 +91,7 @@ import {
    * @property {number|null} searchTimer
    * @property {Array<Record<string, unknown>>} searchItems
    * @property {number} focusIndex
+   * @property {number} requestSeq 估值图请求序号（丢弃过期响应，避免覆盖当前标的）
    */
 
   /** @type {AppState} */
@@ -106,7 +108,8 @@ import {
     market: "ALL",
     searchTimer: null,
     searchItems: [],
-    focusIndex: -1
+    focusIndex: -1,
+    requestSeq: 0
   };
 
   /* --------------------------------------------------------------- 工具 */
@@ -540,6 +543,9 @@ import {
       name: name,
       currency: currency
     };
+    // 顶栏搜索入口立即显示「正在加载 …」；页头同步切到新标的，避免加载期间仍显示上一只股票
+    setSearchTarget("stock", name, code);
+    renderPendingStock(state.stock);
     input("searchInput").value = code + " " + name;
     // 第二层搜索层的「已选证券」指示器（与基金模块同款）
     var picked = el("stockSelected");
@@ -847,6 +853,37 @@ import {
   }
 
   /**
+   * 选中股票后立即把页头切到新标的并清空旧行情，避免等待响应时仍显示上一只股票的数据。
+   * 真实数值由 renderHeader / renderSymbolOverview 在响应到达后覆盖。
+   *
+   * @param {import("./chart/types.js").ChartStock} stock 新选中的标的
+   * @returns {void}
+   */
+  function renderPendingStock(stock) {
+    var marketLabel = stock.market === "HK" ? "港股" : "A股";
+    el("chartStockName").textContent = stock.name + "（" + stock.code + "）";
+    el("chartStockMeta").textContent = marketLabel + " · 正在加载数据…";
+    el("chartEmpty").hidden = true;
+    el("chartsMeta").hidden = true;
+    el("symName").textContent = stock.name;
+    // 与 renderSymbolOverview 的展示保持一致（加载完成后同样显示 market / code）
+    el("symCode").textContent = stock.market + " / " + stock.code;
+    el("symPrice").textContent = "…";
+    el("symChg").textContent = "";
+    el("symSource").textContent = "…";
+    el("symRange").textContent = "…";
+    el("kpiPrice").textContent = "…";
+    el("kpiPE").textContent = "…";
+    el("kpiPESub").textContent = "—";
+    el("kpiPB").textContent = "…";
+    el("kpiPBSub").textContent = "—";
+    el("kpiZone").textContent = "…";
+    state.payload = null;
+    var gauge = document.getElementById("railGauge");
+    if (gauge) gauge.innerHTML = "";
+  }
+
+  /**
    * 拉取图表数据并渲染。
    *
    * @returns {void}
@@ -857,6 +894,7 @@ import {
     resetActiveMetric();
     if (!state.start || !state.end) applyQuickRange(state.activeYears || 3);
 
+    var seq = ++state.requestSeq;
     setLoading(true);
     hideAlert();
 
@@ -873,6 +911,7 @@ import {
       tzOffsetMinutes: tzOffsetMinutes()
     })
       .then(function (data) {
+        if (seq !== state.requestSeq) return;   // 丢弃过期响应，避免旧标的覆盖新标的
         // 响应结构必须先过校验: 脏数据在入口暴露, 不会带着 null 走到渲染层
         var payload = validateChartPayload(data);
         state.payload = payload;
@@ -888,8 +927,11 @@ import {
         });
       })
       .catch(function (err) {
+        if (seq !== state.requestSeq) return;
         setLoading(false);
         state.payload = null;
+        el("chartStockMeta").textContent =
+          (s.market === "HK" ? "港股" : "A股") + " · 加载失败，请稍后重试";
         el("chartEmpty").hidden = false;
         logError("chart.load-failed", err, { symbol: requestId });
         showAlert("error", humanizeError(err));
@@ -903,7 +945,17 @@ import {
    */
   function setLoading(on) {
     el("chartLoading").hidden = !on;
-    if (on) el("chartEmpty").hidden = true;
+    if (on) {
+      el("chartEmpty").hidden = true;
+      var s = state.stock;
+      el("chartLoadingText").textContent = s
+        ? "正在加载 " + s.name + "（" + s.code + "）…"
+        : "加载中…";
+      setSearchLoading("stock", true);
+    } else {
+      el("chartLoadingText").textContent = "加载中…";
+      setSearchLoading("stock", false);
+    }
   }
 
   /**
@@ -1521,6 +1573,7 @@ import {
     } else if (state.chart) {
       state.chart.resize();
     }
+    refreshSearchStatus();
     log("info", "view.changed", { view: name });
   }
 
@@ -1596,6 +1649,7 @@ import {
 
     applyQuickRange(3);   // 默认 3 年
     loadHistory();
+    refreshSearchStatus();
 
     log("info", "app.started", {
       clientIdPrefix: state.clientId.slice(0, 8),
