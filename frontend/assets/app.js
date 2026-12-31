@@ -547,6 +547,7 @@ import {
     picked.innerHTML = esc(name) + '<span class="stock-code">' + esc(code) + " · "
       + (market === "HK" ? "港股" : "A股") + "</span>";
     closeList();
+    closeSearchOverlay();
 
     apiPost("/search-history", {
       clientId: state.clientId,
@@ -561,6 +562,8 @@ import {
       });
 
     loadChart();
+    // 从市场/基金等其它分组搜索选股时，直接落到个股估值视图
+    if (groupOf(activeView) !== "stock") switchView("valuation-chart");
     // 用户当前若停在「财报数据」，选完股票就直接刷新该页，不用再切一次菜单
     if (activeView === "finance") showFinanceView(state.stock);
     if (activeView === "dividend") showDividendView(state.stock);
@@ -1297,21 +1300,113 @@ import {
     return parts.join(" · ");
   }
 
+  /* ------------------------------------------------------------ 全局搜索弹层 */
+
+  /**
+   * 当前视图所属的一级分组。
+   * @param {string} name 视图名
+   * @returns {"market"|"stock"|"fund"} 一级分组
+   */
+  function groupOf(name) {
+    if (name === "market") return "market";
+    if (name === "fund-nav" || name === "fund-dca" || name === "fund-compare") return "fund";
+    return "stock";
+  }
+
+  /**
+   * 同步搜索弹层里的股票/基金面板显隐。
+   * @param {"stock"|"fund"} scope 搜索范围
+   * @returns {void}
+   */
+  function setSearchScope(scope) {
+    var isFund = scope === "fund";
+    el("stockSearchLayer").hidden = isFund;
+    el("fundSearchLayer").hidden = !isFund;
+    Array.from(el("searchScope").querySelectorAll("[data-search-scope]")).forEach(function (btn) {
+      var on = btn.getAttribute("data-search-scope") === scope;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+
+  /**
+   * 打开全局搜索弹层（股票 / 基金共用）。
+   * @param {string} [scope] 可选范围（stock / fund），默认跟随当前一级导航
+   * @returns {void}
+   */
+  function openSearchOverlay(scope) {
+    el("searchOverlay").hidden = false;
+    /** @type {"stock"|"fund"} */
+    var target = scope === "fund" || scope === "stock"
+      ? scope
+      : (groupOf(activeView) === "fund" ? "fund" : "stock");
+    setSearchScope(target);
+    var box = target === "fund" ? el("fundSearchInput") : el("searchInput");
+    window.setTimeout(function () {
+      if (box instanceof HTMLInputElement) box.focus();
+    }, 0);
+    log("info", "search.overlay-open", { scope: target });
+  }
+
+  /**
+   * 关闭全局搜索弹层。
+   * @returns {void}
+   */
+  function closeSearchOverlay() {
+    var overlay = el("searchOverlay");
+    if (overlay.hidden) return;
+    overlay.hidden = true;
+    closeList();
+  }
+
+  /**
+   * 绑定全局搜索入口、快捷键与搜索范围切换。
+   * @returns {void}
+   */
+  function bindGlobalSearch() {
+    el("globalSearchTrigger").addEventListener("click", function () { openSearchOverlay(); });
+    el("searchOverlayClose").addEventListener("click", closeSearchOverlay);
+    el("searchOverlayMask").addEventListener("click", closeSearchOverlay);
+    el("searchScope").addEventListener("click", function (e) {
+      var target = e.target instanceof Element ? e.target.closest("[data-search-scope]") : null;
+      if (!target) return;
+      /** @type {"stock"|"fund"} */
+      var scope = target.getAttribute("data-search-scope") === "fund" ? "fund" : "stock";
+      setSearchScope(scope);
+      var box = scope === "fund" ? el("fundSearchInput") : el("searchInput");
+      if (box instanceof HTMLInputElement) box.focus();
+    });
+    document.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        if (el("searchOverlay").hidden) openSearchOverlay();
+        else closeSearchOverlay();
+      } else if (e.key === "Escape" && !el("searchOverlay").hidden) {
+        closeSearchOverlay();
+      }
+    });
+    // 基金模块选中基金后广播事件：统一收起弹层，并确保落在基金视图
+    document.addEventListener("affin:fund-selected", function () {
+      closeSearchOverlay();
+      if (groupOf(activeView) !== "fund") switchView("fund-nav");
+    });
+  }
+
   /* ---------------------------------------------------------- 占位交互 */
 
   /** 绑定占位交互。
    *  @returns {void}
    */
   function bindPlaceholders() {
-    // 顶部 Tab：股票 / 基金 一级模块切换（基金视图已实现，不再是占位）
+    // 一级 Tab（顶栏与移动端底部 Tab 同源）：市场 / 个股 / 基金
     Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
       tab.addEventListener("click", function () {
-        var name = String(tab.getAttribute("data-tab"));
-        var inFund = activeView === "fund-nav" || activeView === "fund-dca"
-          || activeView === "fund-compare";
-        if (name === "fund") switchView(inFund ? activeView : "fund-nav");
-        else if (name === "stock" && !inFund) return;
-        else switchView("valuation-chart");
+        switchTopTab(String(tab.getAttribute("data-tab")));
+      });
+    });
+    Array.from(document.querySelectorAll(".mtab[data-top-tab]")).forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        switchTopTab(String(tab.getAttribute("data-top-tab")));
       });
     });
 
@@ -1332,6 +1427,26 @@ import {
    * @type {"valuation-chart"|"market"|"finance"|"dividend"|"peer-compare"|"fund-nav"|"fund-compare"|"fund-dca"}
    */
   var activeView = "valuation-chart";
+  /** 个股分组上次停留的视图。 @type {string} */
+  var lastStockView = "valuation-chart";
+  /** 基金分组上次停留的视图。 @type {string} */
+  var lastFundView = "fund-nav";
+
+  /**
+   * 一级导航切换（市场 / 个股 / 基金），切回时恢复该分组上次的视图。
+   * @param {string} name 一级分组名
+   * @returns {void}
+   */
+  function switchTopTab(name) {
+    var group = groupOf(activeView);
+    if (name === "market") {
+      switchView("market");
+    } else if (name === "fund") {
+      if (group !== "fund") switchView(lastFundView);
+    } else if (group !== "stock") {
+      switchView(lastStockView);
+    }
+  }
 
   /**
    * 切换左侧菜单对应的视图。
@@ -1348,21 +1463,34 @@ import {
         && name !== "dividend"
         && name !== "fund-nav" && name !== "fund-dca" && name !== "fund-compare") return;
     activeView = name;
+    var group = groupOf(name);
+    if (group === "stock") lastStockView = name;
+    if (group === "fund") lastFundView = name;
 
-    // 基金是一级 Tab，切换时左侧菜单也跟着换，避免「人在基金页、菜单还是股票」。
-    var isFund = name === "fund-nav" || name === "fund-dca" || name === "fund-compare";
+    // 一级导航分组：市场 / 个股 / 基金（顶栏 Tab 与移动端底部 Tab 保持一致）
     Array.from(document.querySelectorAll(".tab")).forEach(function (tab) {
-      var on = (String(tab.getAttribute("data-tab")) === "fund") === isFund;
+      var on = String(tab.getAttribute("data-tab")) === group;
       tab.classList.toggle("is-active", on);
       tab.setAttribute("aria-selected", on ? "true" : "false");
     });
-    el("stockMenu").hidden = isFund;
-    el("fundMenu").hidden = !isFund;
-    // 移动端导航条与左侧菜单同源：窄屏只显示当前一级 Tab 对应的那组按钮
+    Array.from(document.querySelectorAll(".mtab[data-top-tab]")).forEach(function (tab) {
+      var on = String(tab.getAttribute("data-top-tab")) === group;
+      tab.classList.toggle("is-active", on);
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+    });
+
+    // 左侧菜单按一级分组切换
+    el("marketMenu").hidden = group !== "market";
+    el("stockMenu").hidden = group !== "stock";
+    el("fundMenu").hidden = group !== "fund";
+
+    // 移动端导航条与左侧菜单同源：窄屏只显示当前一级分组对应的那组按钮
     var mobileStockNav = document.getElementById("mobileStockNav");
     var mobileFundNav = document.getElementById("mobileFundNav");
-    if (mobileStockNav) mobileStockNav.hidden = isFund;
-    if (mobileFundNav) mobileFundNav.hidden = !isFund;
+    var mobileMarketNav = document.getElementById("mobileMarketNav");
+    if (mobileStockNav) mobileStockNav.hidden = group !== "stock";
+    if (mobileFundNav) mobileFundNav.hidden = group !== "fund";
+    if (mobileMarketNav) mobileMarketNav.hidden = group !== "market";
 
     Array.from(document.querySelectorAll(".menu-item[data-view]")).forEach(function (item) {
       var isActive = item.getAttribute("data-view") === name;
@@ -1376,10 +1504,7 @@ import {
     el("viewPeer").hidden = name !== "peer-compare";
     el("viewFinance").hidden = name !== "finance";
     el("viewDividend").hidden = name !== "dividend";
-    el("viewFund").hidden = !isFund;
-    // 第二层搜索层横跨全宽，不属于任何一个视图：进基金显示股票隐藏，反之亦然
-    el("fundSearchLayer").hidden = !isFund;
-    el("stockSearchLayer").hidden = isFund;
+    el("viewFund").hidden = group !== "fund";
 
     if (name === "peer-compare") {
       showPeerView();
@@ -1389,7 +1514,7 @@ import {
       showFinanceView(state.stock);
     } else if (name === "dividend") {
       showDividendView(state.stock);
-    } else if (isFund) {
+    } else if (group === "fund") {
       // 直接把当前子视图名传下去；不要在这里把「非 dca」硬编码成 fund-nav，
       // 否则新增的「基金对比」菜单会被错误地路由到净值走势视图。
       showFundView(/** @type {"fund-nav"|"fund-dca"|"fund-compare"} */ (name));
@@ -1460,6 +1585,7 @@ import {
     bindTimeControls();
     bindMetricButtons();
     bindPlaceholders();
+    bindGlobalSearch();
     bindViewSwitch();
     initPeerView();
     initFundView();

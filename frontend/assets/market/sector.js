@@ -437,24 +437,40 @@ function clearOverlay() {
  *
  * @returns {void}
  */
+/** 页签事件只委托一次（initMarketView 可能重复调用 initMarketTabs）。 */
+let tabsBound = false;
+
+/**
+ * 初始化市场二级页签（大盘 / 板块 / 指数位置）。
+ * 侧栏「市场」菜单、移动端市场胶囊与 #marketTabs 共用 data-market-tab，
+ * 统一在这里做事件委托与选中态同步。
+ * @returns {void}
+ */
 export function initMarketTabs() {
-  el("marketTabs").addEventListener("click", function (event) {
+  if (tabsBound) return;
+  tabsBound = true;
+  document.addEventListener("click", function (event) {
     const target = /** @type {HTMLElement|null} */ (event.target);
     const btn = target && target.closest ? target.closest("[data-market-tab]") : null;
     if (!btn) return;
     const tab = btn.getAttribute("data-market-tab") || "market";
+    if (tab !== "market" && tab !== "sector" && tab !== "position") return;
     if (tab === state.activeTab) return;
     state.activeTab = tab;
-    Array.from(el("marketTabs").querySelectorAll("[data-market-tab]")).forEach(function (node) {
-      const on = node === btn;
+    Array.from(document.querySelectorAll("[data-market-tab]")).forEach(function (node) {
+      const on = node.getAttribute("data-market-tab") === tab;
       node.classList.toggle("is-active", on);
-      node.setAttribute("aria-selected", on ? "true" : "false");
+      if (node.getAttribute("role") === "tab") node.setAttribute("aria-selected", on ? "true" : "false");
     });
     el("marketPaneMarket").hidden = tab !== "market";
     el("marketPaneSector").hidden = tab !== "sector";
     el("marketPanePosition").hidden = tab !== "position";
     if (tab === "sector") showSectorView();
     if (tab === "position") showPositionView();
+    // 窄屏切二级页签后回到顶部，避免停在上一页的空白区
+    if (window.matchMedia && window.matchMedia("(max-width: 960px)").matches) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   });
 }
 

@@ -21,10 +21,13 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const indexHtml = readFileSync(join(root, "index.html"), "utf8");
 const appJs = readFileSync(join(root, "assets/app.js"), "utf8");
 
-test("股票菜单有大盘数据入口（桌面 + 移动端）", () => {
-  const hits = indexHtml.match(/data-view="market"/g) || [];
-  assert.equal(hits.length, 2, "桌面菜单与移动端胶囊导航各应有 1 个入口");
-  assert.match(indexHtml, /data-view="market"[^>]*>[\s\S]{0,80}大盘数据/);
+test("一级导航含「市场」，市场侧栏提供大盘 / 板块 / 指数位置入口", () => {
+  assert.match(indexHtml, /data-tab="market"[^>]*data-view="market"[^>]*>市场<\/button>/);
+  const menu = indexHtml.match(/id="marketMenu"([\s\S]*?)<\/nav>/);
+  assert.ok(menu, "缺少市场侧栏 #marketMenu");
+  for (const tab of ["market", "sector", "position"]) {
+    assert.ok(menu[1].includes(`data-market-tab="${tab}"`), "市场侧栏缺少 " + tab);
+  }
 });
 
 test("大盘视图容器与图表挂载点齐全", () => {

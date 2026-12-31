@@ -23,7 +23,7 @@
       root.setAttribute("data-device", mobile ? "mobile" : "desktop");
     })();
   </script>
-  <link rel="stylesheet" href="/assets/app.css?v=20261224b" />
+  <link rel="stylesheet" href="/assets/app.css?v=20261231a" />
 </head>
 <body>
   <!-- ===================================================================
@@ -48,9 +48,16 @@
         <span class="brand-text">AI金融数据工具</span>
       </div>
       <nav class="tabs" role="tablist" aria-label="模块切换">
-        <button class="tab is-active" role="tab" aria-selected="true" data-tab="stock">股票</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="market" data-view="market">市场</button>
+        <button class="tab is-active" role="tab" aria-selected="true" data-tab="stock">个股</button>
         <button class="tab" role="tab" aria-selected="false" data-tab="fund">基金</button>
       </nav>
+      <!-- 全局搜索入口：点击或 Ctrl/⌘+K 打开搜索弹层（股票 / 基金共用一层） -->
+      <button class="global-search" id="globalSearchTrigger" type="button" aria-haspopup="dialog" aria-controls="searchOverlay" title="全局搜索（Ctrl/⌘ + K）">
+        <svg class="gs-icon" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13.5 13.5 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span class="gs-text">搜索股票 / 基金</span>
+        <kbd class="gs-kbd">Ctrl K</kbd>
+      </button>
       <!-- AI 助手：仅 VIP 账号可用。未登录点击即出现 VIP 登录框；
            配额与模型范围由服务端判定，前端只负责展示与发起请求。 -->
       <div class="topbar-actions">
@@ -61,9 +68,20 @@
       </div>
     </header>
 
-    <!-- ============ 第二层：基金搜索层（横跨全宽，凌驾于左侧菜单之上） ============
-         这一层不属于任何一个视图：切到「基金」Tab 时整条显示（搜索 + 分类 + 历史），
-         切回「股票」Tab 时整条隐藏。左侧菜单因此只负责第三层的内容切换。 -->
+    <!-- ============ 全局搜索弹层（顶栏入口 / Ctrl·⌘+K 打开） ============
+         股票与基金共用一层：顶部切换搜索范围，弹层内保留原有搜索框、已选标的与历史。 -->
+    <div class="search-overlay" id="searchOverlay" hidden>
+      <div class="search-overlay-mask" id="searchOverlayMask"></div>
+      <section class="search-dialog" role="dialog" aria-modal="true" aria-label="全局搜索">
+        <header class="search-dialog-head">
+          <div class="search-scope" id="searchScope" role="tablist" aria-label="搜索范围">
+            <button class="search-scope-btn is-active" type="button" role="tab" aria-selected="true" data-search-scope="stock">股票</button>
+            <button class="search-scope-btn" type="button" role="tab" aria-selected="false" data-search-scope="fund">基金</button>
+          </div>
+          <button class="search-close" id="searchOverlayClose" type="button" aria-label="关闭搜索">关闭</button>
+        </header>
+        <div class="search-dialog-body">
+    <!-- 基金搜索面板 -->
     <section class="fund-layer" id="fundSearchLayer" hidden>
       <div class="layer-inner">
         <section class="toolbar card fund-searchbar">
@@ -97,9 +115,7 @@
       </div>
     </section>
 
-    <!-- ============ 第二层：股票搜索层（横跨全宽，凌驾于左侧菜单之上） ============
-         与基金搜索层同构：这一层不属于任何视图，切到「股票」Tab 时显示。
-         搜索与「看图表 / 看财报 / 做同业对比」解耦——三个子视图共用同一个已选标的。 -->
+    <!-- 股票搜索面板 -->
     <section class="stock-layer" id="stockSearchLayer">
       <div class="layer-inner">
         <section class="toolbar card">
@@ -134,14 +150,22 @@
         </section>
       </div>
     </section>
+        </div>
+      </section>
+    </div>
 
     <!-- ============ 移动端子视图导航（≤960px 才显示） ============
          窄屏下左侧菜单会收起，这里用一条可横向滑动的胶囊导航替代；
-         按钮复用 .menu-item[data-view]，app.js 的 switchView 会统一同步选中态。 -->
+         按钮复用 .menu-item[data-view]，app.js 的 switchView 会统一同步选中态。
+         市场分组用 data-market-tab，与大盘的二级页签共用 sector.js 的同一套切换逻辑。 -->
     <nav class="mobile-nav" id="mobileNav" aria-label="移动端子视图切换">
+      <div class="mobile-nav-group" id="mobileMarketNav" hidden>
+        <button class="menu-item is-active" data-market-tab="market" type="button">大盘</button>
+        <button class="menu-item" data-market-tab="sector" type="button">板块</button>
+        <button class="menu-item" data-market-tab="position" type="button">指数位置</button>
+      </div>
       <div class="mobile-nav-group" id="mobileStockNav">
         <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">股价 / PE / PB</button>
-        <button class="menu-item" data-view="market">大盘数据</button>
         <button class="menu-item" data-view="finance">财报数据</button>
         <button class="menu-item" data-view="dividend">股息率 / 利差</button>
         <button class="menu-item" data-view="peer-compare">同业对比</button>
@@ -156,18 +180,27 @@
     <div class="body">
       <!-- 左侧菜单 -->
       <aside class="sidebar">
-        <nav class="menu" id="stockMenu" aria-label="股票模块菜单">
-          <p class="menu-title">股票</p>
-          <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">
-            <span class="menu-dot"></span>股价 / PE / PB 绘图
+        <nav class="menu" id="marketMenu" aria-label="市场模块菜单" hidden>
+          <p class="menu-title">市场</p>
+          <button class="menu-item is-active" data-market-tab="market" data-module="market" type="button">
+            <span class="menu-dot"></span>大盘
           </button>
-          <button class="menu-item" data-view="market" title="主要指数当日行情与走势">
-            <span class="menu-dot"></span>大盘数据
+          <button class="menu-item" data-market-tab="sector" data-module="market" type="button">
+            <span class="menu-dot"></span>板块
+          </button>
+          <button class="menu-item" data-market-tab="position" data-module="market" type="button">
+            <span class="menu-dot"></span>指数位置
+          </button>
+        </nav>
+        <nav class="menu" id="stockMenu" aria-label="个股模块菜单">
+          <p class="menu-title">个股</p>
+          <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">
+            <span class="menu-dot"></span>估值走势
           </button>
           <button class="menu-item" data-view="finance" title="财务报表关键指标与趋势">
             <span class="menu-dot"></span>财报数据
           </button>
-          <button class="menu-item" data-view="dividend" title="股息率与股债利差">
+          <button class="menu-item" data-view="dividend" title="股息率与利差">
             <span class="menu-dot"></span>股息率 / 利差
           </button>
           <button class="menu-item" data-view="peer-compare" title="多股同业对比（A股）">
@@ -288,6 +321,24 @@
             </div>
           </div>
         </section>
+
+        <!-- 估值详情卡：仅为「个股 · 估值走势」服务，内嵌在图表右侧（≥1280px 显示），不再全局常驻 -->
+        <aside class="rail" id="detailRail" aria-label="估值详情">
+          <h3>估值位置</h3>
+          <div class="rail-card">
+            <svg class="rail-gauge" id="railGauge" viewBox="0 0 270 180" role="img" aria-label="估值位置标尺"></svg>
+            <p class="rail-note">位置由当前值与 P20 / 中位 / P80 计算，不按图上比例目测。</p>
+          </div>
+          <h3>口径</h3>
+          <div class="rail-card">
+            <div class="kv"><span>股价</span><b id="railAdjust">前复权</b></div>
+            <div class="kv"><span>PE</span><b>TTM</b></div>
+            <div class="kv"><span>PB</span><b>MRQ</b></div>
+            <div class="kv"><span>三线</span><b>P80 / 中位 / P20</b></div>
+          </div>
+          <h3>数据来源</h3>
+          <p class="rail-note">东方财富 / 天天基金，日频更新。演示与实盘均按服务端口径计算，前端不自行拟合。</p>
+        </aside>
 
         <!-- 常驻免责声明 -->
         <footer class="disclaimer" id="disclaimer">
@@ -920,10 +971,11 @@
             </div>
           </section>
 
-          <!-- 口径说明：基金没有 PE/PB，必须把「位置 ≠ 估值」讲清楚 -->
+          <!-- 口径说明：基金没有 PE/PB，必须把「位置 ≠ 估值」讲清楚；默认折叠，避免长文抢占首屏 -->
           <section class="card fund-explain" data-fund-pane="fund-nav">
-            <h2>这张图怎么看</h2>
-            <ul>
+            <details class="fund-explain-details">
+              <summary>这张图怎么看</summary>
+              <ul>
               <li><b>三条虚线不是估值线。</b>它们是当前净值在所选区间内的 P80 / P50 / P20 历史分位，
                   只说明「相对这只基金自己的过去，现在处在偏高还是偏低的位置」，<b>不能判断基金贵贱</b>。</li>
               <li><b>基金没有 PE / PB。</b>指数基金要看的是它所跟踪<em>指数</em>的 PE/PB 历史分位
@@ -943,6 +995,7 @@
             <p class="fund-explain-note" id="fundDisclaimerNote">
               数据仅供参考，不构成投资建议。基金过往业绩不代表未来。
             </p>
+            </details>
           </section>
 
           <!-- 第三层 · 基金对比：2~4 只基金归一化走势、风险指标与相关性 -->
@@ -1016,25 +1069,15 @@
         </section>
       </main>
 
-      <!-- 右侧详情轨：估值标尺 / 口径 / 数据来源；与方案二草图一致 -->
-      <aside class="rail" id="detailRail" aria-label="详情面板">
-        <h3>估值位置</h3>
-        <div class="rail-card">
-          <svg class="rail-gauge" id="railGauge" viewBox="0 0 270 180" role="img" aria-label="估值位置标尺"></svg>
-          <p class="rail-note">位置由当前值与 P20 / 中位 / P80 计算，不按图上比例目测。</p>
-        </div>
-        <h3>口径</h3>
-        <div class="rail-card">
-          <div class="kv"><span>股价</span><b id="railAdjust">前复权</b></div>
-          <div class="kv"><span>PE</span><b>TTM</b></div>
-          <div class="kv"><span>PB</span><b>MRQ</b></div>
-          <div class="kv"><span>三线</span><b>P80 / 中位 / P20</b></div>
-        </div>
-        <h3>数据来源</h3>
-        <p class="rail-note">东方财富 / 天天基金，日频更新。演示与实盘均按服务端口径计算，前端不自行拟合。</p>
-      </aside>
     </div>
   </div>
+
+  <!-- 移动端一级导航（≤960px 才显示）：市场 / 个股 / 基金 -->
+  <nav class="mobile-tabbar" id="mobileTabbar" aria-label="一级导航">
+    <button class="mtab" type="button" data-top-tab="market">市场</button>
+    <button class="mtab is-active" type="button" data-top-tab="stock">个股</button>
+    <button class="mtab" type="button" data-top-tab="fund">基金</button>
+  </nav>
 
   <!-- 管理功能已彻底迁移到独立端口 8849 的 admin.html；本页不再含任何管理员 DOM。 -->
 

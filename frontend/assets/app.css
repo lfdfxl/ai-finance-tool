@@ -1948,3 +1948,404 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .sector-metric-chart { height: 200px; }
   .sector-panel { padding: 12px 14px; }
 }
+
+/* ===========================================================================
+   版面与组件体系重排（2026-12-31，Phase 1+2）
+   一级导航：市场 / 个股 / 基金；顶栏全局搜索弹层；估值详情轨内嵌到估值页。
+   =========================================================================== */
+
+:root {
+  --text-3: #6B6B6B;
+  --radius: 6px;
+  --radius-s: 4px;
+  --shadow: 0 1px 2px rgba(17, 17, 17, .04);
+  --topbar-h: 56px;
+  --control-h: 36px;
+}
+html[data-theme="dark"] {
+  --text-3: #8B8B8B;
+  --shadow: none;
+}
+
+body { font-size: 13.5px; }
+html { scroll-padding-top: 68px; }
+
+/* 统一键盘焦点可见 */
+:where(button, a, input, select, textarea, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------ 顶栏与一级导航 */
+.topbar { gap: 18px; padding: 0 20px; }
+.tabs { gap: 2px; padding: 3px; border-radius: 8px; background: var(--surface-2); }
+.tab { padding: 5px 14px; border-radius: 6px; font-size: 13.5px; color: var(--text-2); }
+.tab.is-active {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+}
+
+.global-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  max-width: 400px;
+  height: 34px;
+  padding: 0 10px 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+.global-search:hover { border-color: var(--border-strong); color: var(--text-2); }
+.gs-icon { flex: none; opacity: .8; }
+.gs-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gs-kbd {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.topbar-actions { gap: 8px; }
+.theme-toggle, .ai-entry { height: 34px; }
+
+/* ------------------------------------------------------------ 全局搜索弹层 */
+.search-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 9vh 16px 20px;
+}
+.search-overlay[hidden] { display: none; }
+.search-overlay-mask { position: absolute; inset: 0; background: rgba(15, 17, 21, .42); }
+.search-dialog {
+  position: relative;
+  width: min(880px, 100%);
+  max-height: 84vh;
+  overflow: auto;
+  padding: 14px 16px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .18);
+}
+.search-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.search-scope { display: flex; gap: 3px; padding: 3px; border-radius: 8px; background: var(--surface-2); }
+.search-scope-btn {
+  height: 30px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.search-scope-btn.is-active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+.search-close {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.search-close:hover { border-color: var(--border-strong); color: var(--text); }
+.search-overlay .stock-layer,
+.search-overlay .fund-layer {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.search-overlay .layer-inner { max-width: none; }
+.search-overlay .toolbar.card { border: 0; padding: 0; background: transparent; box-shadow: none; }
+.search-overlay .search-input { height: 40px; }
+.search-overlay .history { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.search-overlay .history-items { max-height: 180px; overflow-y: auto; }
+
+/* ------------------------------------------------------------ 壳层布局 */
+.body {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  align-items: stretch;
+  min-width: 0;
+}
+.sidebar { width: auto; flex: none; padding: 16px 12px; }
+.content { padding: 16px 24px 28px; max-width: 1560px; width: 100%; margin: 0 auto; }
+.menu-title { font-size: 11.5px; letter-spacing: .06em; margin-bottom: 8px; }
+.menu-item { min-height: 36px; padding: 8px 10px; font-size: 13.5px; }
+.menu-item.is-active { background: var(--primary-weak); color: var(--primary); }
+
+/* 表单控件统一高度与圆角 */
+.select, .date-input, .market-select, .search-input, .turnover-input, .dca-input, .sector-filter {
+  height: var(--control-h);
+  border-radius: var(--radius-s);
+}
+.field-label { font-size: 12px; color: var(--text-2); }
+.chip { height: 32px; border-radius: 999px; font-size: 12.5px; }
+.btn-primary { height: 36px; border-radius: var(--radius-s); font-size: 13px; }
+
+/* 卡片层级：主内容卡与页头更明确 */
+.card { border-radius: var(--radius); }
+.chart-panel, .market-panel, .market-chart-panel, .sector-panel, .peer-result,
+.dca-panel, .fund-compare, .fund-explain, .fund-profile { box-shadow: var(--shadow); }
+.chart-title h1 { font-size: 19px; letter-spacing: -.01em; }
+.chart-sub { font-size: 12.5px; color: var(--text-3); }
+.kpi .k, .kpi .s { font-size: 11.5px; color: var(--text-2); }
+.kpi .v { font-size: 18px; }
+.disclaimer { font-size: 12px; color: var(--text-3); }
+.market-disclaimer, .fin-foot, .dca-foot, .compare-foot, .market-card-sub { font-size: 11.5px; color: var(--text-3); }
+.market-warning { font-size: 12.5px; }
+.rail .rail-note { font-size: 11.5px; color: var(--text-2); }
+.rail .kv { font-size: 12px; }
+
+/* ------------------------------------------------------------ 估值页：详情轨内嵌右侧 */
+#viewChart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+#viewChart > * { min-width: 0; }
+#viewChart > .rail { display: none; }
+@media (min-width: 1280px) {
+  #viewChart { grid-template-columns: minmax(0, 1fr) 272px; }
+  #viewChart > #alertBar,
+  #viewChart > .toolbar,
+  #viewChart > .symbol-head,
+  #viewChart > .kpi-row,
+  #viewChart > .disclaimer { grid-column: 1 / -1; }
+  #viewChart > .chart-panel { grid-column: 1; }
+  #viewChart > .rail {
+    display: block;
+    grid-column: 2;
+    position: sticky;
+    top: calc(var(--topbar-h) + 12px);
+    align-self: start;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    max-height: calc(100vh - var(--topbar-h) - 24px);
+    overflow-y: auto;
+  }
+}
+
+/* 头部信息更紧凑：symbol-head + KPI 视觉合并为一组 */
+.symbol-head { padding: 10px 14px; }
+.kpi-row { border-radius: var(--radius); }
+.kpi { padding: 10px 14px; }
+
+/* 工具条可读性 */
+.toolbar { padding: 12px 14px; }
+.toolbar-row { gap: 16px; }
+.quick-ranges { gap: 6px; }
+
+/* ------------------------------------------------------------ 市场视图 */
+.market-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+@media (max-width: 1180px) {
+  .market-grid { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+}
+.market-card { border-radius: 8px; padding: 10px 12px; background: var(--surface-2); }
+.market-card.is-active { background: var(--surface); }
+.market-card-price { font-size: 21px; }
+.market-head-hint { font-size: 12px; color: var(--text-3); }
+
+/* 二级页签：桌面由左侧「市场」菜单承担，页内标签条仅窄屏显示 */
+.market-tabs { display: none; }
+.market-chart-panel { padding: 14px 16px; }
+.market-chart { height: 300px; }
+.market-chart-daily { height: 340px; }
+.market-chart-turnover { height: 220px; }
+.market-range-date { height: 32px; }
+
+/* 板块：去除第二左栏，行业列表改为横向可滚的筛选条 */
+.sector-layout { display: block; }
+.sector-side {
+  position: static;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  gap: 8px;
+}
+.sector-side-head { align-items: center; }
+.sector-side-title { font-size: 14px; }
+.sector-filter { max-width: 320px; }
+.sector-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+  padding-right: 0;
+}
+.sector-item {
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.sector-item.is-active {
+  background: var(--primary-weak);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.sector-item-pct.is-up { color: var(--up); }
+.sector-item-pct.is-down { color: var(--down); }
+.sector-side-tip { display: none; }
+.sector-main { gap: 12px; }
+.sector-overlay-chart { height: 300px; }
+.sector-metrics { gap: 12px; }
+.sector-metrics > .sector-panel:first-child { grid-column: 1 / -1; }
+.sector-metric-chart { height: 210px; }
+@media (max-width: 1180px) {
+  .sector-layout { grid-template-columns: minmax(0, 1fr); }
+  .sector-list { max-height: 132px; }
+}
+
+/* 指数位置：宽屏图表与分位表并排 */
+#marketPanePosition { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+#marketPanePosition[hidden] { display: none; }
+#marketPanePosition > .market-panel:first-child { grid-column: 1 / -1; }
+#marketPanePosition .market-chart-daily { height: 330px; }
+@media (max-width: 1180px) {
+  #marketPanePosition { display: block; }
+  #marketPanePosition > * + * { margin-top: 12px; }
+}
+
+/* ------------------------------------------------------------ 基金 / 同业 */
+.fund-explain { padding: 12px 16px; }
+.fund-explain-details > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  list-style-position: inside;
+}
+.fund-explain-details[open] > summary { margin-bottom: 8px; color: var(--text); }
+.fund-explain ul { margin: 0; padding-left: 20px; }
+.fund-explain li { font-size: 12.5px; line-height: 1.85; color: var(--text-2); margin-bottom: 6px; }
+.fund-profile { padding: 14px 16px; }
+.peer-chart-grid { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.peer-title { font-size: 17px; }
+
+/* 表格横滑时首列吸附，方便对照行名 */
+.peer-table-wrap table th:first-child,
+.peer-table-wrap table td:first-child,
+.compare-table-wrap table th:first-child,
+.compare-table-wrap table td:first-child,
+.fin-table-wrap table th:first-child,
+.fin-table-wrap table td:first-child,
+.dca-table-wrap table th:first-child,
+.dca-table-wrap table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+/* ------------------------------------------------------------ 移动端底部一级导航 */
+.mobile-tabbar { display: none; }
+
+@media (max-width: 960px) {
+  .body { display: flex; }
+  .topbar { gap: 10px; padding: 0 12px; }
+  .topbar .tabs { display: none; }
+  .global-search {
+    flex: 0 0 38px;
+    width: 38px;
+    max-width: none;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .global-search .gs-text, .global-search .gs-kbd { display: none; }
+  .content { padding: 10px 12px 16px; }
+  .mobile-tabbar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .mtab {
+    flex: 1;
+    height: 50px;
+    border: 0;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .mtab.is-active { color: var(--primary); font-weight: 600; }
+  .mtab.is-active::after {
+    content: "";
+    display: block;
+    width: 18px;
+    height: 2px;
+    margin: 3px auto 0;
+    border-radius: 2px;
+    background: var(--primary);
+  }
+  .app { padding-bottom: calc(50px + env(safe-area-inset-bottom)); }
+  .search-overlay { padding: 0; align-items: stretch; }
+  .search-dialog {
+    width: 100%;
+    max-height: none;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    padding: 12px 12px calc(16px + env(safe-area-inset-bottom));
+  }
+  .search-dialog-head { padding-top: env(safe-area-inset-top); }
+  .search-overlay .stock-layer, .search-overlay .fund-layer { padding: 4px 0 0; }
+  .search-overlay .search-input { height: 42px; }
+  .market-chart-daily { height: 280px; }
+  .market-chart-turnover { height: 240px; }
+}
+@media (max-width: 720px) {
+  .market-chart { height: 260px; }
+  .market-chart-daily { height: 250px; }
+  .market-chart-turnover { height: 260px; }
+  .sector-metrics > .sector-panel:first-child { grid-column: auto; }
+  .sector-list { max-height: 140px; }
+  .search-overlay .history-items { max-height: none; }
+  .gs-icon { width: 16px; height: 16px; }
+  /* 手机端 KPI 改 2×2，长数值（估值区间）不再挤成竖排 */
+  .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi { padding: 8px 10px; }
+  .kpi:nth-child(2) { border-right: 0; }
+  .kpi:nth-child(-n + 2) { border-bottom: 1px solid var(--border); }
+  .kpi .v { font-size: 16px; overflow-wrap: anywhere; }
+}

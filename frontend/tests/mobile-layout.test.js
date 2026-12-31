@@ -26,15 +26,27 @@ test("按浏览器标识标记设备类型（UA + 触摸能力）", () => {
   assert.match(HTML, /maxTouchPoints/, "UA 之外还要看触摸能力");
 });
 
-test("移动端导航覆盖股票与基金全部子视图", () => {
+test("移动端导航覆盖市场 / 个股 / 基金全部子视图", () => {
+  const marketBlock = HTML.match(/id="mobileMarketNav"([\s\S]*?)<\/div>/);
   const stockBlock = HTML.match(/id="mobileStockNav"([\s\S]*?)<\/div>/);
   const fundBlock = HTML.match(/id="mobileFundNav"([\s\S]*?)<\/div>/);
+  assert.ok(marketBlock, "缺少 #mobileMarketNav");
   assert.ok(stockBlock, "缺少 #mobileStockNav");
   assert.ok(fundBlock, "缺少 #mobileFundNav");
 
+  const marketTabs = [...marketBlock[1].matchAll(/data-market-tab="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(marketTabs, ["market", "sector", "position"]);
   const views = (block) => [...block[1].matchAll(/data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(views(stockBlock), ["valuation-chart", "market", "finance", "dividend", "peer-compare"]);
+  assert.deepEqual(views(stockBlock), ["valuation-chart", "finance", "dividend", "peer-compare"]);
   assert.deepEqual(views(fundBlock), ["fund-nav", "fund-dca", "fund-compare"]);
+});
+
+test("移动端提供底部一级导航（市场 / 个股 / 基金）", () => {
+  const bar = HTML.match(/<nav class="mobile-tabbar" id="mobileTabbar"[\s\S]*?<\/nav>/);
+  assert.ok(bar, "缺少底部一级导航 #mobileTabbar");
+  const tabs = [...bar[0].matchAll(/data-top-tab="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(tabs, ["market", "stock", "fund"]);
+  assert.match(MOBILE_CSS, /\.mobile-tabbar\s*\{[^}]*display:\s*flex/);
 });
 
 test("移动端导航与左侧菜单同源：复用 .menu-item[data-view] 并同步显隐", () => {

@@ -356,6 +356,8 @@ function selectFund(item) {
   // 在「模拟定投」直接跑一次回测，用户不用再点一次「查询」。
   if (state.pane === "fund-dca") runDca();
   else loadChart();
+  // 通知外层（app.js）：收起全局搜索弹层，必要时切换到基金分组
+  document.dispatchEvent(new CustomEvent("affin:fund-selected"));
 }
 
 /* ------------------------------------------------------------ 分类与历史 */

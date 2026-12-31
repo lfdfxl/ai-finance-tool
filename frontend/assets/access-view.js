@@ -51,6 +51,13 @@ function applyVisibility(cfg) {
   Array.from(document.querySelectorAll("[data-fund-pane]")).forEach(function (pane) {
     /** @type {HTMLElement} */ (pane).hidden = !visible(pane.getAttribute("data-fund-pane"));
   });
+  // 市场侧栏 / 移动端市场胶囊等按后端模块 key 直接控制显隐
+  Array.from(document.querySelectorAll("[data-module]")).forEach(function (node) {
+    const moduleKey = node.getAttribute("data-module") || "";
+    const featureKey = MODULE_FEATURE[moduleKey];
+    /** @type {HTMLElement} */ (node).hidden = !(moduleAllowed[moduleKey] !== false
+      && (!featureKey || featureEnabled[featureKey] !== false));
+  });
 
   // 当前激活菜单被停用则自动切到第一个仍可见的菜单，避免"菜单没了内容还在"
   const active = document.querySelector(".menu-item.is-active");
@@ -59,6 +66,14 @@ function applyVisibility(cfg) {
       return !/** @type {HTMLElement} */ (b).hidden;
     });
     if (first) /** @type {HTMLElement} */ (first).click();
+  }
+  // 一级 Tab 被停用（如 market 模块关闭）时切到第一个可见 Tab
+  const activeTab = document.querySelector(".tab.is-active");
+  if (activeTab && /** @type {HTMLElement} */ (activeTab).hidden) {
+    const firstTab = Array.from(document.querySelectorAll(".tab")).find(function (b) {
+      return !/** @type {HTMLElement} */ (b).hidden;
+    });
+    if (firstTab) /** @type {HTMLElement} */ (firstTab).click();
   }
 }
 
