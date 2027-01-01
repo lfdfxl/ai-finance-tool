@@ -1474,15 +1474,18 @@ import {
   /* ------------------------------------------------------------ 视图切换 */
 
   /**
-   * 当前视图。
+   * 当前视图。首次打开页面默认落在「市场」（大盘），init() 里会再显式切一次。
    *
    * @type {"valuation-chart"|"market"|"finance"|"dividend"|"peer-compare"|"fund-nav"|"fund-compare"|"fund-dca"}
    */
-  var activeView = "valuation-chart";
+  var activeView = "market";
   /** 个股分组上次停留的视图。 @type {string} */
   var lastStockView = "valuation-chart";
   /** 基金分组上次停留的视图。 @type {string} */
   var lastFundView = "fund-nav";
+
+  /** 首次打开页面时展示的视图（市场 → 大盘）。 @type {string} */
+  var DEFAULT_VIEW = "market";
 
   /**
    * 一级导航切换（市场 / 个股 / 基金），切回时恢复该分组上次的视图。
@@ -1645,6 +1648,12 @@ import {
   initFinanceView();
   initDividendView();
   initMarketView();
+
+    // 首次打开页面默认展示「市场」（大盘）：显式切一次，让选中态与市场数据加载
+    // 都走同一套 switchView / showMarketView 逻辑；市场模块被管理员关闭时，
+    // initAccessView 拿到权限配置后会自动回退到第一个仍可见的页签。
+    switchView(DEFAULT_VIEW);
+
   initAccessView();
 
     applyQuickRange(3);   // 默认 3 年

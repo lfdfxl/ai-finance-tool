@@ -48,8 +48,9 @@
         <span class="brand-text">AI金融数据工具</span>
       </div>
       <nav class="tabs" role="tablist" aria-label="模块切换">
-        <button class="tab" role="tab" aria-selected="false" data-tab="market" data-view="market">市场</button>
-        <button class="tab is-active" role="tab" aria-selected="true" data-tab="stock">个股</button>
+        <!-- 首次打开页面默认落在「市场」页签；app.js 的 init 会再同步一次选中态 -->
+        <button class="tab is-active" role="tab" aria-selected="true" data-tab="market" data-view="market">市场</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="stock">个股</button>
         <button class="tab" role="tab" aria-selected="false" data-tab="fund">基金</button>
       </nav>
       <!-- 全局搜索入口：点击或 Ctrl/⌘+K 打开搜索弹层（股票 / 基金共用一层） -->
@@ -160,13 +161,13 @@
          按钮复用 .menu-item[data-view]，app.js 的 switchView 会统一同步选中态。
          市场分组用 data-market-tab，与大盘的二级页签共用 sector.js 的同一套切换逻辑。 -->
     <nav class="mobile-nav" id="mobileNav" aria-label="移动端子视图切换">
-      <div class="mobile-nav-group" id="mobileMarketNav" hidden>
+      <div class="mobile-nav-group" id="mobileMarketNav">
         <button class="menu-item is-active" data-market-tab="market" type="button">大盘</button>
         <button class="menu-item" data-market-tab="sector" type="button">板块</button>
         <button class="menu-item" data-market-tab="position" type="button">指数位置</button>
       </div>
-      <div class="mobile-nav-group" id="mobileStockNav">
-        <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">股价 / PE / PB</button>
+      <div class="mobile-nav-group" id="mobileStockNav" hidden>
+        <button class="menu-item" data-view="valuation-chart">股价 / PE / PB</button>
         <button class="menu-item" data-view="finance">财报数据</button>
         <button class="menu-item" data-view="dividend">股息率 / 利差</button>
         <button class="menu-item" data-view="peer-compare">同业对比</button>
@@ -181,7 +182,7 @@
     <div class="body">
       <!-- 左侧菜单 -->
       <aside class="sidebar">
-        <nav class="menu" id="marketMenu" aria-label="市场模块菜单" hidden>
+        <nav class="menu" id="marketMenu" aria-label="市场模块菜单">
           <p class="menu-title">市场</p>
           <button class="menu-item is-active" data-market-tab="market" data-module="market" type="button">
             <span class="menu-dot"></span>大盘
@@ -193,9 +194,9 @@
             <span class="menu-dot"></span>指数位置
           </button>
         </nav>
-        <nav class="menu" id="stockMenu" aria-label="个股模块菜单">
+        <nav class="menu" id="stockMenu" aria-label="个股模块菜单" hidden>
           <p class="menu-title">个股</p>
-          <button class="menu-item is-active" data-view="valuation-chart" aria-current="page">
+          <button class="menu-item" data-view="valuation-chart">
             <span class="menu-dot"></span>估值走势
           </button>
           <button class="menu-item" data-view="finance" title="财务报表关键指标与趋势">
@@ -226,8 +227,8 @@
 
       <!-- 主内容区 -->
       <main class="content">
-        <!-- ============ 视图一：股价 / PE / PB 绘图 ============ -->
-        <section class="view" id="viewChart">
+        <!-- ============ 视图一：股价 / PE / PB 绘图（默认隐藏：首次打开落在「市场」） ============ -->
+        <section class="view" id="viewChart" hidden>
         <!-- 工具条：只放「口径 + 时间」，搜索已上移到第二层 -->
         <section class="toolbar card">
           <div class="toolbar-row toolbar-row--time">
@@ -348,8 +349,8 @@
         </footer>
         </section>
 
-        <!-- ==================== 大盘数据 ==================== -->
-        <section class="view" id="viewMarket" hidden>
+        <!-- ==================== 大盘数据（首次打开页面的默认视图） ==================== -->
+        <section class="view" id="viewMarket">
           <!-- 二级切换：大盘 / 板块（板块是大盘的二级模块，默认显示大盘） -->
           <div class="market-tabs" id="marketTabs" role="tablist" aria-label="大盘与板块切换">
             <button class="market-tab is-active" data-market-tab="market" type="button" role="tab" aria-selected="true">
@@ -1079,8 +1080,8 @@
 
   <!-- 移动端一级导航（≤960px 才显示）：市场 / 个股 / 基金 -->
   <nav class="mobile-tabbar" id="mobileTabbar" aria-label="一级导航">
-    <button class="mtab" type="button" data-top-tab="market">市场</button>
-    <button class="mtab is-active" type="button" data-top-tab="stock">个股</button>
+    <button class="mtab is-active" type="button" data-top-tab="market">市场</button>
+    <button class="mtab" type="button" data-top-tab="stock">个股</button>
     <button class="mtab" type="button" data-top-tab="fund">基金</button>
   </nav>
 

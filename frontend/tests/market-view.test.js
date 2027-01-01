@@ -31,10 +31,30 @@ test("一级导航含「市场」，市场侧栏提供大盘 / 板块 / 指数�
 });
 
 test("大盘视图容器与图表挂载点齐全", () => {
-  assert.match(indexHtml, /<section class="view" id="viewMarket" hidden>/);
+  assert.match(indexHtml, /<section class="view" id="viewMarket">/);
   for (const id of ["marketGrid", "marketIntraday", "marketDaily", "marketRefresh", "marketSummary", "marketWarning"]) {
     assert.ok(indexHtml.includes(`id="${id}"`), `缺少元素 #${id}`);
   }
+});
+
+test("首次打开页面默认落在「市场」页签（静态默认态与 app.js 保持一致）", () => {
+  // 顶栏一级 Tab：市场激活、个股不激活
+  assert.match(indexHtml, /class="tab is-active"[^>]*data-tab="market"/, "顶栏默认应激活「市场」");
+  assert.doesNotMatch(indexHtml, /class="tab is-active"[^>]*data-tab="stock"/, "顶栏不应默认激活「个股」");
+  // 移动端底部一级导航
+  assert.match(indexHtml, /class="mtab is-active"[^>]*data-top-tab="market"/, "移动端底部导航默认应激活「市场」");
+  // 左侧菜单与移动端子导航：市场组可见、个股组隐藏
+  assert.doesNotMatch(indexHtml, /<nav class="menu" id="marketMenu"[^>]*hidden/, "市场侧栏默认应可见");
+  assert.match(indexHtml, /<nav class="menu" id="stockMenu"[^>]*hidden/, "个股侧栏默认应隐藏");
+  assert.doesNotMatch(indexHtml, /id="mobileMarketNav"[^>]*hidden/, "移动端市场导航默认应可见");
+  assert.match(indexHtml, /id="mobileStockNav"[^>]*hidden/, "移动端个股导航默认应隐藏");
+  // 视图容器：市场可见、个股图表隐藏（避免首屏先闪一下个股）
+  assert.match(indexHtml, /<section class="view" id="viewMarket">/, "市场视图默认应可见");
+  assert.match(indexHtml, /<section class="view" id="viewChart" hidden>/, "个股图表视图默认应隐藏");
+  // app.js：初始视图与启动时的显式切换（保证市场数据会被加载）
+  assert.match(appJs, /var activeView = "market"/, "activeView 初始值应为 market");
+  assert.match(appJs, /var DEFAULT_VIEW = "market"/, "应声明默认视图常量");
+  assert.match(appJs, /switchView\(DEFAULT_VIEW\)/, "init 应显式切到默认视图以加载市场数据");
 });
 
 test("日线区间按钮覆盖 20 / 60 / 120 日", () => {
