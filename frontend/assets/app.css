@@ -2377,3 +2377,24 @@ html { scroll-padding-top: 68px; }
   .kpi:nth-child(-n + 2) { border-bottom: 1px solid var(--border); }
   .kpi .v { font-size: 16px; overflow-wrap: anywhere; }
 }
+
+/* ===========================================================================
+   板块筛选与指数位置时间区间（2027-01-01）
+   - 板块搜索框并入标题行，不再独占一行把行业列表往下挤；
+   - 行业胶囊列表取消 120px 限高内滚动，完整铺开不被切掉末行；
+   - 板块年份按钮靠左，紧跟板块标题。
+   =========================================================================== */
+.sector-side-head { justify-content: flex-start; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sector-side-head .sector-side-hint { margin-left: auto; }
+.sector-side-head .sector-filter { width: auto; flex: 0 1 260px; max-width: 320px; }
+
+.sector-list { max-height: none; overflow-y: visible; }
+
+.sector-head { justify-content: flex-start; flex-wrap: wrap; gap: 8px 16px; }
+
+.position-years { flex-wrap: wrap; }
+
+@media (max-width: 720px) {
+  .sector-side-head .sector-filter { flex: 1 1 100%; max-width: none; }
+  .sector-list { max-height: 210px; overflow-y: auto; }
+}

@@ -23,7 +23,7 @@
       root.setAttribute("data-device", mobile ? "mobile" : "desktop");
     })();
   </script>
-  <link rel="stylesheet" href="/assets/app.css?v=20261231c" />
+  <link rel="stylesheet" href="/assets/app.css?v=20270101a" />
 </head>
 <body>
   <!-- ===================================================================
@@ -474,22 +474,23 @@
               <aside class="card sector-side">
                 <div class="sector-side-head">
                   <h2 class="sector-side-title">行业板块</h2>
+                  <input
+                    class="input sector-filter"
+                    id="sectorFilter"
+                    type="search"
+                    placeholder="筛选行业，如 半导体"
+                    autocomplete="off"
+                    aria-label="筛选行业"
+                  />
                   <span class="sector-side-hint" id="sectorCount"></span>
                 </div>
-                <input
-                  class="input sector-filter"
-                  id="sectorFilter"
-                  type="search"
-                  placeholder="筛选行业，如 半导体"
-                  autocomplete="off"
-                />
                 <div class="sector-list" id="sectorList" aria-label="行业板块列表"></div>
                 <p class="sector-side-tip">按同花顺行业分类</p>
               </aside>
 
               <div class="sector-main">
                 <section class="card sector-panel">
-                  <div class="market-chart-head">
+                  <div class="market-chart-head sector-head">
                     <h3 class="market-selected" id="sectorTitle">板块</h3>
                     <div class="market-days" id="sectorDays" role="group" aria-label="板块区间">
                       <button class="chip is-active" data-sector-days="250" type="button">1 年</button>
@@ -590,18 +591,24 @@
                   <button class="chip" id="positionRefresh" type="button">刷新</button>
                 </div>
               </div>
-              <div class="market-chart-tools">
-                <span class="market-head-hint">自选区间</span>
-                <div class="market-range-bar" id="positionRangeBar">
-                  <div class="market-range-dates">
-                    <input class="date-input market-range-date" id="positionStart" type="date" aria-label="起始日期">
-                    <span class="market-range-sep">至</span>
-                    <input class="date-input market-range-date" id="positionEnd" type="date" aria-label="结束日期">
-                    <button class="chip" id="positionRangeApply" type="button">应用</button>
-                    <button class="chip" id="positionRangeClear" type="button" hidden>清除</button>
-                  </div>
+              <div class="market-chart-tools position-tools">
+                <span class="market-head-hint">时间区间</span>
+                <div class="market-days position-years" id="positionYears" role="group" aria-label="快捷区间">
+                  <button class="chip" data-position-years="1" type="button">1 年</button>
+                  <button class="chip" data-position-years="2" type="button">2 年</button>
+                  <button class="chip is-active" data-position-years="3" type="button">3 年</button>
+                  <button class="chip" data-position-years="5" type="button">5 年</button>
+                  <button class="chip" data-position-years="8" type="button">8 年</button>
+                  <button class="chip" data-position-years="10" type="button">10 年</button>
                 </div>
-                <span class="market-head-hint" id="positionRangeHint">不选则按最新交易日</span>
+                <div class="market-range-dates">
+                  <input class="date-input market-range-date" id="positionStart" type="date" aria-label="起始日期">
+                  <span class="market-range-sep">至</span>
+                  <input class="date-input market-range-date" id="positionEnd" type="date" aria-label="结束日期">
+                  <button class="chip" id="positionRangeApply" type="button">应用</button>
+                  <button class="chip" id="positionRangeReset" type="button">重置 3 年</button>
+                </div>
+                <span class="market-head-hint" id="positionRangeHint">默认近 3 年</span>
               </div>
               <div class="market-grid" id="positionCards" aria-label="指数估值指标"></div>
               <p class="market-warning" id="positionWarning" hidden></p>

@@ -61,6 +61,12 @@ const API = "/api/v1";
  * }} meta 口径与来源
  */
 
+/** 默认快捷区间（年）：首次打开按近 3 年查询。 */
+export const DEFAULT_YEARS = 3;
+
+/** 快捷年份选项。 */
+export const QUICK_YEARS = Object.freeze([1, 2, 3, 5, 8, 10]);
+
 /**
  * 模块状态。
  *
@@ -68,6 +74,7 @@ const API = "/api/v1";
  *   code: string,
  *   startDate: string,
  *   endDate: string,
+ *   years: number|null,
  *   data: IndexPosition|null,
  *   chart: EChartsInstance|null,
  *   loading: boolean,
@@ -79,12 +86,55 @@ const state = {
   code: "000300",
   startDate: "",
   endDate: "",
+  years: DEFAULT_YEARS,
   data: null,
   chart: null,
   loading: false,
   initialized: false,
   seq: 0
 };
+
+/**
+ * 把 Date 格式化为 YYYY-MM-DD（本地时区，不用 toISOString 以免 UTC 偏移跨日）。
+ *
+ * @param {Date} d 日期
+ * @returns {string} YYYY-MM-DD
+ */
+function formatLocalDate(d) {
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return d.getFullYear() + "-" + m + "-" + day;
+}
+
+/**
+ * 今天的本地日期字符串。
+ *
+ * @returns {string} YYYY-MM-DD
+ */
+export function todayIso() {
+  return formatLocalDate(new Date());
+}
+
+/**
+ * 计算「基准日往前 N 年」的起始日期（基准日即 end）。
+ *
+ * 闰日 2/29 在目标年份只有 2/28 时回落到 2/28，不会溢到 3 月。
+ *
+ * @param {string} endIso 基准日（YYYY-MM-DD）；空则用今天
+ * @param {number} years 往前推的年数
+ * @returns {string} 起始日期 YYYY-MM-DD
+ */
+export function startIsoForYears(endIso, years) {
+  const base = String(endIso || todayIso()).slice(0, 10);
+  const parts = base.split("-").map(function (s) { return Number(s); });
+  const y = parts[0];
+  const m = parts[1];
+  const d = parts[2];
+  const targetYear = y - years;
+  const maxDay = new Date(targetYear, m, 0).getDate();
+  const dt = new Date(targetYear, m - 1, Math.min(d, maxDay));
+  return formatLocalDate(dt);
+}
 
 /**
  * 按 id 取元素，取不到直接抛（fail fast，避免静默失效）。
@@ -243,13 +293,16 @@ function renderMeta(data) {
   const ranged = Boolean(meta.rangeStart || meta.rangeEnd);
   el("positionAsOf").textContent =
     data.name + " · 取数 " + meta.asOf +
-    " · PE 区间 " + text(meta.startDate) + " ~ " + text(meta.tradeDate) +
-    " · " + meta.bandMethod +
+    (ranged
+      ? " · 展示区间 " + text(meta.rangeStart) + " ~ " + text(meta.rangeEnd)
+      : " · 展示至最新交易日 " + text(meta.tradeDate)) +
+    "（PE 全历史自 " + text(meta.startDate) + " 起） · " + meta.bandMethod +
     (meta.fromCache ? " · 本地缓存" : "");
 
   el("positionRangeHint").textContent = ranged
-    ? "自选区间 " + text(meta.rangeStart) + " ~ " + text(meta.rangeEnd) + "（分位以区间末交易日为锚点）"
-    : "不选则按最新交易日";
+    ? "区间 " + text(meta.rangeStart) + " ~ " + text(meta.rangeEnd) +
+      "（分位以区间末交易日 " + text(meta.tradeDate) + " 为锚点）"
+    : "按最新交易日（未设区间）";
 
   const warn = el("positionWarning");
   const messages = meta.warnings || [];
@@ -296,6 +349,36 @@ function load(force) {
 }
 
 /**
+ * 把 state 里的起止与选中年份同步到输入框与快捷按钮高亮。
+ *
+ * @returns {void}
+ */
+function syncRangeInputs() {
+  /** @type {HTMLInputElement} */ (el("positionStart")).value = state.startDate;
+  /** @type {HTMLInputElement} */ (el("positionEnd")).value = state.endDate;
+  Array.from(el("positionYears").querySelectorAll("[data-position-years]")).forEach(function (node) {
+    const years = Number(node.getAttribute("data-position-years"));
+    node.classList.toggle("is-active", state.years !== null && years === state.years);
+  });
+}
+
+/**
+ * 应用快捷年份：以当前基准日（默认今天）往前推 years 年，刷新输入框并按新区间查询。
+ *
+ * @param {number} years 年数（1/2/3/5/8/10）
+ * @returns {void}
+ */
+function applyPresetYears(years) {
+  if (QUICK_YEARS.indexOf(years) < 0) return;
+  const end = state.endDate || todayIso();
+  state.endDate = end;
+  state.startDate = startIsoForYears(end, years);
+  state.years = years;
+  syncRangeInputs();
+  load(true);
+}
+
+/**
  * 初始化指数位置视图（幂等）。
  *
  * @returns {void}
@@ -303,6 +386,13 @@ function load(force) {
 export function initPositionView() {
   if (state.initialized) return;
   state.initialized = true;
+
+  // 默认近 3 年：只填日期与状态，首次请求由 showPositionView 统一发起
+  const end = todayIso();
+  state.endDate = end;
+  state.startDate = startIsoForYears(end, DEFAULT_YEARS);
+  state.years = DEFAULT_YEARS;
+  syncRangeInputs();
 
   el("positionCodes").addEventListener("click", function (event) {
     const target = /** @type {HTMLElement|null} */ (event.target);
@@ -321,6 +411,14 @@ export function initPositionView() {
     load(true);
   });
 
+  el("positionYears").addEventListener("click", function (event) {
+    const target = /** @type {HTMLElement|null} */ (event.target);
+    const btn = target && target.closest ? target.closest("[data-position-years]") : null;
+    if (!btn) return;
+    const years = Number(btn.getAttribute("data-position-years"));
+    applyPresetYears(years);
+  });
+
   el("positionRangeApply").addEventListener("click", function () {
     const startInput = /** @type {HTMLInputElement} */ (el("positionStart"));
     const endInput = /** @type {HTMLInputElement} */ (el("positionEnd"));
@@ -332,17 +430,16 @@ export function initPositionView() {
     }
     state.startDate = start;
     state.endDate = end;
-    el("positionRangeClear").hidden = !start && !end;
+    // 手填日期后不再是任何快捷年份，取消按钮高亮
+    state.years = null;
+    syncRangeInputs();
     load(true);
   });
 
-  el("positionRangeClear").addEventListener("click", function () {
-    /** @type {HTMLInputElement} */ (el("positionStart")).value = "";
-    /** @type {HTMLInputElement} */ (el("positionEnd")).value = "";
-    state.startDate = "";
-    state.endDate = "";
-    el("positionRangeClear").hidden = true;
-    load(true);
+  el("positionRangeReset").addEventListener("click", function () {
+    // 重置回默认近 3 年（基准日取今天，避免沿用旧的自定义结束日）
+    state.endDate = todayIso();
+    applyPresetYears(DEFAULT_YEARS);
   });
 
   window.addEventListener("resize", function () {

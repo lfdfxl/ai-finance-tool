@@ -267,3 +267,17 @@ test("详情请求不做单请求互斥：连点行业不会丢掉后一次请�
   assert.match(sectorJs, /detailSeq/);
   assert.match(sectorJs, /if \(seq !== detailSeq\) return;/);
 });
+
+test("搜索框并入「行业板块」标题行，不再独占一行挤压列表", () => {
+  const head = indexHtml.match(/<div class="sector-side-head">([\s\S]*?)<\/div>/);
+  assert.ok(head, "缺少 .sector-side-head");
+  assert.ok(head[1].includes('id="sectorFilter"'), "搜索框应在标题行内");
+  assert.ok(head[1].includes('id="sectorCount"'), "计数仍在标题行");
+});
+
+test("年份按钮靠左、行业列表不再限高裁切（CSS 末尾规则覆盖旧的 120px）", () => {
+  assert.match(indexHtml, /class="market-chart-head sector-head"[\s\S]*?id="sectorDays"/);
+  const css = readFileSync(join(root, "assets/app.css"), "utf8");
+  assert.ok(css.includes(".sector-list { max-height: none;"), "行业列表不应再限高内滚动");
+  assert.ok(css.includes(".sector-head { justify-content: flex-start;"), "年份按钮应靠左");
+});
